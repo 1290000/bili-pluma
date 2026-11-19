@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   describeCodec,
+  describeFestivalStage,
   describePatch,
   describePgcStage,
   describeRequest,
@@ -104,6 +105,33 @@ describe('诊断文案（S3.4 下沉后新增覆盖）', () => {
 
     it('阶段缺失用 ? 占位', () => {
       expect(describePgcStage({})).toBe('[PGC] ?');
+    });
+  });
+
+  describe('describeFestivalStage（活动页埋点进日志）', () => {
+    it('带出阶段与脱敏细节（响应码 / 首波来源 / 超时计数）', () => {
+      expect(describeFestivalStage({ stage: 'resp', detail: 'code=0' })).toBe(
+        '[活动页] resp code=0',
+      );
+      expect(describeFestivalStage({ stage: 'firstWave', detail: 'ours' })).toBe(
+        '[活动页] firstWave ours',
+      );
+      expect(describeFestivalStage({ stage: 'gate-timeout', detail: 'n=1' })).toBe(
+        '[活动页] gate-timeout n=1',
+      );
+    });
+
+    it('detail 为空时 trim 掉尾部空白，stage 缺失用 ? 占位', () => {
+      expect(describeFestivalStage({ stage: 'resp' })).toBe('[活动页] resp');
+      expect(describeFestivalStage({})).toBe('[活动页] ?');
+    });
+
+    it('只输出固定前缀 + stage + detail，不引入路径 / URL 格式', () => {
+      const out = describeFestivalStage({ stage: 'resp', detail: 'code=-400' });
+      expect(out).toBe('[活动页] resp code=-400');
+      expect(out).toMatch(/^\[活动页\] /);
+      expect(out).not.toContain('http');
+      // detail 不含 URL 的上游保证在 main-world.js 的 festivalPost()，此处只核对文案模板。
     });
   });
 });

@@ -654,7 +654,10 @@ describe('首波接管：createPlayer 同步代理 + 门控等待', () => {
     try {
       const cb = s.config.requestConfig.reqHttpPlayUrlInfo as (p: any, c?: any) => Promise<any>;
       const pending = cb({ cid: 42141027046 }, s.config);
-      expect(vi.getTimerCount()).toBe(0); // 没进等待队列
+      // 2026-11-21 起确定性关闭也会 festivalPost('firstWave','native')：
+      // jsdom 的 postMessage 在 fake timers 下占 1 个 0-delay 任务，门控等待（300ms）任务没有。
+      // gateWaitedMs===0 + promise 未推进 timer 就 resolve 才是"没进等待"的真判据。
+      expect(vi.getTimerCount()).toBeLessThanOrEqual(1);
       await expect(pending).resolves.toBe('orig');
 
       const t = traceOf(sb);
@@ -731,10 +734,14 @@ describe('首波接管：createPlayer 同步代理 + 门控等待', () => {
 
     // 播放器拿到的是换过 authority 的版本
     expect(out.data.data.dash.video[0].base_url).toContain('mirror.example');
-    // ISOLATED 侧拿到的是播放账号真实原文（仍是 PCDN 候选），顺序证明没被改写污染
+    // ISOLATED 侧拿到的是脱敏视图：签名直链一个都不广播，但能力字段原样保留
+    //（2026-11-21；旧断言检查 posted base_url 含 mcdn，那是被修复的既有暴露面）。
     const posts = rawPosts(sb);
     expect(posts).toHaveLength(1);
-    expect(posts[0]!.json.data.dash.video[0].base_url).toContain('mcdn.example.com');
+    expect(JSON.stringify(posts[0]!.json)).not.toMatch(/https?:\/\//);
+    expect(posts[0]!.json.data.dash.video[0].base_url).toBeUndefined();
+    expect(posts[0]!.json.data.dash.video[0].height).toBe(2160);
+    expect(posts[0]!.json.data.dash.video[0].id).toBe(120);
     expect(posts[0]!.token).toBe('test-token');
     expect(traceOf(sb).firstWave).toBe('ours');
   });

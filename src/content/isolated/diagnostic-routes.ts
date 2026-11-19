@@ -20,6 +20,7 @@
  */
 import {
   describeCodec,
+  describeFestivalStage,
   describePatch,
   describePgcStage,
   describeRequest,
@@ -57,6 +58,13 @@ export const DIAGNOSTIC_ROUTES: Readonly<Record<string, DiagnosticRoute>> = {
   },
   pgc: {
     describe: (m) => describePgcStage(m as { stage?: string; detail?: string }),
+  },
+  /**
+   * 活动页（festival）取流链路：无状态消费，自然落到 `content.ts` 末尾的统一路由。
+   * 与 `pgc` 不同，`content.ts` 里**不要**为它加专门分支。
+   */
+  festival: {
+    describe: (m) => describeFestivalStage(m as { stage?: string; detail?: string }),
   },
 };
 

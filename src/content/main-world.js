@@ -131,6 +131,111 @@
   }
 
   /**
+   * 发往 ISOLATED 侧的取流响应**脱敏视图**（2026-11-21）。
+   *
+   * ## 为什么必须有
+   *
+   * `safePost({type:'playurl-raw'|'pgc-takeover-ok'|'pgc-playview-stream', json/result})`
+   * 经 `window.postMessage(payload, '*')` 广播，同页**任何脚本**都能挂
+   * `message` 监听器拿到载荷。原始响应里 `dash[].base_url` / `backup_url` /
+   * `durl[].url` 带 `upsig` / `uparams` 等取流签名 —— 这等于把带签名的直链
+   * 免费送给同页脚本（既有暴露面，ADR 0043 已登记）。
+   *
+   * ISOLATED 侧对这份载荷的**唯一消费**是
+   * `pageState.applyPlayback()` → `capabilityOf(parsePlayurl(raw))`：
+   * 只读 `height` / `bandwidth` / `frameRate` / `id` / `codecid` / `mime_type`
+   * 与 `flac` / `dolby` / `durl` 的**存在性**，从不读 URL。
+   * 所以这里只发"能力视图"，签名直链一个字节都不广播。
+   *
+   * ## 实现纪律
+   *
+   * - **白名单递归**：只保留能力计算 / `pickData` 判形状所需的键；
+   *   任何没列入的键（含 `base_url` / `baseUrl` / `backup_url` / `backupUrl` /
+   *   `url` / `backupUrls`，以及 `arc` / `plugins` 这类大对象）一律丢弃。
+   * - **URL 字符串兜底**：白名单键里的字符串只要含 `http://` / `https://`，
+   *   换成空串 —— 即使将来有人往白名单加了新键也不会把签名漏出去。
+   * - **不改页面自己拿到的响应**：这里 `return` 的是新对象，调用点只把返回值
+   *   放进 `safePost`，原始 `json` / `next` / `full` 原地不动，播放继续用带签名 URL。
+   * - `durl` 数组本身保留（让 `parsePlayurl` 认出 durl 形态），只剥每项的直链。
+   */
+  var CAPABILITY_KEYS = {
+    // 外层结构（parsePlayurl 的 pickData 认的三种形状）
+    code: 1,
+    data: 1,
+    result: 1,
+    video_info: 1,
+    message: 1,
+    // 响应级能力字段
+    quality: 1,
+    accept_quality: 1,
+    acceptQuality: 1,
+    accept_description: 1,
+    acceptDescription: 1,
+    timelength: 1,
+    // dash / durl 块
+    dash: 1,
+    durl: 1,
+    duration: 1,
+    video: 1,
+    audio: 1,
+    flac: 1,
+    dolby: 1,
+    display: 1,
+    vision: 1,
+    type: 1,
+    // durl 项（保留形状与非直链元数据）
+    id: 1,
+    size: 1,
+    length: 1,
+    order: 1,
+    // 轨字段（能力计算真正读的那些）
+    bandwidth: 1,
+    band_width: 1,
+    codecid: 1,
+    width: 1,
+    height: 1,
+    frame_rate: 1,
+    frameRate: 1,
+    mime_type: 1,
+    mimeType: 1,
+    // 进度：无害数字，保留以维持"还原前原文"这一可观测契约（非签名、非 PII）
+    last_play_time: 1,
+    last_play_cid: 1,
+  };
+
+  var DROP_CAPABILITY_KEYS = {
+    base_url: 1,
+    baseUrl: 1,
+    backup_url: 1,
+    backupUrl: 1,
+    backupUrls: 1,
+    url: 1,
+  };
+
+  function sanitizeForCapability(json) {
+    function walk(v) {
+      if (Array.isArray(v)) {
+        return v.map(walk);
+      }
+      if (v && typeof v === 'object') {
+        var out = {};
+        for (var k in v) {
+          if (!Object.prototype.hasOwnProperty.call(v, k)) continue;
+          if (DROP_CAPABILITY_KEYS[k]) continue;
+          if (!CAPABILITY_KEYS[k]) continue;
+          out[k] = walk(v[k]);
+        }
+        return out;
+      }
+      if (typeof v === 'string') {
+        return /https?:\/\//i.test(v) ? '' : v;
+      }
+      return v;
+    }
+    return walk(json);
+  }
+
+  /**
    * 上报一条「扩展真的改写了取流响应」（2026-11-17，T11）。
    *
    * ## 为什么需要这条上报
@@ -724,7 +829,8 @@
    * - `lastCid` / `cidMismatch` / `spaSwaps` / `remounts`：SPA 换片有没有重挂、有没有串场
    * - `rewritten` / `lastStatus` / `fallbacks` / `errors`：PCDN 是否换到官方线路、取流成败
    * - `lastQuery` / `paramTypes` / `lastRespCode` / `lastRespMsg`：2026-11-19 为 -400 加的
-   *   取流现场快照（见各字段注释）。**只写内存，不 postMessage、不落盘**。
+   *   取流现场快照。query / message 仍只写内存；`lastRespCode` 另经 `festivalPost('resp', …)`
+   *   以 `code=<枚举>` 的脱敏形式进诊断日志（2026-11-21）。
    * - `firstWave` / `firstWaveSkipped`：首波是谁取的流；没接管（确定关闭 / 等待超时）时记数
    * - `tCreate` / `tFirstCb` / `tGate` / `gateWaitedMs` / `gateTimeouts`：门控等待窗口的时间线，
    *   真机验收首波接管是否在门控就绪后立刻发生（见 `REPORT-gate-window.md`）
@@ -1107,9 +1213,30 @@
   }
 
   /**
+   * 活动页取流链路的诊断上报（2026-11-21）。
+   *
+   * `festivalTrace` 的所有字段此前**只写 window、不 postMessage、不落盘**，
+   * 所以诊断日志里看不到活动页发生了什么。这里仿 `pgcPost()` 加一条
+   * `type:'festival'` 消息，走 ISOLATED 末尾的 `DIAGNOSTIC_ROUTES` 统一写 diag。
+   *
+   * ⚠️ `detail` **只放枚举 / 数字 / 短字符串**（响应码、首波来源、超时计数），
+   * 绝不放 URL / query / 响应体 / `message`（后者可能带 traceId 等自由文本）。
+   */
+  function festivalPost(stage, detail) {
+    safePost({
+      __ns: NS,
+      type: 'festival',
+      token: token,
+      stage: stage,
+      detail: detail,
+    });
+  }
+
+  /**
    * 把响应的**业务码**记进埋点（2026-11-19，-400 排查）。
    *
-   * 只读 `json.code` / `json.message`，不写响应体、不 postMessage、不落盘。
+   * 只读 `json.code` / `json.message`，不写响应体。`message` 仍不 postMessage、
+   * 不落盘（可能含 traceId 等自由文本）；只有 `code` 经 `festivalPost` 进诊断日志。
    * 正常取流与降级 XHR 两条路都调它，避免"fetch 那条记了、兜底那条没记"。
    */
   function festivalNoteResp(json) {
@@ -1122,6 +1249,7 @@
         festivalTrace.lastRespMsg = '';
       }
     } catch (e) {}
+    festivalPost('resp', 'code=' + String(festivalTrace.lastRespCode));
   }
 
   /**
@@ -1282,6 +1410,7 @@
           // 想知道这次取流是不是 fetch 发的，看 Network 的 initiator 列。
           if (festivalTrace.firstWave === 'pending') {
             festivalTrace.firstWave = 'ours';
+            festivalPost('firstWave', 'ours');
           }
           if (!r.ok || !json || json.code !== 0 || !json.data || typeof json.data !== 'object') {
             throw new Error('bad playurl payload');
@@ -1300,6 +1429,11 @@
            * `json.data`，顺序反了画质会算偏。所以这里不仅先发，还**显式做一份快照**
            * ——不依赖 `postMessage` 的结构化克隆时机（真机是调用时克隆，jsdom 是
            * 派发时才克隆，不赌这个差异）。一个 cid 只做一次，开销可忽略。
+           *
+           * ⚠️ **发出去的是脱敏视图**（2026-11-21，`sanitizeForCapability`）：
+           * 只保留能力字段，`base_url` / `backup_url` 等带签名的直链一个都不广播。
+           * 页面自己拿到的 `json` 仍是原文（进度还原 / 候选改写照旧用带签名的 URL），
+           * 只有发给 ISOLATED 的这份被剥掉直链。
            */
           if (cid !== festivalPostedRawCid) {
             festivalPostedRawCid = cid;
@@ -1307,7 +1441,12 @@
             try {
               postedJson = JSON.parse(JSON.stringify(json));
             } catch (e) {}
-            safePost({ __ns: NS, type: 'playurl-raw', token: token, json: postedJson });
+            safePost({
+              __ns: NS,
+              type: 'playurl-raw',
+              token: token,
+              json: sanitizeForCapability(postedJson),
+            });
           }
 
           /**
@@ -1484,7 +1623,10 @@
 
     if (festivalGateClosedDefinitively()) {
       festivalTrace.firstWaveSkipped += 1;
-      if (festivalTrace.firstWave === 'pending') festivalTrace.firstWave = 'native';
+      if (festivalTrace.firstWave === 'pending') {
+        festivalTrace.firstWave = 'native';
+        festivalPost('firstWave', 'native');
+      }
       // 与旧回调的 "skip-gate-at-cb" 保持同一个可观测值（热关闭诊断不变）
       festivalTrace.lastStage = 'skip-gate-at-cb';
       return festivalFallback(params, config);
@@ -1495,8 +1637,12 @@
       festivalTrace.gateWaitedMs = Math.max(0, festivalNow() - t0);
       if (open) return festivalFetch(params, config);
       festivalTrace.gateTimeouts += 1;
+      festivalPost('gate-timeout', 'n=' + String(festivalTrace.gateTimeouts));
       festivalTrace.firstWaveSkipped += 1;
-      if (festivalTrace.firstWave === 'pending') festivalTrace.firstWave = 'native';
+      if (festivalTrace.firstWave === 'pending') {
+        festivalTrace.firstWave = 'native';
+        festivalPost('firstWave', 'native');
+      }
       festivalTrace.lastStage = 'gate-timeout';
       return festivalFallback(params, config);
     });
@@ -2913,6 +3059,9 @@
            *
            * ⚠️ `json.result` 是 **PCDN 改写之前**的原文快照（上面 `apiSnapshot`），
            * 不是我们换过 authority 的版本。
+           *
+           * ⚠️ 2026-11-21：发出去的是 `sanitizeForCapability` 的**脱敏视图** ——
+           * ISOLATED 只用它算能力，不需要签名直链；`apiSnapshot` 本身原样留在页面侧。
            */
           if (cid !== pgcPostedTakeoverCid) {
             pgcPostedTakeoverCid = cid;
@@ -2920,7 +3069,7 @@
               __ns: NS,
               type: 'pgc-takeover-ok',
               token: token,
-              json: { code: 0, result: apiSnapshot },
+              json: sanitizeForCapability({ code: 0, result: apiSnapshot }),
             });
           }
 
@@ -3318,6 +3467,9 @@
      *
      * ⚠️ 只发**注入后的 `video_info`**，不是整份 `__playinfo__` ——
      * `applyPlayback` 只需要流字段，几十 KB 的 `arc`/`plugin` 没有用。
+     *
+     * ⚠️ 2026-11-21：发的是 `sanitizeForCapability` 的脱敏视图 —— 能力字段照旧，
+     * `dash[].base_url` / `durl[].url` 等签名直链不广播；`next` 本身原样交还播放器。
      */
     if (IS_PGC && pgcPatchedCid) {
       safePost({
@@ -3325,7 +3477,7 @@
         type: 'pgc-playview-stream',
         token: token,
         cid: String(pgcPatchedCid),
-        result: next,
+        result: sanitizeForCapability(next),
       });
     }
 
@@ -5277,13 +5429,16 @@
            *
            * 只发 `full`（即 `j.result`），不带整份 `body`：`body.data` 里还有
            * `arc` / `plugins` / 弹幕配置等，几十倍大且用不上。
+           *
+           * ⚠️ 2026-11-21：`result` 走 `sanitizeForCapability`，剥离签名直链；
+           * `full` 本身原样用于下面的换流分支与返回体，播放器拿到的 URL 不受影响。
            */
           safePost({
             __ns: NS,
             type: 'pgc-playview-stream',
             token: token,
             cid: cid,
-            result: full,
+            result: sanitizeForCapability(full),
           });
 
           return JSON.stringify(body);
@@ -5972,15 +6127,24 @@
       });
 
       /**
-       * 再上报一次**原文**（只一次）。
+       * 再上报一次**脱敏视图**（2026-11-21；原为"原文"）。
        *
-       * 为什么原文也要：ISOLATED 侧用 `core/playinfo/parse.ts` 统一解析，
+       * 为什么也要这一条：ISOLATED 侧用 `core/playinfo/parse.ts` 统一解析，
        * 这样"主账号基线"和"播放账号实际拿到"走**同一套解析逻辑**，
        * 不会出现两套归一化互相漂移。上面的 summary 仍保留给角标/诊断用。
+       *
+       * ⚠️ 载荷经 `sanitizeForCapability` 剥掉所有带签名的直链字段 —— 同页任何脚本
+       * 都能监听 `postMessage`，不能把 `base_url` / `backup_url` 里的 `upsig` 广播出去。
+       * ISOLATED 只用它算能力，不读 URL；页面自己的 `j` 仍带原 URL，播放照旧。
        */
       if (!rawPlayurlPosted) {
         rawPlayurlPosted = true;
-        safePost({ __ns: NS, type: 'playurl-raw', token: token, json: j });
+        safePost({
+          __ns: NS,
+          type: 'playurl-raw',
+          token: token,
+          json: sanitizeForCapability(j),
+        });
       }
     } catch (e) {}
   }

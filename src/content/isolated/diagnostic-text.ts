@@ -57,3 +57,13 @@ export function describeRequest(d: { method?: string; url?: string }): string {
 export function describePgcStage(p: { stage?: string; detail?: string }): string {
   return `[PGC] ${p.stage ?? '?'} ${p.detail ?? ''}`.trim();
 }
+
+/**
+ * `festival`：活动页取流链路的阶段（`resp` / `firstWave` / `gate-timeout`）。
+ *
+ * 载荷的 `detail` 由主世界 `festivalPost()` 保证只含枚举 / 数字 / 短字符串
+ * （响应码、首波来源、超时次数），不含 URL / query / 响应体。
+ */
+export function describeFestivalStage(p: { stage?: string; detail?: string }): string {
+  return `[活动页] ${p.stage ?? '?'} ${p.detail ?? ''}`.trim();
+}

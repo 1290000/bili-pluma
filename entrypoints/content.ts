@@ -1272,8 +1272,11 @@ function listenMainWorld(): void {
     /**
      * ── 纯诊断消息路由（S3.4）──
      *
-     * `patch` / `sb-ok` / `sb-error` / `codec` / `req` / `pgc` 六条
-     * **只上报日志、不写任何状态**，统一在 `diagnostic-routes.ts` 里按 `type` 查表。
+     * `patch` / `sb-ok` / `sb-error` / `codec` / `req` / `pgc` / `festival`
+     * 七条**只上报日志、不写任何状态**，统一在 `diagnostic-routes.ts` 里按 `type` 查表。
+     *
+     * ⚠️ `pgc` 因要消费 `lastStage` 而在前面有自己的分支（并在那里复用同一条文案
+     * 写 diag）；`festival` 没有状态消费需求，**不设专门分支**，落到这里统一处理。
      *
      * ⚠️ 放在**最后**是刻意的：有状态写入的分支必须有机会先命中。
      * 若把它挪到前面，`ssr-playinfo` 等分支就不会被执行。

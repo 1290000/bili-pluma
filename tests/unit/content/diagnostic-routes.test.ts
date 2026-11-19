@@ -2,7 +2,7 @@
  * 诊断路由表的测试（S3.4）
  *
  * 守三件事：
- *   1. 六条诊断消息都能被路由到（加新消息时忘了登记会红）
+ *   1. 七条诊断消息都能被路由到（加新消息时忘了登记会红）
  *   2. **有状态写入的消息不许进表**（表的前提是"纯诊断"）
  *   3. 非诊断类型返回 null，让调用方继续走别的分支
  */
@@ -15,10 +15,11 @@ import {
 } from '@/src/content/isolated/diagnostic-routes';
 
 describe('诊断路由表（S3.4 下沉后新增覆盖）', () => {
-  describe('六条诊断消息都能路由', () => {
-    it('patch / sb-ok / sb-error / codec / req / pgc 全部在内', () => {
+  describe('七条诊断消息都能路由', () => {
+    it('patch / sb-ok / sb-error / codec / req / pgc / festival 全部在内', () => {
       expect(Object.keys(DIAGNOSTIC_ROUTES).sort()).toEqual([
         'codec',
+        'festival',
         'patch',
         'pgc',
         'req',
@@ -42,6 +43,7 @@ describe('诊断路由表（S3.4 下沉后新增覆盖）', () => {
         'playurl 请求出现: GET https://e.com/p',
       ],
       ['pgc', { stage: 'cfg', detail: 'ok' }, '[PGC] cfg ok'],
+      ['festival', { stage: 'resp', detail: 'code=0' }, '[活动页] resp code=0'],
     ])('%s 产出正确文案', (type, payload, expected) => {
       expect(describeDiagnostic({ type, ...payload })).toBe(expected);
     });

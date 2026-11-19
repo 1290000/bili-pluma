@@ -2217,10 +2217,22 @@ describe('S4：pgc-takeover-ok 回传', () => {
 
     // 播放器拿到的是换过 authority 的版本
     expect(out.data.result.video_info.dash.video[0].base_url).toContain('mirror.example');
-    // 面板拿到的是改写前原文（仍是 mcdn），且只有接口自己的 result（不是 SSR 骨架）
+    // 面板拿到的是脱敏视图（2026-11-21）：能力字段与原文一致，签名直链不广播；
+    // 只有接口自己的 result（不是 SSR 骨架）。
     const posts = takeoverPosts(sb) as Array<Record<string, any>>;
     expect(posts).toHaveLength(1);
-    expect(posts[0]!.json).toEqual({ code: 0, result: mcdnResult() });
+    expect(JSON.stringify(posts[0]!.json)).not.toMatch(/https?:\/\//);
+    expect(posts[0]!.json).toEqual({
+      code: 0,
+      result: {
+        quality: 120,
+        timelength: 3076000,
+        dash: {
+          duration: 3076,
+          video: [{ id: 120, height: 1080 }],
+        },
+      },
+    });
     expect(posts[0]!.json.result.arc).toBeUndefined();
     expect(posts[0]!.token).toBe('test-token');
     expect(trace(sb).takeoverOk).toBe(1);

@@ -211,7 +211,8 @@ describe('S4：接线点结构断言（照 gate-observability 的风格）', () 
   it('main-world 发 pgc-takeover-ok 的载荷带 code:0 + result', () => {
     const MAIN_SRC = readFileSync(resolve(process.cwd(), 'src/content/main-world.js'), 'utf8');
     expect(MAIN_SRC).toContain("type: 'pgc-takeover-ok'");
-    expect(MAIN_SRC).toMatch(/json: \{ code: 0, result: apiSnapshot \}/);
+    // 2026-11-21：载荷经 sanitizeForCapability 脱敏后发出（能力字段 code:0 + result 不变）
+    expect(MAIN_SRC).toMatch(/json: sanitizeForCapability\(\{ code: 0, result: apiSnapshot \}\)/);
   });
 
   it('orchestratePgc 的 reload 决策点在 reloadWithGuard 之前查 callbackTakeover', () => {
