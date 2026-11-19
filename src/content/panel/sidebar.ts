@@ -1142,6 +1142,115 @@ export const PANEL_CSS = `
   white-space: nowrap;
 }
 
+/* ── 诊断概览卡 / 分组卡 / 日志摘要条（T03）──
+
+   四档状态用**三条通道**表达：颜色 + 左侧 3px 色条 + 文字徽章，
+   任一条失效仍能读懂。色值只走 --pluma-*，淡底用 color-mix(currentColor)，
+   不新增令牌、不硬编码任何颜色。 */
+
+.diag-overview {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.diag-overview-metric {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: 4px 8px;
+  border: 0.5px solid var(--pluma-line);
+  border-left: 3px solid transparent;
+  border-radius: var(--pluma-radius-card);
+  background: var(--pluma-card);
+  color: var(--pluma-text);
+  font-family: inherit;
+  font-size: var(--pluma-font-caption);
+  text-align: left;
+  cursor: pointer;
+}
+
+.diag-overview-metric:hover {
+  background: var(--pluma-accent-soft);
+}
+
+.diag-overview-good { border-left-color: var(--pluma-ok); }
+.diag-overview-warn { border-left-color: var(--pluma-warning); }
+.diag-overview-bad { border-left-color: var(--pluma-danger); }
+.diag-overview-unknown { border-left-color: var(--pluma-text-muted); }
+
+.diag-overview-num {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  font-size: var(--pluma-font-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.diag-overview-good .diag-overview-num { color: var(--pluma-ok); }
+.diag-overview-warn .diag-overview-num { color: var(--pluma-warning); }
+.diag-overview-bad .diag-overview-num { color: var(--pluma-danger); }
+.diag-overview-unknown .diag-overview-num { color: var(--pluma-text-muted); }
+.diag-overview-label { color: var(--pluma-text-muted); }
+
+.diag-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 0.5px solid var(--pluma-line);
+  border-radius: var(--pluma-radius-card);
+  background: var(--pluma-card);
+}
+
+.diag-group-title {
+  margin: 0;
+  color: var(--pluma-text);
+  font-size: var(--pluma-font-caption);
+  font-weight: 600;
+}
+
+.diag-log-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 0.5px solid var(--pluma-line);
+  border-radius: var(--pluma-radius-card);
+  background: var(--pluma-card);
+}
+
+.diag-log-summary-title {
+  color: var(--pluma-text);
+  font-size: var(--pluma-font-caption);
+  font-weight: 600;
+}
+
+.diag-log-summary-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--pluma-text-muted);
+  font-size: var(--pluma-font-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.diag-log-summary-error { color: var(--pluma-danger); }
+.diag-log-summary-warn { color: var(--pluma-warning); }
+.diag-log-summary-info { color: var(--pluma-text); }
+.diag-log-summary .pane-note { width: 100%; margin: 0; }
+
 /* ── 加载时间轴：速览行 + 「本次加载」浮层（T5，2026-11-17）──
 
    ## 为什么这一节必须留在 PANEL_CSS 的**最末尾**

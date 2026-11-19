@@ -1278,3 +1278,79 @@ describe('★★ 诊断页「本次加载」（T7）', () => {
     expect(sections.indexOf('本次加载')).toBeLessThan(sections.indexOf('自检信息'));
   });
 });
+
+// ─────────────────────── T03：诊断主界面 IA ───────────────────────
+
+describe('★★ 诊断主界面：概览卡 + 分组卡 + 日志摘要条', () => {
+  const acts = { back: () => undefined, exportJson: () => undefined, refresh: () => undefined };
+
+  function render(logs: DiagEntry[] = []): HTMLElement {
+    return diagnosticsPane(
+      {
+        rows: [
+          { label: '好', value: 'a', ok: true },
+          { label: '坏', value: 'b', ok: false },
+          { label: '中性', value: 'c' },
+        ],
+        logs,
+        version: '0.0.0-test',
+        logsMeta: {
+          ok: true,
+          err: null,
+          count: logs.length,
+          limit: 500,
+          instanceId: 'ab12cd',
+          readAt: NOW.getTime(),
+        },
+        loading: { kind: 'absent' },
+        adClean: { candidates: 2, marked: 1, containerMissing: false, verdict: 'working' },
+      },
+      acts,
+    );
+  }
+
+  it('★ 健康概览卡 4 指标可点，异常指标聚焦日志摘要条', () => {
+    const box = render();
+    const metrics = [...box.querySelectorAll<HTMLButtonElement>('.diag-overview-metric')];
+    expect(metrics).toHaveLength(4);
+    for (const label of ['正常', '需处理', '异常', '未知']) {
+      expect(metrics.some((m) => m.textContent?.includes(label))).toBe(true);
+    }
+    const bad = metrics.find((m) => m.textContent?.includes('异常'));
+    bad?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    // box 未挂到 document 时 focus() 不会改 activeElement；tabIndex 是跳转处理器确实跑过的证据
+    expect(box.querySelector('.diag-log-summary')?.getAttribute('tabindex')).toBe('-1');
+  });
+
+  it('★ 主界面不再铺开详细日志（摘要条只给计数与入口）', () => {
+    const secret = 'MARKER_DETAIL_SHOULD_NOT_RENDER';
+    const box = render([{ at: 1, step: 'probe', detail: secret, from: 'ab12cd' }]);
+    expect(box.textContent).not.toContain(secret);
+    expect(box.querySelectorAll('.diag-detail')).toHaveLength(0);
+    const summary = box.querySelector('.diag-log-summary');
+    expect(summary?.textContent).toContain('1 条');
+    expect(summary?.textContent).toContain('查看完整日志');
+  });
+
+  it('★ 自检段仍保留 .diag-facts；净化段用 .diag-ad-facts 隔离', () => {
+    const box = render();
+    const groups = [...box.querySelectorAll('.diag-group')].map((g) => g.id);
+    expect(groups).toEqual(['diag-group-playback', 'diag-group-adclean', 'diag-group-facts']);
+    expect(box.querySelector('#diag-group-facts .diag-facts')).not.toBeNull();
+    expect(box.querySelector('#diag-group-adclean .diag-ad-facts')).not.toBeNull();
+  });
+
+  it('★ 日志摘要条按 E/W/I 分级计数', () => {
+    const box = render([
+      { at: 1, step: 'x', detail: 'fatal' },
+      { at: 2, step: 'x', detail: 'warn' },
+      { at: 3, step: 'x', level: 'D' },
+      { at: 4, step: 'x' },
+    ]);
+    const text = box.querySelector('.diag-log-summary')?.textContent ?? '';
+    expect(text).toContain('异常 1');
+    expect(text).toContain('警告 1');
+    expect(text).toContain('信息 1');
+    expect(text).toContain('4 条');
+  });
+});

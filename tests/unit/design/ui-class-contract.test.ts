@@ -97,6 +97,26 @@ const CONTRACT: Record<string, readonly string[]> = {
     'diag-time',
     'diag-step',
     'diag-detail',
+    /**
+     * T03 新增：概览卡 + 分组卡 + 日志摘要条。
+     * 新类全部登记在这里，改名必须同步 DOM 与 CSS 两处（见文件头）。
+     */
+    'diag-overview',
+    'diag-overview-metric',
+    'diag-overview-num',
+    'diag-overview-label',
+    'diag-overview-good',
+    'diag-overview-warn',
+    'diag-overview-bad',
+    'diag-overview-unknown',
+    'diag-group',
+    'diag-group-title',
+    'diag-log-summary',
+    'diag-log-summary-title',
+    'diag-log-summary-counts',
+    'diag-log-summary-error',
+    'diag-log-summary-warn',
+    'diag-log-summary-info',
   ],
   提示: ['pane-note', 'panel-notice'],
   /**

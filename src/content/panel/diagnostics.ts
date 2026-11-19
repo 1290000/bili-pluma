@@ -29,7 +29,13 @@
 import type { DiagEntry, DiagRow } from '@platform/diagnostics/collect';
 import { tipFor } from '@platform/diagnostics/collect';
 import { buildLogExport, buildLogFileName } from '@core/diagnostics/export-model';
-import type { AdCleanView } from '@shared/types/diagnostics';
+import { computeOverview, summarizeLogs } from '@core/diagnostics/overview';
+import type {
+  AdCleanView,
+  HealthCounts,
+  HealthSeverity,
+  LogsMeta,
+} from '@shared/types/diagnostics';
 import type { CdnKind } from '@core/cdn/classify';
 import type { FilterSkipReason } from '@core/cdn/filter';
 import { currentSegment, detectSwitches } from '@core/loading/timeline';
@@ -37,37 +43,14 @@ import { el, iconChevron } from './dom';
 import { playingEvent, renderedKind, type LoadingOutcome } from './loading-pane';
 
 /**
- * 一次「读诊断日志」这件事本身**成没成**。
+ * `LogsMeta` 的语义（T03 收敛）：一次「读诊断日志」本身**成没成**。
  *
- * ## 为什么必须有一个独立的"成没成"（2026-11-12，task-26）
- *
- * `readDiag()` 内部是 `catch { return [] }` —— **读失败和"真的一条都没有"
- * 返回的是同一个值 `[]`**。如果 `ok` 用 `logs.length > 0` 去推，那么
- * **孤儿态（`Extension context invalidated`）会被推成"没有日志"**，
- * 而这正是用户两次导出拿到 `"logs": []` 却以为是"没记录"的原因。
- *
- * 所以 `ok` 必须是**这次读取真的没抛错**，由 `panel.ts` 在调用点自己
- * try/catch 得到（**沿路看清：「不改 `readDiag()` 的返回值语义」**）。
- *
- * 详见 `poc/probe/diag-export/REPORT.md`。
+ * `readDiag()` 的 `catch → []` 把"读失败"与"真的一条都没有"压成同一个值，
+ * 所以 `ok` 必须由调用点在 try/catch 处自己得到，**不能用 `logs.length` 推**。
+ * 类型实现已下沉到 `shared/types/diagnostics.ts`（core 也要用），
+ * 本文件保留 re-export，现有 import 路径一个都不用改。
  */
-export interface LogsMeta {
-  /** 本次是否真的读到了 storage。`false` = 读失败（孤儿态 / 权限），**不是"没有日志"** */
-  ok: boolean;
-  /**
-   * 读失败时的错误串，已**白名单化 + 截断**（见 `describeLogsError()`）。
-   * `null` = 没失败（或错误串本身不可识别）。
-   */
-  err: string | null;
-  /** 读到的条数。`ok === false` 时恒为 0，但**必须结合 `ok` 看** */
-  count: number;
-  /** 环形缓冲上限（`DIAG_LIMIT`，从 `diag-store` 导入，不写死） */
-  limit: number;
-  /** 读日志的那个实例（split 下普通/无痕是两个 SW） */
-  instanceId: string;
-  /** 读取时刻（`Date.now()`） */
-  readAt: number;
-}
+export type { LogsMeta } from '@shared/types/diagnostics';
 
 /**
  * 错误串**白名单化**。
@@ -656,8 +639,8 @@ function factRow(r: DiagRow): HTMLElement {
   return row;
 }
 
-/** 一条诊断日志：`step` + 时间 + 可选 detail */
-function logRow(e: DiagEntry): HTMLElement {
+/** 一条诊断日志：`step` + 时间 + 可选 detail（T04 二级日志页复用） */
+export function logRow(e: DiagEntry): HTMLElement {
   const row = el('div', 'diag-log');
   const t = new Date(e.at);
   const hh = String(t.getHours()).padStart(2, '0');
@@ -1101,6 +1084,111 @@ export function describeLogsMetaFallback(): LogsMeta {
   return { ok: false, err: 'unknown', count: 0, limit: 0, instanceId: 'unknown', readAt: 0 };
 }
 
+// ─────────────────────── T03：概览卡 / 分组卡 / 日志摘要条 ───────────────────────
+
+type OverviewBucket = keyof HealthCounts;
+
+/** 四档指标的文字徽章（颜色只是第二通道，文字本身就能区分） */
+const OVERVIEW_BUCKETS: readonly (readonly [OverviewBucket, string, string])[] = [
+  ['good', '正常', '诊断自检信息'],
+  ['warn', '需处理', '诊断净化状态'],
+  ['bad', '异常', '诊断日志摘要'],
+  ['unknown', '未知', '诊断自检信息'],
+];
+
+const OVERVIEW_TARGETS: Record<OverviewBucket, string> = {
+  good: 'diag-group-facts',
+  warn: 'diag-group-adclean',
+  bad: 'diag-group-logs',
+  unknown: 'diag-group-facts',
+};
+
+/** 分组卡：复用 `.unlock-card` 材质，不叠第二层卡片 */
+function diagGroup(id: string, title: string, nodes: readonly HTMLElement[]): HTMLElement {
+  const group = el('section', 'diag-group');
+  group.id = id;
+  group.appendChild(el('h3', 'diag-group-title', title));
+  for (const node of nodes) group.appendChild(node);
+  return group;
+}
+
+/**
+ * 健康概览卡：四档计数来自 core 纯函数，未知项绝不并进正常。
+ * 每个指标整块可点，跳到对应的分组（T04 的二级日志页入口另行接入）。
+ */
+function overviewCard(
+  overview: HealthCounts & { severity: HealthSeverity },
+  hasAdClean: boolean,
+  jump: (id: string) => void,
+): HTMLElement {
+  const card = el('div', 'diag-overview');
+  card.setAttribute('role', 'group');
+  card.setAttribute('aria-label', '诊断健康概览');
+
+  for (const [bucket, label, ariaLabel] of OVERVIEW_BUCKETS) {
+    const button = el('button', `diag-overview-metric diag-overview-${bucket}`);
+    button.type = 'button';
+    button.setAttribute('aria-label', `${ariaLabel}：${label} ${String(overview[bucket])} 项`);
+    button.appendChild(el('span', 'diag-overview-num', String(overview[bucket])));
+    button.appendChild(el('span', 'diag-overview-label', label));
+    const target =
+      bucket === 'warn' && !hasAdClean ? OVERVIEW_TARGETS.unknown : OVERVIEW_TARGETS[bucket];
+    button.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      ev.preventDefault();
+      jump(target);
+    });
+    card.appendChild(button);
+  }
+  return card;
+}
+
+/**
+ * 日志摘要条：主界面只给计数与入口，**详细日志不再铺开**。
+ * `logsMeta.ok === false`（读失败）与"真的没有日志"仍是两条不同文案。
+ */
+function logSummaryBar(
+  meta: LogsMeta,
+  logs: readonly DiagEntry[],
+  onOpenLog: (() => void) | undefined,
+): HTMLElement {
+  const wrap = el('div', 'diag-log-summary');
+  wrap.id = OVERVIEW_TARGETS.bad;
+  wrap.appendChild(el('span', 'diag-log-summary-title', '诊断日志'));
+
+  if (!meta.ok) {
+    const failed = el('div', 'diag-row bad');
+    failed.appendChild(el('span', 'diag-dot'));
+    failed.appendChild(el('span', 'diag-label', '诊断日志读取失败'));
+    failed.appendChild(
+      el('span', 'diag-value', '页面里的扩展已经失效（扩展可能刚更新过）—— 刷新页面后重开面板再看'),
+    );
+    wrap.appendChild(failed);
+    if (meta.err !== null) wrap.appendChild(el('p', 'pane-note', `（${meta.err}）`));
+  } else {
+    const counts = summarizeLogs(logs);
+    const line = el('div', 'diag-log-summary-counts');
+    line.appendChild(el('span', 'diag-log-summary-info', `${String(logs.length)} 条`));
+    line.appendChild(el('span', 'diag-log-summary-error', `异常 ${String(counts.error)}`));
+    line.appendChild(el('span', 'diag-log-summary-warn', `警告 ${String(counts.warning)}`));
+    line.appendChild(el('span', undefined, `信息 ${String(counts.info)}`));
+    wrap.appendChild(line);
+    if (logs.length === 0) wrap.appendChild(el('p', 'pane-note', '还没有日志。'));
+  }
+
+  const more = el('button', 'sub-entry');
+  more.type = 'button';
+  more.setAttribute('data-next', 'logViewer');
+  more.appendChild(el('span', undefined, '查看完整日志 ›'));
+  more.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    ev.preventDefault();
+    onOpenLog?.();
+  });
+  wrap.appendChild(more);
+  return wrap;
+}
+
 /**
  * 诊断二级浮层的界面。
  *
@@ -1151,7 +1239,13 @@ export function diagnosticsPane(
       verdict: 'working' | 'suspect' | 'dead';
     };
   },
-  actions: { back: () => void; exportJson: () => void; refresh: () => void },
+  actions: {
+    back: () => void;
+    exportJson: () => void;
+    refresh: () => void;
+    /** T04 接入二级日志页后传入；当前缺省时入口保留但不切换浮层 */
+    openLogViewer?: () => void;
+  },
 ): HTMLElement {
   const box = el('div', 'tab-pane');
   /**
@@ -1161,6 +1255,16 @@ export function diagnosticsPane(
    * 两处崩溃点都改成读 `meta` → 结构上不可能再出现"补了一处漏了另一处"。
    */
   const meta: LogsMeta = data.logsMeta ?? describeLogsMetaFallback();
+  const overview = computeOverview(data.rows, meta, data.loading, data.adClean);
+
+  /** 指标点击后聚焦对应分组；jsdom 没有 scrollIntoView，聚焦本身就是可断言的跳转 */
+  const jumpTo = (id: string): void => {
+    const target = box.querySelector<HTMLElement>(`#${id}`);
+    if (!target) return;
+    target.tabIndex = -1;
+    target.focus();
+    if (typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'nearest' });
+  };
 
   const bar = el('div', 'sub-bar');
   const backBtn = el('button', 'sub-back');
@@ -1195,7 +1299,10 @@ export function diagnosticsPane(
 
   box.appendChild(bar);
 
-  // ── 一句"该看哪"（与 options 同一个 tipFor）──
+  // ── 健康概览卡：3 秒判断"严不严重、看哪"──
+  box.appendChild(overviewCard(overview, data.adClean !== undefined, jumpTo));
+
+  // ── 一句"该看哪"（与自检同一个 tipFor，口径不复制）──
   box.appendChild(el('p', 'pane-note', tipFor(data.rows)));
 
   /**
@@ -1210,7 +1317,7 @@ export function diagnosticsPane(
    * 三态（ok / absent / unanswered）由 `loadingSectionNodes()` 一处决定，
    * 本函数不重复判。
    */
-  for (const node of loadingSectionNodes(data.loading)) box.appendChild(node);
+  box.appendChild(diagGroup('diag-group-playback', '本次播放', loadingSectionNodes(data.loading)));
 
   /**
    * ── 页内净化（2026-11-19，落地 ADR 0031 的「失效可见化」）──
@@ -1227,69 +1334,26 @@ export function diagnosticsPane(
    * 手工构造的 `PanelModel` 与既有测试不传它 —— 与 `logsMeta` 同一手法：
    * 缺数据就少画一段，**不补一个"未知"**（那看起来像一种状态）。
    */
-  if (data.adClean !== undefined) box.appendChild(adCleanSection(data.adClean));
+  if (data.adClean !== undefined) {
+    box.appendChild(diagGroup('diag-group-adclean', '净化状态', [adCleanSection(data.adClean)]));
+  }
 
-  // ── 自检信息 ──
-  box.appendChild(el('p', 'diag-section', '自检信息'));
+  // ── 环境自检（保留 .diag-facts 类名，测试靠它定位这一块）──
   const facts = el('div', 'diag-facts');
   for (const r of data.rows) facts.appendChild(factRow(r));
-  box.appendChild(facts);
+  box.appendChild(
+    diagGroup('diag-group-facts', '环境自检', [el('p', 'diag-section', '自检信息'), facts]),
+  );
 
-  // ── 诊断日志 ──
+  // ── 日志摘要条：只给计数 + 入口，详细日志交给二级页（T04）──
   /**
    * ## ⚠️ 读失败**不许**画成「还没有日志。」（2026-11-12，task-26）
    *
-   * 用户最容易看到的就是这一行。旧实现只判 `logs.length === 0`，
-   * 于是**孤儿态（扩展上下文已失效）**和**真的没记过日志**渲染出**完全相同**的
-   * 「还没有日志。」—— 而前者是"页面需要刷新"，后者才是"一切正常"。
-   *
-   * 这是用户两次导出 `logs: []` 却以为"没记录"的同一类错误，只是发生在界面上。
-   *
-   * ⚠️ `ok === false` 与 `count === 0` **必须分开判**：前者是故障，后者是空态。
+   * `ok === false` 是故障（孤儿态要刷新页面），`logs.length === 0` 才是空态。
+   * T03 只把这段从"铺开所有日志"收成一条摘要，两种语义在 `logSummaryBar()` 里
+   * 仍然分开，不复制第二份判据。
    */
-  if (!meta.ok) {
-    box.appendChild(el('p', 'diag-section', '诊断日志'));
-    const failed = el('div', 'diag-row bad');
-    // 与 factRow 同样的点占位，保证这一行与上面几行的标签左边缘对齐
-    failed.appendChild(el('span', 'diag-dot'));
-    failed.appendChild(el('span', 'diag-label', '诊断日志读取失败'));
-    /**
-     * 文案只说**用户能做的事**，不解释内部原因（§5.2：不把内部错误原样泼给用户）。
-     * 孤儿态的处置就是刷新页面 —— 扩展更新后旧 content script 的 chrome API 已失效。
-     */
-    failed.appendChild(
-      el('span', 'diag-value', '页面里的扩展已经失效（扩展可能刚更新过）—— 刷新页面后重开面板再看'),
-    );
-    box.appendChild(failed);
-    /**
-     * 把识别出来的错误串放在下面一行（已白名单化，不会带出未知内容）。
-     * 它同时**出现在导出里**，真机排查时两者能对上。
-     */
-    if (meta.err !== null) {
-      box.appendChild(el('p', 'pane-note', `（${meta.err}）`));
-    }
-  } else {
-    box.appendChild(
-      el(
-        'p',
-        'diag-section',
-        `诊断日志（最近 ${String(data.logs.length)} 条${data.logs.length >= meta.limit ? `，已达上限 ${String(meta.limit)} 条，更早的被挤掉了` : ''}）`,
-      ),
-    );
-    if (data.logs.length === 0) {
-      box.appendChild(el('p', 'pane-note', '还没有日志。'));
-    } else {
-      const logs = el('div', 'diag-logs');
-      /**
-       * **最新在上**（倒序显示）。
-       *
-       * `readDiag()` 返回的是时间正序（导出按那个顺序，见 `diag-store.ts` 的注释）。
-       * 界面倒序是**渲染层的事**，不要为了显示去改数据层顺序。
-       */
-      for (const e of [...data.logs].reverse()) logs.appendChild(logRow(e));
-      box.appendChild(logs);
-    }
-  }
+  box.appendChild(logSummaryBar(meta, data.logs, actions.openLogViewer));
 
   // ── 导出 ──
   const exportBtn = el('button', 'sub-entry');
