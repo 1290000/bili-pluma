@@ -118,6 +118,25 @@ const CONTRACT: Record<string, readonly string[]> = {
     'diag-log-summary-warn',
     'diag-log-summary-info',
   ],
+  日志页: [
+    'diag-filter',
+    'diag-filter-row',
+    'diag-level-chip',
+    'diag-level-count',
+    'diag-source-select',
+    'diag-search',
+    'diag-log-list',
+    'diag-log-entry',
+    'diag-log-bar',
+    'diag-log-level',
+    'diag-log-main',
+    'diag-log-expanded',
+    'diag-log-full',
+    'diag-log-tech',
+    'diag-log-actions',
+    'diag-log-empty',
+    'diag-log-footer',
+  ],
   提示: ['pane-note', 'panel-notice'],
   /**
    * 加载时间轴（T5，2026-11-17）。速览行 + 二级浮层「本次加载」。
@@ -208,6 +227,9 @@ const COMPOUND = [
    */
   '.diag-row.warn',
   '.diag-logs[hidden]',
+  /** T04：芯片的选中/淡化两态缺一不可（0 条时淡化是判据的一部分） */
+  '.diag-level-chip.active',
+  '.diag-level-chip.dim',
   '.sub-entry-chevron.open',
 ] as const;
 

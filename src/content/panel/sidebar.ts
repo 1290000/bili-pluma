@@ -1142,6 +1142,189 @@ export const PANEL_CSS = `
   white-space: nowrap;
 }
 
+/* ── 二级日志页：过滤 / 分级列表 / 就地展开（T04）──
+
+   等级徽章同时用文字与颜色，左侧 3px 色条是第三条通道。
+   色值只走 --pluma-*，浅底一律 color-mix，不硬编码。 */
+
+.diag-filter,
+.diag-log-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 0.5px solid var(--pluma-line);
+  border-radius: var(--pluma-radius-card);
+  background: var(--pluma-card);
+}
+
+.diag-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.diag-level-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border: 0.5px solid var(--pluma-line);
+  border-radius: var(--pluma-radius-card);
+  background: transparent;
+  color: var(--pluma-text);
+  font-family: inherit;
+  font-size: var(--pluma-font-caption);
+  cursor: pointer;
+}
+
+.diag-level-chip.active {
+  border-color: var(--pluma-accent);
+  background: var(--pluma-accent-soft);
+}
+
+.diag-level-chip.dim {
+  color: var(--pluma-text-muted);
+  opacity: 0.55;
+}
+
+.diag-level-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.diag-source-select,
+.diag-search {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 3px 6px;
+  border: 0.5px solid var(--pluma-line);
+  border-radius: var(--pluma-radius-card);
+  background: var(--pluma-card);
+  color: var(--pluma-text);
+  font-family: inherit;
+  font-size: var(--pluma-font-caption);
+}
+
+.diag-source-select { flex: 0 1 auto; }
+.diag-search { flex: 1 1 120px; }
+
+.diag-log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.diag-log-entry {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: var(--pluma-radius-card);
+  cursor: pointer;
+}
+
+.diag-log-entry:hover {
+  background: var(--pluma-accent-soft);
+}
+
+.diag-log-bar {
+  flex: 0 0 auto;
+  width: 3px;
+  min-height: 16px;
+  border-radius: var(--pluma-radius-card);
+  background: var(--pluma-text-muted);
+}
+
+.diag-log-E .diag-log-bar,
+.diag-log-C .diag-log-bar { background: var(--pluma-danger); }
+.diag-log-W .diag-log-bar { background: var(--pluma-warning); }
+
+.diag-log-level {
+  flex: 0 0 auto;
+  min-width: 56px;
+  padding: 1px 4px;
+  border-radius: var(--pluma-radius-card);
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  color: var(--pluma-text-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--pluma-font-caption);
+  font-weight: var(--pluma-font-weight-strong);
+  text-align: center;
+}
+
+.diag-log-level-C {
+  background: var(--pluma-danger);
+  color: var(--pluma-surface);
+}
+
+.diag-log-level-E {
+  background: color-mix(in srgb, var(--pluma-danger) 16%, transparent);
+  color: var(--pluma-danger);
+}
+
+.diag-log-level-W {
+  background: color-mix(in srgb, var(--pluma-warning) 18%, transparent);
+  color: var(--pluma-warning);
+}
+
+.diag-log-level-I { color: var(--pluma-text); }
+.diag-log-level-D,
+.diag-log-level-V { color: var(--pluma-text-muted); }
+
+.diag-log-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.diag-log-expanded {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 4px;
+  padding: 6px 8px;
+  border: 0.5px solid var(--pluma-line);
+  border-radius: var(--pluma-radius-card);
+  background: var(--pluma-card);
+}
+
+.diag-log-full {
+  display: flex;
+  flex-direction: column;
+  user-select: text;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--pluma-font-caption);
+  word-break: break-all;
+}
+
+.diag-log-tech {
+  margin: 0;
+  color: var(--pluma-text-muted);
+  font-size: var(--pluma-font-caption);
+}
+
+.diag-log-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.diag-log-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 16px 10px;
+  color: var(--pluma-text-muted);
+  text-align: center;
+}
+
+.diag-log-empty:empty,
+.diag-log-list:empty {
+  display: none;
+}
+
 /* ── 诊断概览卡 / 分组卡 / 日志摘要条（T03）──
 
    四档状态用**三条通道**表达：颜色 + 左侧 3px 色条 + 文字徽章，

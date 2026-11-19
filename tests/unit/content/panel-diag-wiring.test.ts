@@ -641,8 +641,12 @@ describe('★★ 日志读失败 vs 真的没有日志（task-26）', () => {
   it('★★★ 导出侧兜底必须复用 `describeLogsMetaFallback()`，不许自己写 ok/err 字面量', async () => {
     const { readFile } = await import('node:fs/promises');
     const src = await readFile('src/content/panel/panel.ts', 'utf8');
-    const start = src.indexOf('exportJson:');
-    expect(start, '找不到 exportJson 处理函数').toBeGreaterThan(-1);
+    /**
+     * T04：导出组装从 `exportJson` 内联搬到了 `writeLogExport()`（二级日志页要传 scope），
+     * 守卫跟着移到那个唯一出口，判据不变：兜底必须复用 fallback 函数。
+     */
+    const start = src.indexOf('const writeLogExport =');
+    expect(start, '找不到 writeLogExport 导出出口').toBeGreaterThan(-1);
     /** 截到 diagnostics case 的闭合为止（花括号配平，避免切到别的回调） */
     let depth = 0;
     let i = src.indexOf('{', start);

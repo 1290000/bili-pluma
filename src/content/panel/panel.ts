@@ -49,7 +49,8 @@ import {
   instanceId,
   type DiagEntry,
 } from '@platform/storage/diag-store';
-import { buildLogFileName } from '@core/diagnostics/export-model';
+import { buildLogExport, buildLogFileName } from '@core/diagnostics/export-model';
+import type { ExportScope } from '@shared/types/diagnostics';
 import { el, replaceChildren } from './dom';
 import {
   patchCleanOption,
@@ -71,13 +72,14 @@ import { isNewerThan } from '@core/update/state';
 import { UPDATE_RELEASES_PAGE } from '@shared/constants/update';
 import type { UpdateStatusView } from '@shared/types/update';
 import {
-  buildExportPayload,
+  buildLoadingExport,
   describeLogsError,
   describeLogsMetaFallback,
   diagnosticsPane,
   downloadJson,
   type LogsMeta,
 } from './diagnostics';
+import { logViewerPane } from './log-viewer';
 
 /**
  * 四个一级 Tab。
@@ -124,7 +126,7 @@ const TAB_LABEL: Record<PanelTab, string> = {
 type PanelLevel = readonly { kind: SubKind }[];
 
 /** 二级浮层的种类 */
-type SubKind = 'homeClean' | 'diagnostics' | 'loadingDetail';
+type SubKind = 'homeClean' | 'diagnostics' | 'loadingDetail' | 'logViewer';
 
 /** 编排层对外暴露的句柄 */
 export interface PanelController {
@@ -477,6 +479,46 @@ export function mountPanelBody(actions: PanelActions): PanelController {
    */
   let diagEcho: string | null = null;
   let diagLoading = false;
+
+  /**
+   * 唯一的日志导出出口（T04）：主界面导出传空 scope，二级日志页传当前过滤范围。
+   *
+   * 组装仍交给 T02 的 `buildLogExport()`；这里只提供面板侧数据源与兜底，
+   * 不复制字段白名单。`scope` 是 `Partial<ExportScope>`，不传即"全部日志"。
+   */
+  const writeLogExport = (scope?: Partial<ExportScope>): void => {
+    const now = new Date();
+    const text = JSON.stringify(
+      buildLogExport({
+        rows: diagData?.rows ?? [],
+        logs: diagData?.logs ?? [],
+        /**
+         * `diagData === null` = **没采过**，兜底必须复用
+         * `describeLogsMetaFallback()`，不许在这里另写 ok/err 字面量。
+         */
+        logsMeta: diagData?.logsMeta ?? {
+          ...describeLogsMetaFallback(),
+          limit: DIAG_LIMIT,
+          instanceId: instanceId(),
+          readAt: now.getTime(),
+        },
+        version: diagVersion(),
+        now,
+        loading: buildLoadingExport(model?.loading ?? { kind: 'absent' }),
+        adClean: inspectAdClean(document),
+        trace: diagTrace,
+        echo: diagEcho,
+        ...(scope === undefined ? {} : { scope }),
+      }),
+      null,
+      2,
+    );
+    downloadJson(text, buildLogFileName(now));
+    /** 可观测闭环：只记 schema 与条数，不记任何文件内容 */
+    void diag('panel/log-export', `schema=2 count=${String(diagData?.logs?.length ?? 0)}`).catch(
+      () => undefined,
+    );
+  };
 
   /**
    * 加载快照是否**有一次读取在飞**（T5）。
@@ -1639,50 +1681,44 @@ export function mountPanelBody(actions: PanelActions): PanelController {
               loadDiag();
               render();
             },
-            exportJson: () => {
-              const now = new Date();
-              downloadJson(
-                buildExportPayload({
-                  rows: diagData?.rows ?? [],
-                  logs: diagData?.logs ?? [],
-                  /**
-                   * `diagData === null`（还没采完就点了导出）= **没读过**。
-                   * 兜底**必须和渲染侧共用 `describeLogsMetaFallback()`**
-                   * （task-28：两侧各写一份，正是 `logsMeta` 缺失时崩溃的根因）。
-                   * 唯一差别是这里多填了 `limit` / `readAt` —— 它们只用于展示与定位，
-                   * **不参与"是否可信"的判断**（`ok` / `err` 与渲染侧完全一致）。
-                   */
-                  logsMeta: diagData?.logsMeta ?? {
-                    ...describeLogsMetaFallback(),
-                    limit: DIAG_LIMIT,
-                    instanceId: instanceId(),
-                    readAt: now.getTime(),
-                  },
-                  version: diagVersion(),
-                  /**
-                   * 第八个字段（T8）：本次加载。
-                   *
-                   * `model?.loading` 缺席时给 `{kind:'absent'}` —— 与渲染侧
-                   * （`diagnosticsPane` 的 `data.loading`）**同一个兜底**，
-                   * 导出与界面不会一个说"没有记录"、另一个说"读取失败"。
-                   */
-                  loading: model?.loading ?? { kind: 'absent' },
-                  adClean: inspectAdClean(document),
-                  now,
-                  trace: diagTrace,
-                  echo: diagEcho,
-                }),
-                buildLogFileName(now),
-              );
-              /**
-               * 导出动作本身留一行可观测记录（T02）：只记 schema 与条数，
-               * 不记任何文件内容 / 自由文本，便于确认用户真的导出过。
-               */
-              void diag(
-                'panel/log-export',
-                `schema=2 count=${String(diagData?.logs?.length ?? 0)}`,
-              ).catch(() => undefined);
+            exportJson: () => writeLogExport(),
+            /** T04：从诊断主界面压栈进二级日志页（返回时逐层 pop） */
+            openLogViewer: () => {
+              stack = [...stack, { kind: 'logViewer' }];
+              render();
             },
+          },
+        ),
+      ]);
+      return;
+    }
+
+    if (top?.kind === 'logViewer') {
+      /**
+       * 二级日志页（T04）：数据仍来自诊断那一次采集，不在进页时重新取数 ——
+       * 用户点进来是为了看"刚才那批日志"，重取只会换一批、打断对照。
+       * ⟳ 提供显式重取，与主界面共用同一条 `loadDiag()` 口径。
+       */
+      if (diagData === null) {
+        replaceChildren(content, [el('p', 'pane-note', '正在采集诊断信息…')]);
+        return;
+      }
+      replaceChildren(content, [
+        logViewerPane(
+          diagData.logs,
+          diagData.logsMeta,
+          { levels: ['E', 'W', 'I', 'D'], source: 'all', query: '' },
+          {
+            back: () => {
+              stack = stack.slice(0, -1);
+              render();
+            },
+            refresh: () => {
+              diagData = null;
+              loadDiag();
+              render();
+            },
+            exportLog: (scope) => writeLogExport(scope),
           },
         ),
       ]);
