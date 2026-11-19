@@ -760,3 +760,32 @@ describe('★★ 概览卡四指标跳转', () => {
     pane.remove();
   });
 });
+
+/**
+ * ## ★★ 两个"异常"必须一眼可分（2026-11-20 用户提问）
+ *
+ * 概览卡数的是自检状态 bad；日志摘要数的是日志等级 E/C。
+ * 旧文案两处都只写「异常」，用户看到「概览 1 / 日志 0」以为算错了。
+ * 数字各自如实，靠文案消歧，不强行对齐。
+ */
+describe('★★ 自检异常 vs 日志异常：文案口径分离', () => {
+  it('★★ 同一屏里概览说"自检状态异常"，日志说"日志异常"', () => {
+    const pane = diagnosticsPane(
+      {
+        rows: [{ label: '坏自检', value: 'x', ok: false }],
+        logs: [{ at: 1, step: 'probe', detail: 'info', level: 'I', from: 'x' }],
+        version: 'test',
+        logsMeta: { ok: true, err: null, count: 1, limit: 500, instanceId: 'x', readAt: 0 },
+        loading: { kind: 'absent' },
+      },
+      { back: () => undefined, exportJson: () => undefined, refresh: () => undefined },
+    );
+
+    const badMetric = pane.querySelector<HTMLButtonElement>('.diag-overview-bad');
+    expect(badMetric?.getAttribute('aria-label')).toContain('自检状态异常');
+    const summary = pane.querySelector('.diag-log-summary')?.textContent ?? '';
+    expect(summary).toContain('日志异常 0');
+    expect(summary).toContain('日志信息 1');
+    expect(summary).toContain('此处只按日志等级计数；上方概览卡统计的是自检状态');
+  });
+});

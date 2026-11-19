@@ -225,6 +225,23 @@ function pageTracksRowsFrom(
     ...(playback !== null ? { ok: true } : {}),
   });
 
+  /**
+   * ## ⚠️ `improved === false` **不是异常**（2026-11-20 实机 bug 修复）
+   *
+   * PGC / UGC 真机日志里，两侧都是 2160p、取流号照样 19 条视频轨，
+   * 「对比结论 · 无提升」原本带 `ok: false` → 概览凭空多一个异常。
+   * 但"视频源本身没有更高档"是**正常结论**，不是故障。
+   *
+   * `CapabilityDiff` 只有 `improved` 这个聚合布尔，没有"两侧相同 vs 取流号更弱"
+   * 的独立字段（heightGain/frameRateGain 只能覆盖部分倒退，quality id 降级
+   * 在 height 相同时看不出来）。所以这里**不设 `ok`** 走中性：
+   *
+   * - 提升 → `ok: true`（这是扩展确实做到了的事）
+   * - 无提升 → 不设 `ok`（如实说"无提升"，但不塞进 bad，也不谎报 good）
+   * - 缺一侧数据 → 不设 `ok`（`v.diff === null`，原本就是中性）
+   *
+   * 三态纪律不变：unknown 绝不并进 good；只是不再把"没提升"当失败。
+   */
   rows.push({
     label: '对比结论',
     value: v.diff
@@ -232,9 +249,9 @@ function pageTracksRowsFrom(
         ? `提升 ${String(v.diff.heightGain)}p` +
           (v.diff.frameRateGain > 0 ? ` · +${String(v.diff.frameRateGain)}fps` : '') +
           (v.diff.hiResGained ? ' · +Hi-Res' : '')
-        : '无提升（两侧能力相同，或取流账号更弱）'
+        : '无提升（两侧能力相同，或取流账号更弱）—— 正常结论，不计入异常'
       : '无法比较（缺一侧数据）',
-    ...(v.diff ? { ok: v.diff.improved } : {}),
+    ...(v.diff?.improved === true ? { ok: true } : {}),
   });
 
   rows.push({

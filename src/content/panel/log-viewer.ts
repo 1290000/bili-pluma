@@ -169,6 +169,14 @@ export function logViewerPane(
     chipRow.appendChild(chip);
   }
   filter.appendChild(chipRow);
+  /**
+   * 日志页的 ERROR/WARNING/INFO/DEBUG 只数**日志等级**，
+   * 与诊断主界面概览卡的"正常/需处理/异常/未知"（自检状态）不是同一口径。
+   * 写清楚免得用户看到「概览异常 1、日志 ERROR 0」以为是同一个数算错了。
+   */
+  filter.appendChild(
+    el('p', 'pane-note', '这里只按日志等级计数；自检状态请看诊断主界面的概览卡。'),
+  );
 
   const sourceSelect = el('select', 'diag-source-select') as HTMLSelectElement;
   for (const option of ['all', ...SOURCES]) {

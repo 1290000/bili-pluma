@@ -76,6 +76,78 @@ describe('computeOverview 三态', () => {
   });
 });
 
+/**
+ * 2026-11-20 四份实机导出日志指向同一病根：把"中性/正常/不适用"计成 bad。
+ * 这三条按场景钉住概览计数，确保改一处不会漏掉另外两处。
+ *
+ * 注意：三态纪律下"读到 0 但页面没要求装规则"/"无提升"是**不设 ok**，
+ * 落在 unknown 而不是 good —— 不报异常即可，不谎报正常。
+ */
+describe('★★ 实机四场景：只有真故障才计入 bad', () => {
+  const row = (label: string, ok?: boolean) =>
+    ok === undefined ? { label, value: 'x' } : { label, value: 'x', ok };
+
+  it('★ 首页（非播放页）：DNR 标签页规则 0 不产 bad', () => {
+    const out = computeOverview(
+      [
+        row('播放代理总开关', true),
+        row('DNR 全局路径规则', true),
+        row('DNR 标签页规则'), // 0 条但本页不需要它 → 中性
+        row('当前页取流数据'),
+      ],
+      meta(true),
+      { kind: 'ok' },
+    );
+    expect(out).toEqual({ good: 4, warn: 0, bad: 0, unknown: 2, severity: 'unknown' });
+  });
+
+  it('★ 活动页：基线 absent 未知 + 无广告位警告，异常为 0', () => {
+    const out = computeOverview(
+      [
+        row('主账号基线 · BV1eoZ7BnEGy P1'), // festival absent → 不设 ok
+        row('播放代理总开关', true),
+        row('DNR 全局路径规则', true),
+        row('DNR 标签页规则', true),
+        row('对比结论'),
+      ],
+      meta(true),
+      { kind: 'ok' },
+      { candidates: 0, marked: 0, containerMissing: false, verdict: 'dead' },
+    );
+    expect(out.bad).toBe(0);
+    expect(out.warn).toBe(1);
+    expect(out.unknown).toBe(2);
+  });
+
+  it('★ PGC：两侧 2160p「无提升」+ 无广告位，异常为 0', () => {
+    const out = computeOverview(
+      [
+        row('主账号基线 · ep123 P1', true),
+        row('取流账号（页面 playurl 响应）', true),
+        row('对比结论'), // improved:false → 不设 ok
+      ],
+      meta(true),
+      { kind: 'ok' },
+      { candidates: 0, marked: 0, containerMissing: false, verdict: 'dead' },
+    );
+    expect(out).toEqual({ good: 4, warn: 1, bad: 0, unknown: 1, severity: 'warn' });
+  });
+
+  it('★ UGC：无提升中性 + 广告位 working，异常为 0', () => {
+    const out = computeOverview(
+      [
+        row('主账号基线 · BV1xx P1', true),
+        row('取流账号（页面 playurl 响应）', true),
+        row('对比结论'),
+      ],
+      meta(true),
+      { kind: 'ok' },
+      { candidates: 29, marked: 9, containerMissing: false, verdict: 'working' },
+    );
+    expect(out).toEqual({ good: 5, warn: 0, bad: 0, unknown: 1, severity: 'unknown' });
+  });
+});
+
 describe('summarizeLogs', () => {
   it('显式 level 优先，旧日志由 step/detail 推断；C 计入 error', () => {
     const out = summarizeLogs([

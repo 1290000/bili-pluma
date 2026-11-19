@@ -236,6 +236,37 @@ describe('festival：absent 是未知，不是异常', () => {
   });
 });
 
+/**
+ * PGC / UGC 真机日志：两侧都是 2160p、取流号同样拿到 19 条视频轨，
+ * "无提升"只是视频源没有更高档，不是故障。旧实现给这行 `ok: false`，
+ * 概览凭空多一个异常。`CapabilityDiff` 没有可靠的"更弱"独立字段，
+ * 所以统一走中性，既不报红也不谎报正常。
+ */
+describe('对比结论：无提升不是异常', () => {
+  it('★★ improved:false（两侧相同）→ 不设 ok，文案说明不计入异常', async () => {
+    const rows = await rowsFor(view('ssr', true, CAP));
+    const row = rows.find((r) => r.label === '对比结论');
+    expect(row).toBeDefined();
+    expect(row?.ok).toBeUndefined();
+    expect(row?.value).toContain('无提升');
+    expect(row?.value).toContain('不计入异常');
+  });
+
+  it('★ improved:true 仍然 ok:true（真提升照常算正常）', async () => {
+    const v = view('ssr', true, CAP);
+    v.diff = {
+      heightGain: 1080,
+      frameRateGain: 0,
+      hiResGained: false,
+      dolbyAudioGained: false,
+      dolbyVisionGained: false,
+      improved: true,
+    };
+    const rows = await rowsFor(v);
+    expect(rows.find((r) => r.label === '对比结论')?.ok).toBe(true);
+  });
+});
+
 describe('same-identity：中性 ≠ 正常', () => {
   /**
    * 一条容易犯的错：为了让 `tipFor` 不报警，把 `ok` 设成 `true`。

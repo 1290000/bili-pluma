@@ -1094,10 +1094,10 @@ type OverviewBucket = keyof HealthCounts;
 
 /** 四档指标的文字徽章（颜色只是第二通道，文字本身就能区分） */
 const OVERVIEW_BUCKETS: readonly (readonly [OverviewBucket, string, string])[] = [
-  ['good', '正常', '诊断自检信息'],
-  ['warn', '需处理', '诊断净化状态'],
-  ['bad', '异常', '诊断日志摘要'],
-  ['unknown', '未知', '诊断自检信息'],
+  ['good', '正常', '自检状态正常'],
+  ['warn', '需处理', '自检警告'],
+  ['bad', '异常', '自检状态异常'],
+  ['unknown', '未知', '自检未知或不适用'],
 ];
 
 const OVERVIEW_TARGETS: Record<OverviewBucket, string> = {
@@ -1196,10 +1196,16 @@ function logSummaryBar(
     const counts = summarizeLogs(logs);
     const line = el('div', 'diag-log-summary-counts');
     line.appendChild(el('span', 'diag-log-summary-info', `${String(logs.length)} 条`));
-    line.appendChild(el('span', 'diag-log-summary-error', `异常 ${String(counts.error)}`));
-    line.appendChild(el('span', 'diag-log-summary-warn', `警告 ${String(counts.warning)}`));
-    line.appendChild(el('span', undefined, `信息 ${String(counts.info)}`));
+    /**
+     * ⚠️ 这里的"异常"数的是**日志等级 E/C**，不是上方概览卡的**自检状态 bad**。
+     * 用户实机看到「概览有 1 异常、日志异常 0」而以为自相矛盾 —— 其实两者口径不同。
+     * 文案带上"日志"前缀 + 下面固定一行说明，一眼就能区分；数字本身保持如实。
+     */
+    line.appendChild(el('span', 'diag-log-summary-error', `日志异常 ${String(counts.error)}`));
+    line.appendChild(el('span', 'diag-log-summary-warn', `日志警告 ${String(counts.warning)}`));
+    line.appendChild(el('span', undefined, `日志信息 ${String(counts.info)}`));
     wrap.appendChild(line);
+    wrap.appendChild(el('p', 'pane-note', '此处只按日志等级计数；上方概览卡统计的是自检状态。'));
     if (logs.length === 0) wrap.appendChild(el('p', 'pane-note', '还没有日志。'));
   }
 

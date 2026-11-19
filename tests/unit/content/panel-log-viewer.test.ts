@@ -202,12 +202,14 @@ describe('★ 日志页组件：过滤与计数', () => {
     expect(box.textContent).toContain('content/c');
   });
 
-  it('★ 摘要卡给总数 / 当前显示 / ERROR / WARNING', () => {
+  it('★ 摘要卡给总数 / 当前显示 / ERROR / WARNING，并说明与概览口径不同', () => {
     const box = render();
     const text = box.querySelector('.diag-log-summary')?.textContent ?? '';
     for (const piece of ['总数 5', '当前显示 5', 'ERROR 2', 'WARNING 1']) {
       expect(text).toContain(piece);
     }
+    // 用户实机把"概览异常 1"和"日志 ERROR 0"当成同一个数 —— 文案必须拆开
+    expect(box.textContent).toContain('这里只按日志等级计数；自检状态请看诊断主界面的概览卡');
   });
 });
 

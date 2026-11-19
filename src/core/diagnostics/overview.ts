@@ -7,6 +7,14 @@
  * `ok === undefined`（以及任何未知值）→ unknown。
  * 绝不能写 `!ok` 或 `ok !== false` —— 那会把「没读到」算成正常，
  * 与 `collect.ts` 的 `tipFor()` 三态口径直接冲突。
+ *
+ * ## 2026-11-20 全量复核：`ok: false` 只允许表达真故障
+ *
+ * 本函数**不自己判故障**，只忠实计数上游给的三态。上游 `collect.ts` 里
+ * 保留 `ok: false` 的只有：InPrivate 未允许、基线真的坏（client-written /
+ * unparsable / 普通视频页 absent）、凭据未配置、总开关关闭、全局规则 0、
+ * "页面说装了标签页规则却读到 0"；"无提升 / 活动页 absent / 标签页规则 0
+ * （页面没要求装）/ adClean dead"都已改成中性或警告，不再进 bad。
  */
 
 import type {

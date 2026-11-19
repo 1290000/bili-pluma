@@ -1354,9 +1354,14 @@ describe('★★ 诊断主界面：概览卡 + 分组卡 + 日志摘要条', () 
       { at: 4, step: 'x' },
     ]);
     const text = box.querySelector('.diag-log-summary')?.textContent ?? '';
-    expect(text).toContain('异常 1');
-    expect(text).toContain('警告 1');
-    expect(text).toContain('信息 1');
+    expect(text).toContain('日志异常 1');
+    expect(text).toContain('日志警告 1');
+    expect(text).toContain('日志信息 1');
     expect(text).toContain('4 条');
+    /**
+     * 与概览卡的"异常"口径必须一眼可分：
+     * 概览数的是自检状态 bad，这里数的是日志等级 E/C。
+     */
+    expect(text).toContain('此处只按日志等级计数；上方概览卡统计的是自检状态');
   });
 });
