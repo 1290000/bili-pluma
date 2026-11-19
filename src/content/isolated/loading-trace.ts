@@ -611,10 +611,51 @@ export function recordPlayurl(state: LoadingTraceState, entry: ResourceEntryLike
 }
 
 /**
+ * ADR 0039 边界 7 的 proxy 包装：`https://<proxyHost>?url=<encodeURIComponent(原候选)>`。
+ *
+ * 候选过滤把命中 `proxyPathPrefix` 的 PCDN 候选整条编码进 `?url=`，于是**外层
+ * pathname 只剩 `/`**，原来的 `isMediaPath()` 前置门会把这类分片 100% 挡掉。
+ * 2026-11-20 实机日志里 `proxied === rewritten === 15`：15 条候选全部走了包装
+ * 分支，视频正常在播，`hosts` 却一条没有 —— 那个缺口就在这里。
+ *
+ * 判据只做三件事，且**只读不存**：
+ *   1. 外层 host 必须被 `classifyCdn()` 判为 `official`（proxyHost 按 ADR 0039
+ *      就是 B站 官方代理；顺手复用唯一一份域名判据，不在这里另写一份表）；
+ *   2. `url` 参数解出来的必须是绝对 http(s) URL，且它的 pathname 是媒体分片；
+ *   3. 只把内层的 `search` 交回给 `classifyCdn()` 判读一次（`os=mcdn` 靠它），
+ *      **内层 URL / path / query 一个字都不进 `hosts` / `events` / 快照**。
+ *
+ * 注意留在 `host` 里的是**外层** proxyHost：浏览器真的连的是官方代理，把它
+ * 换成内层 PCDN 主机等于对用户谎报流量去向（面板会画成橙色 P2P）。
+ *
+ * @param parsed 已解析的外层 URL
+ * @returns 内层 URL 的 query 串（供分类判读一次）；不是 proxy 包装则返回 `null`
+ */
+const PROXY_URL_PARAM = 'url';
+
+function proxyWrappedMediaSearch(parsed: URL): string | null {
+  const outerHost = parsed.hostname.toLowerCase();
+  if (classifyCdn(outerHost).cls !== 'official') return null;
+
+  // searchParams 已经做过 decodeURIComponent，拿到的就是原候选 URL 原文
+  const rawInner = parsed.searchParams.get(PROXY_URL_PARAM);
+  if (rawInner === null || rawInner.length === 0) return null;
+
+  const inner = parseUrl(rawInner);
+  if (inner === null) return null;
+  if (inner.protocol !== 'https:' && inner.protocol !== 'http:') return null;
+  if (!isMediaPath(inner.pathname)) return null;
+
+  // 只回传 query 供判读；局部变量 `inner` 随即消失，不进任何结构
+  return inner.search;
+}
+
+/**
  * URL → 「这条请求算不算媒体分片、属于哪条线路」。
  *
  * 两道判据，缺一不可：
  *   1. **路径**是媒体分片（`isMediaPath`）—— 挡掉同域下的静态资源（见那里的实测）
+ *      或是 ADR 0039 边界 7 的 **proxy 包装**（见 `proxyWrappedMediaSearch`）
  *   2. **host** 能被 `classifyCdn` 解析出来（任何 `cls` 都收，含 `unknown`）
  *
  * ## 2026-11-17（T13，P0-1）：`unknown` **不再被丢弃**
@@ -631,8 +672,8 @@ export function recordPlayurl(state: LoadingTraceState, entry: ResourceEntryLike
  * | `actual`（结论大字） | **不参与**（只在 `REAL_KINDS` 里挑，见 `snapshotOf`） |
  * | 界面 | 单独一态：「有 N 条线路认不出来源」+ 虚线空心圆 |
  *
- * 前置门仍然是 `isMediaPath()`：同域静态资源（`/pbp/data`、`*.webmask`）
- * 照样进不来 —— 那条判据一个字都没动。
+ * 前置门仍然是 `isMediaPath()`（加 proxy 包装的解包）：同域静态资源
+ * （`/pbp/data`、`*.webmask`）照样进不来 —— 那条判据一个字都没动。
  *
  * **不要**在这里加 `initiatorType` 判断 —— MSE 分片走 `xmlhttprequest`，
  * PGC 可能走 `fetch`，按类型过滤会把其中一类整体漏掉。
@@ -646,6 +687,7 @@ export function recordPlayurl(state: LoadingTraceState, entry: ResourceEntryLike
  * ⚠️ 边界是「**不存**」不是「**不许读**」：`parsed.search` 与 `parsed.pathname`
  * 各自只在本函数里被判读一次（前者进 `classifyCdn`，后者进 `isMediaPath`），
  * 回来的是 `{cls, flavor}` 与一个布尔值，`parsed` 随即作为局部变量消失。
+ * proxy 包装的内层 `search` 同理（见 `proxyWrappedMediaSearch`）。
  * **`host` 仍是唯一被保留下来的字符串** —— query 与 path 都不进任何结构。
  *
  * @param url resource 条目的 `name`
@@ -660,10 +702,16 @@ export function resolveMediaHost(url: string): MediaHost | null {
   if (host.length === 0) return null;
 
   // 路径判据先做：同域下大量静态资源（`/pbp/data`、`*.webmask`）在这里就被挡掉
-  if (!isMediaPath(parsed.pathname)) return null;
+  let search = parsed.search;
+  if (!isMediaPath(parsed.pathname)) {
+    // ADR 0039 边界 7：ADR 0038 之后的 proxy 包装，分片藏在 `?url=` 里
+    const innerSearch = proxyWrappedMediaSearch(parsed);
+    if (innerSearch === null) return null;
+    search = innerSearch;
+  }
 
   // query 在这一行被判读，之后不再被任何结构引用（见上面的边界说明）
-  const { cls, flavor } = classifyCdn(host, parsed.search);
+  const { cls, flavor } = classifyCdn(host, search);
   /**
    * ## 第二个类别：只看主机（ADR 0042）
    *

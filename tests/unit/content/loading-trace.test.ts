@@ -325,6 +325,78 @@ describe('resolveMediaHost —— 路径判据：只认媒体分片（2026-11-19
   });
 });
 
+/**
+ * ADR 0039 边界 7 的 proxy 包装（2026-11-20 实机漏采根因）。
+ *
+ * 改写后的 mcdn 候选不是「官方镜像 + 同 path」，而是整条 URL 被编码进
+ * `https://proxy-tf-all-ws.bilivideo.com?url=<encodeURIComponent(原串)>`。
+ * 外层 pathname 只有 `/`，旧实现的 `isMediaPath()` 前置门因此把这类分片
+ * **100% 挡掉** —— 那次导出日志 `proxied=15 / rewritten=15`、视频在播、
+ * `hosts=[]` 且时间轴没有 seg 事件，正是这个缺口。
+ *
+ * 反向验证：把 `resolveMediaHost()` 里的 `proxyWrappedMediaSearch()` 分支删掉，
+ * 本组前两条必红（返回 null / hosts 为空）。
+ */
+describe('resolveMediaHost / recordResource —— proxy 包装的 mcdn 分片（ADR 0039 边界 7）', () => {
+  const PROXY_HOST = 'proxy-tf-all-ws.bilivideo.com';
+  /** 原候选：真实 mcdn 主机 + proxyPathPrefix + 取流凭据 + os=mcdn */
+  const INNER_SEG =
+    'https://xy116x196x140x25xy.mcdn.bilivideo.cn:8082/v1/resource/upgcxcode/42/99/x.m4s?upsig=SECRET123&uparams=AA,BB&os=mcdn';
+  const WRAPPED = `https://${PROXY_HOST}?url=${encodeURIComponent(INNER_SEG)}`;
+
+  it('★ 外层 pathname 是 `/` 仍是媒体分片：host 取外层代理，os=mcdn 从内层判读', () => {
+    expect(resolveMediaHost(WRAPPED)).toEqual({
+      host: PROXY_HOST,
+      cls: 'pcdn',
+      // 只看主机：官方代理 —— 面板据此说「官方镜像（资源标记为 mcdn）」而不是橙色 P2P
+      flavor: null,
+      hostCls: 'official',
+    });
+  });
+
+  it('★ recordResource 计入 hosts 并产出 seg-req / seg-res（旧实现这里是 0 条）', () => {
+    const state = createTraceState();
+    expect(recordResource(state, { name: WRAPPED, startTime: 1000, responseEnd: 1200 })).toBe(true);
+
+    expect(state.hosts.get(PROXY_HOST)?.count).toBe(1);
+    expect(state.events.map((e) => e.stage)).toEqual(['seg-req', 'seg-res']);
+    expect(state.events[0]).toMatchObject({ t: 1000, host: PROXY_HOST, kind: 'pcdn' });
+    expect(state.events[1]).toMatchObject({ t: 1200, host: PROXY_HOST, kind: 'pcdn' });
+
+    const snap = snapshotOf(state, null);
+    expect(snap.confidence).toBe('measured');
+    expect(snap.actual?.host).toBe(PROXY_HOST);
+  });
+
+  it('★ 内层 URL / 凭据一个字都不进快照（只留 host 与枚举）', () => {
+    const state = createTraceState();
+    recordResource(state, { name: WRAPPED, startTime: 1000, responseEnd: 1200 });
+    const serialized = JSON.stringify(snapshotOf(state, null));
+    for (const marker of ['SECRET123', 'upsig', 'uparams', 'xy116', '8082', 'upgcxcode']) {
+      expect(serialized).not.toContain(marker);
+    }
+    expect(serialized).not.toContain('%3A');
+  });
+
+  it('⛔ 外层不是官方代理时，`?url=` 不解锁（不把任意页面当线路）', () => {
+    expect(resolveMediaHost(`https://evil.test?url=${encodeURIComponent(INNER_SEG)}`)).toBeNull();
+  });
+
+  it('⛔ `?url=` 指向非媒体路径仍不收（前置门没有整体放宽）', () => {
+    const inner = 'https://xy116.mcdn.bilivideo.cn/x/player/playurl?os=mcdn';
+    expect(resolveMediaHost(`https://${PROXY_HOST}?url=${encodeURIComponent(inner)}`)).toBeNull();
+  });
+
+  it('⛔ 普通分片不被误当包装解包（原路径判据优先，行为不变）', () => {
+    expect(resolveMediaHost('https://cn-cq-gd-bcache-19.bilivideo.com/x.m4s?upsig=1')).toEqual({
+      host: 'cn-cq-gd-bcache-19.bilivideo.com',
+      cls: 'official',
+      flavor: 'self-built',
+      hostCls: 'official',
+    });
+  });
+});
+
 describe('recordPlayurl —— 第二条通道：B站 取流接口（T12）', () => {
   /** 普通视频的 playurl（旧接口） */
   const PLAYURL = 'https://api.bilibili.com/x/player/playurl?avid=1&cid=999&qn=80&fnval=4048';
