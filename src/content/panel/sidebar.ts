@@ -1395,6 +1395,13 @@ export const PANEL_CSS = `
   background: var(--pluma-card);
 }
 
+/* 概览卡点击后的落点提示：让"跳过去了"看得见，不靠焦点边框的默认样式 */
+.diag-group-focus,
+.diag-log-summary.diag-group-focus {
+  outline: 2px solid var(--pluma-accent);
+  outline-offset: 2px;
+}
+
 .diag-group-title {
   margin: 0;
   color: var(--pluma-text);

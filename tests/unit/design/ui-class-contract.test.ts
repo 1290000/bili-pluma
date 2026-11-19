@@ -111,6 +111,8 @@ const CONTRACT: Record<string, readonly string[]> = {
     'diag-overview-unknown',
     'diag-group',
     'diag-group-title',
+    /** 概览卡跳转落点的可见反馈（2026-11-20 实机 bug 修复） */
+    'diag-group-focus',
     'diag-log-summary',
     'diag-log-summary-title',
     'diag-log-summary-counts',

@@ -69,8 +69,12 @@ export function computeOverview(
   else add('unknown'); // absent 是「本页没有这条通道」，中性/未知，不是失败
 
   if (adClean !== undefined && adClean !== null) {
-    if (adClean.containerMissing === true) add('warn');
-    else if (adClean.verdict === 'dead') add('bad');
+    /**
+     * `dead` = "整页连广告位容器都没有" —— 它说的是**判据可能失效**，
+     * 不是扩展做错了事。UI 文案（`adCleanVerdictText`）与 `markedRow` 的色调
+     * 都把 dead 当警告；这里必须同口径，否则活动页会多一个假"异常"。
+     */
+    if (adClean.containerMissing === true || adClean.verdict === 'dead') add('warn');
     else if (adClean.verdict === 'working') add('good');
     else add('unknown'); // suspect：预筛宽于判据是设计，不报警也不报正常
   }

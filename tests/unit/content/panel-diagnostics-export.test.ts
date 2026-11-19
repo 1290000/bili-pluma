@@ -1309,7 +1309,13 @@ describe('★★ 诊断主界面：概览卡 + 分组卡 + 日志摘要条', () 
     );
   }
 
-  it('★ 健康概览卡 4 指标可点，异常指标聚焦日志摘要条', () => {
+  it('★ 健康概览卡 4 指标可点，异常指标聚焦真正有红行的环境自检分组', () => {
+    /**
+     * 2026-11-20 更正：旧断言钉住"异常 → 日志摘要条"，但概览里的 bad
+     * 主要来自自检行（本 fixture 的「坏」就在环境自检）。静态映射会让用户
+     * 点「异常」后看不到红行，正是实机报的"没跳到对应位置"。
+     * box 未挂到 document 时 focus() 不改 activeElement，tabIndex 仍是处理器跑过的证据。
+     */
     const box = render();
     const metrics = [...box.querySelectorAll<HTMLButtonElement>('.diag-overview-metric')];
     expect(metrics).toHaveLength(4);
@@ -1318,8 +1324,8 @@ describe('★★ 诊断主界面：概览卡 + 分组卡 + 日志摘要条', () 
     }
     const bad = metrics.find((m) => m.textContent?.includes('异常'));
     bad?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    // box 未挂到 document 时 focus() 不会改 activeElement；tabIndex 是跳转处理器确实跑过的证据
-    expect(box.querySelector('.diag-log-summary')?.getAttribute('tabindex')).toBe('-1');
+    expect(box.querySelector('#diag-group-facts')?.getAttribute('tabindex')).toBe('-1');
+    expect(box.querySelector('.diag-log-summary')?.getAttribute('tabindex')).toBeNull();
   });
 
   it('★ 主界面不再铺开详细日志（摘要条只给计数与入口）', () => {

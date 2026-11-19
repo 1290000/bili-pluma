@@ -51,6 +51,7 @@ import {
 } from '@platform/storage/diag-store';
 import { buildLogExport, buildLogFileName } from '@core/diagnostics/export-model';
 import type { ExportScope } from '@shared/types/diagnostics';
+import { parsePlayPage } from '@shared/utils/video-page';
 import { el, replaceChildren } from './dom';
 import {
   patchCleanOption,
@@ -830,8 +831,16 @@ export function mountPanelBody(actions: PanelActions): PanelController {
          *
          * 见 `CollectOptions` 的注释。`null` 与 `undefined` 语义不同：
          * 传 `null` = "本页就是没有"，不会被当成"没传"。
+         *
+         * `playPageKind` 同理：判据只走 `parsePlayPage()`（AGENTS.md §4.3），
+         * 面板把"当前页是哪类播放页"的结论交给 `collectFacts()`，
+         * 由它区分活动页的基线缺失与视频页的真异常、以及标签页规则 0 是否正常。
          */
-        const rows = await collectFacts({ pageView: model?.pageView ?? null });
+        const playPageKind = parsePlayPage(window.location.href)?.kind ?? null;
+        const rows = await collectFacts({
+          pageView: model?.pageView ?? null,
+          playPageKind,
+        });
         /**
          * ⚠️ **探针必须在 `readDiag()` 之前**：后者会吞掉异常，
          * 之后就没有任何线索能判断"这次到底读到没有"了。见 `diagData` 的注释。

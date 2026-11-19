@@ -57,6 +57,23 @@ describe('computeOverview 三态', () => {
     expect(withAd.warn).toBe(1);
     expect(withAd.severity).toBe('warn');
   });
+
+  it('★★ dead（整页没有广告位）记 warn，不再算异常', () => {
+    /**
+     * 2026-11-20 实机 bug：活动页概览报 2 异常，其中一条就是
+     * "实际命中并标记 0"。但同段结论句写的是"警告"，`markedRow` 也该是 warn。
+     * 页面本来就没有广告位 ≠ 扩展故障；这里把口径钉住。
+     */
+    const out = computeOverview(
+      [],
+      meta(true),
+      { kind: 'ok' },
+      { candidates: 0, marked: 0, containerMissing: false, verdict: 'dead' },
+    );
+    expect(out.bad).toBe(0);
+    expect(out.warn).toBe(1);
+    expect(out.severity).toBe('warn');
+  });
 });
 
 describe('summarizeLogs', () => {

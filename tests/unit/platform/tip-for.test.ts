@@ -95,16 +95,35 @@ describe('★ DNR 标签页规则：三态', () => {
     expect(tip).not.toContain('没装上');
   });
 
-  it('ok === false → 说明"标签页规则为 0 是正常的"（当前没有视频页）', () => {
+  it('★ ok === false → 说"页面已确认装了、却读到 0"（真不一致才报警）', () => {
+    /**
+     * 2026-11-20 更正：旧测试写的是「标签页规则为 0 是正常的」，
+     * 但同一行又带 `ok: false`（概览会算成异常）—— 文案与判据自相矛盾，
+     * 正是用户实机看到的"结论说正常、红点说异常"。现在 `collectFacts()`
+     * 只在真矛盾时产 `ok: false`，文案也改成如实报警。
+     */
     const rows: DiagRow[] = [
       { label: '播放代理总开关', value: '已开启（3 条路径规则）', ok: true },
       { label: 'DNR 全局路径规则', value: '3', ok: true },
       { label: 'DNR 标签页规则', value: '0', ok: false },
     ];
     const tip = tipFor(rows);
-    expect(tip).toContain('标签页规则为 0');
-    // 这条也不该说"没装上"
+    expect(tip).toContain('没有标签页规则');
+    expect(tip).toContain('不一致');
+    // 这不是"全局规则没装上"，别把两种故障混为一谈
     expect(tip).not.toContain('全局规则没装上');
+  });
+
+  it('★★ ok === undefined（读到 0 但页面没要求装）→ 文案说正常，判据也不红', () => {
+    const rows: DiagRow[] = [
+      { label: '播放代理总开关', value: '已开启（3 条路径规则）', ok: true },
+      { label: 'DNR 全局路径规则', value: '3', ok: true },
+      { label: 'DNR 标签页规则', value: '0（当前没有需要标签页规则的播放页，正常）' },
+    ];
+    const tip = tipFor(rows);
+    expect(tip).toContain('标签页规则为 0');
+    expect(tip).toContain('正常');
+    expect(tip).not.toContain('不一致');
   });
 
   it('ok === true → 规则齐全', () => {

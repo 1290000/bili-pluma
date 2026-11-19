@@ -22,6 +22,7 @@ import { readStreamingIdentity } from '@platform/storage/streaming-identity-stor
 import { DEFAULT_STREAMING_IDENTITY, isStreamingReady } from '@shared/constants/streaming-identity';
 import type { PageTracksView, PrimaryBaselineReason } from '@shared/types/playinfo';
 import type { DiagRow } from '@shared/types/diagnostics';
+import type { PlayPageInfo } from '@shared/utils/video-page';
 
 /**
  * `DiagRow` 等规范类型已下沉到 `shared/types/diagnostics.ts`（core 要用它们，
@@ -69,10 +70,29 @@ const REASON_TEXT: Record<PrimaryBaselineReason, string> = {
 export interface CollectOptions {
   /** 见上方表格。不传 = 自己去查（options 行为不变） */
   pageView?: PageTracksView | null;
+  /**
+   * 当前页的播放页类型，由调用方用 `parsePlayPage(location.href)?.kind` 算好后传入。
+   *
+   * ## 为什么必须显式传，而不是在这里读 `location`
+   *
+   * 本模块同时被页内面板与 options 页调用；options 页的 `location` 根本不是 B站页面。
+   * 更关键的是 AGENTS.md §4.3 的判据纪律：播放页识别只许走 `parsePlayPage()`，
+   * 路径字面量只许留在 `video-page.ts` / `routes.ts`。这里只消费结论，不自己判 URL。
+   *
+   * | 传值 | 含义 |
+   * | --- | --- |
+   * | `undefined` | 调用方没给（老调用 / options）→ **不据此断言任何页面类型** |
+   * | `null` | 调用方已确认当前不是受支持的播放页 |
+   * | `'video' / 'pgc' / 'festival'` | `parsePlayPage()` 解析出的当前页类型 |
+   */
+  playPageKind?: PlayPageInfo['kind'] | null;
 }
 
 /** 当前页两侧的取流数据 —— ADR 0014 的验证门就看这几行 */
-async function pageTracksRows(injected?: PageTracksView | null): Promise<DiagRow[]> {
+async function pageTracksRows(
+  injected: PageTracksView | null | undefined,
+  playPageKind: PlayPageInfo['kind'] | null | undefined,
+): Promise<DiagRow[]> {
   const rows: DiagRow[] = [];
 
   /**
@@ -93,7 +113,7 @@ async function pageTracksRows(injected?: PageTracksView | null): Promise<DiagRow
       });
       return rows;
     }
-    return pageTracksRowsFrom(injected, rows);
+    return pageTracksRowsFrom(injected, rows, playPageKind);
   }
 
   const res = await queryPageState();
@@ -117,7 +137,7 @@ async function pageTracksRows(injected?: PageTracksView | null): Promise<DiagRow
     return rows;
   }
 
-  return pageTracksRowsFrom(res.view, rows);
+  return pageTracksRowsFrom(res.view, rows, playPageKind);
 }
 
 /**
@@ -126,7 +146,11 @@ async function pageTracksRows(injected?: PageTracksView | null): Promise<DiagRow
  * 从原 `pageTracksRows()` 的后半段**原样切出**（不重写逻辑），
  * 两条入口共用：options 走 `queryPageState()` 拿到的 view，面板走自己手里的 view。
  */
-function pageTracksRowsFrom(v: PageTracksView, rows: DiagRow[]): DiagRow[] {
+function pageTracksRowsFrom(
+  v: PageTracksView,
+  rows: DiagRow[],
+  playPageKind: PlayPageInfo['kind'] | null | undefined,
+): DiagRow[] {
   const primary = v.primary;
   const playback = v.playback?.capability ?? null;
 
@@ -163,12 +187,29 @@ function pageTracksRowsFrom(v: PageTracksView, rows: DiagRow[]): DiagRow[] {
    */
   const neutral = primary.reason === 'same-identity';
 
+  /**
+   * ## 活动页：`absent` 是**技术上必然**，不是异常（HANDOFF 硬约定 21）
+   *
+   * 活动页只有 `window.__INITIAL_STATE__`，没有 `__playinfo__`；主账号基线在那儿
+   * 根本取不到。把这条标成 `ok: false` 会让活动页多出一个假异常，还把
+   * `tipFor()` 的第一优先结论变成「主账号基线不可用」，遮蔽真正要看的东西。
+   *
+   * 与 `same-identity` 同一手法：**不设 `ok`**（走 unknown），并如实说明原因。
+   * 普通视频页真的没有 `__playinfo__` 仍然保持 `ok: false` —— 那才是异常。
+   *
+   * ⚠️ 页面类型只能来自 `parsePlayPage()`（经 `playPageKind` 传入），
+   * 不能从 `pageKey` 前缀猜：活动页的 `pageKey` 也是 bvid，和视频页完全同形。
+   */
+  const festivalBaselineAbsent = primary.reason === 'absent' && playPageKind === 'festival';
+  const baselineIsNeutral = neutral || festivalBaselineAbsent;
+
   rows.push({
     label: `主账号基线 · ${v.pageKey} P${String(v.p)}`,
     value:
       REASON_TEXT[primary.reason] +
-      (primary.capability ? ` · 最高 ${String(primary.capability.maxHeight)}p` : ''),
-    ...(neutral ? {} : { ok: primary.usable }),
+      (primary.capability ? ` · 最高 ${String(primary.capability.maxHeight)}p` : '') +
+      (festivalBaselineAbsent ? '（活动页只有 __INITIAL_STATE__，基线未知）' : ''),
+    ...(baselineIsNeutral ? {} : { ok: primary.usable }),
   });
 
   rows.push({
@@ -468,7 +509,7 @@ export async function collectFacts(opts: CollectOptions = {}): Promise<DiagRow[]
   //
   // ⚠️ 把 `opts.pageView` **原样传下去**（可能是 `undefined` / `null` / 对象），
   // 不要在这里做 `?? undefined` 之类的归一 —— 三者语义不同，见 `CollectOptions`。
-  for (const r of await pageTracksRows(opts.pageView)) rows.push(r);
+  for (const r of await pageTracksRows(opts.pageView, opts.playPageKind)) rows.push(r);
 
   // 3) 窗口
   if (facts.windows === null) {
@@ -585,8 +626,42 @@ export async function collectFacts(opts: CollectOptions = {}): Promise<DiagRow[]
     put('DNR 全局路径规则', pathRules.length, pathRules.length > 0);
     for (const id of pathRules.slice(0, 5)) put(`  ${String(id)}`, '(规则 id)', true);
 
-    put('DNR 标签页规则', tabRules.length, tabRules.length > 0);
-    for (const id of tabRules.slice(0, 5)) put(`  ${String(id)}`, '(标签页规则 id)', true);
+    /**
+     * ## 标签页规则 0：**不是天然异常**（2026-11-20 实机 bug 修复）
+     *
+     * 标签页规则只在 `page/activate` 明确回报 `'ok'`（装上了）时才该存在：
+     * 首页 / 直播页不注入 content，根本没有标签页规则；单账号模式（`'self'` /
+     * `'page-identity'`）与总开关关闭时也会主动清掉它。这些场景下 0 是**正常**。
+     *
+     * 所以判据从"读到 0 就红"改成：
+     *
+     * | 情况 | 产行 | `ok` |
+     * | --- | --- | --- |
+     * | 读到 > 0 | 是 | `true` |
+     * | 读到 0，且当前页 `proxyIdentity === 'ok'` 且总开关开着 | 是 | `false`（真不一致） |
+     * | 读到 0，但当前页没要求装标签页规则 / 不是播放页 | 是 | **不设**（中性） |
+     * | 读不到（`dnrRuleIds === null`） | **不产行** | —— |
+     *
+     * 关键：这里**不放宽**判据 —— 只在"页面自己说装了规则却读到 0"这一种
+     * 真正矛盾的场景才报警；其余场景本来就不该报警，文案也不再自相矛盾。
+     */
+    const view = opts.pageView;
+    const expectedTabRule =
+      view !== null && view !== undefined && proxy.enabled && view.proxyIdentity === 'ok';
+    if (tabRules.length > 0) {
+      put('DNR 标签页规则', tabRules.length, true);
+      for (const id of tabRules.slice(0, 5)) put(`  ${String(id)}`, '(标签页规则 id)', true);
+    } else if (expectedTabRule) {
+      put('DNR 标签页规则', '0（页面已确认装上规则，但这里读到 0 —— 不一致）', false);
+    } else {
+      // 读到 0，但当前页本就不需要标签页规则：如实报数，走三态里的"未知/中性"
+      put(
+        'DNR 标签页规则',
+        opts.playPageKind === null || opts.playPageKind === undefined
+          ? '0（当前没有需要标签页规则的播放页，正常）'
+          : '0（当前页没有要求装标签页规则，正常）',
+      );
+    }
   }
 
   // 8) manifest
@@ -696,7 +771,14 @@ export function tipFor(rows: readonly DiagRow[]): string {
     return '全局规则正常；标签页规则状态未知（当前环境读不到）。';
   }
   if (tabRow.ok === false) {
-    return '全局规则正常。标签页规则为 0 表示当前没有打开视频页（正常）。';
+    return (
+      '全局规则正常，但当前播放页没有标签页规则 —— ' +
+      '页面说已装上却读到 0（不一致），代理可能没生效。'
+    );
+  }
+  if (tabRow.ok === undefined) {
+    // 0 条但不需要标签页规则（首页 / 单账号 / 开关关）—— 与 collectFacts 的判据同源
+    return '全局规则正常。标签页规则为 0 是当前页面不需要它（正常）。';
   }
 
   return '规则齐全。两者都有 = 视频页正在被代理。';

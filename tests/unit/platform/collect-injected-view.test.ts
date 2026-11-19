@@ -34,7 +34,7 @@ vi.mock('@platform/page/page-state-client', () => ({
   queryPageState: (...a: unknown[]) => mocks.queryPageState(...a),
 }));
 
-import { collectFacts } from '@platform/diagnostics/collect';
+import { collectFacts, tipFor } from '@platform/diagnostics/collect';
 import type { PageTracksView } from '@shared/types/playinfo';
 
 /** 一份最小可用的 view：主账号基线可用、播放账号有 1080P */
@@ -292,6 +292,68 @@ describe('★ diag/facts 失败 / 部分失败时的降级（2026-11-09 真机�
     const pathRow = rows.find((r) => r.label === 'DNR 全局路径规则');
     expect(pathRow).toBeDefined();
     expect(pathRow?.ok).toBe(false);
+  });
+
+  it('★★ 标签页规则 0 + 非播放页 → 中性（不再把首页误报成异常）', async () => {
+    /**
+     * 实机 bug：首页上概览卡报 1 异常，红点就落在这一行，
+     * 而 tipFor 却说「标签页规则为 0 表示当前没有打开视频页（正常）」。
+     * 现在读到 0 但页面没要求装规则 → **不设 ok**，概览算 unknown，
+     * 文案也不再说"异常"。`ok === undefined` 绝不并进 good。
+     */
+    installWithDiagReply({
+      type: 'diag/facts:ok',
+      facts: {
+        incognitoAllowed: true,
+        windows: null,
+        cookieStores: null,
+        dnrRuleIds: { path: [10001], tab: [] },
+      },
+    });
+    const rows = await collectFacts({ pageView: null, playPageKind: null });
+    const tabRow = rows.find((r) => r.label === 'DNR 标签页规则');
+    expect(tabRow).toBeDefined();
+    expect(tabRow?.ok).toBeUndefined();
+    expect(tabRow?.value).toContain('正常');
+    expect(tipFor(rows)).toContain('正常');
+    expect(tipFor(rows)).not.toContain('不一致');
+  });
+
+  it('★★ 播放页已确认装规则、却读到 0 条 → ok:false（真矛盾才报警）', async () => {
+    installWithDiagReply({
+      type: 'diag/facts:ok',
+      facts: {
+        incognitoAllowed: true,
+        windows: null,
+        cookieStores: null,
+        dnrRuleIds: { path: [10001], tab: [] },
+      },
+    });
+    const rows = await collectFacts({
+      // page/activate 说装上了，诊断却读到 0 —— 这才是该报的异常
+      pageView: view({ proxyIdentity: 'ok' }),
+      playPageKind: 'video',
+    });
+    const tabRow = rows.find((r) => r.label === 'DNR 标签页规则');
+    expect(tabRow?.ok).toBe(false);
+    expect(tipFor(rows)).toContain('不一致');
+  });
+
+  it('★ 播放页但 page/activate 没说 ok（单账号 / 开关关）→ 0 条不报警', async () => {
+    installWithDiagReply({
+      type: 'diag/facts:ok',
+      facts: {
+        incognitoAllowed: true,
+        windows: null,
+        cookieStores: null,
+        dnrRuleIds: { path: [10001], tab: [] },
+      },
+    });
+    const rows = await collectFacts({
+      pageView: view({ proxyIdentity: 'self' }),
+      playPageKind: 'video',
+    });
+    expect(rows.find((r) => r.label === 'DNR 标签页规则')?.ok).toBeUndefined();
   });
 
   it('★ InPrivate = false 时是 ok:false（读到了"未允许"）', async () => {

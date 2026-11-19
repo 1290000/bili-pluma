@@ -976,15 +976,19 @@ function adCleanSection(ad: {
   /**
    * 色调只给**够格的证据**：
    *
-   * - `bad`（红）：`dead` —— 整页连候选都没有，这才是"判据可能挂了"
-   * - `warn`（琥珀）：`containerMissing` —— 容器超时，结构与预期不符
+   * - `warn`（琥珀）：`dead`（整页连候选都没有 = 判据可能挂了）与 `containerMissing`
+   *   （容器超时，结构与预期不符）。两者都是"需要看一眼"，不是扩展自身故障。
    * - 中性：`suspect` —— 预筛宽于判据是**设计**，候选在而判据不命中多半正常
    *
    * ⚠️ `suspect` **不给** warn：那样每个正常无广告页都会亮黄，等于教用户
    * 忽略这个颜色（告警疲劳，本项目在别处也记过同一条）。
    */
-  if (ad.verdict === 'dead') markedRow.classList.add('bad');
-  else if (ad.containerMissing) markedRow.classList.add('warn');
+  /**
+   * ⚠️ `dead` 曾画成 `bad`，但同段结论句（`pane-note.warn`）与 `computeOverview()`
+   * 都把它当警告 —— 三处口径不一致会让活动页凭空多一个"异常"。
+   * 2026-11-20 统一成 warn：页面本来就没有广告位 ≠ 扩展故障。
+   */
+  if (ad.verdict === 'dead' || ad.containerMissing) markedRow.classList.add('warn');
   facts.appendChild(markedRow);
 
   wrap.appendChild(facts);
@@ -1103,6 +1107,32 @@ const OVERVIEW_TARGETS: Record<OverviewBucket, string> = {
   unknown: 'diag-group-facts',
 };
 
+/**
+ * 每档"该往哪跳"的优先顺序。
+ *
+ * ⚠️ 不是四张卡片各绑死一个 id：用户点「异常」是想看**哪几行红了**，
+ * 而红行通常在「环境自检」，不在「日志摘要」。静态映射会让点击后
+ * 看起来"跳错了地方"，正是 2026-11-20 实机报的 bug。
+ */
+const OVERVIEW_TARGET_ORDER: Record<OverviewBucket, readonly string[]> = {
+  good: ['diag-group-facts', 'diag-group-adclean', 'diag-group-playback', 'diag-group-logs'],
+  warn: ['diag-group-adclean', 'diag-group-facts', 'diag-group-playback', 'diag-group-logs'],
+  bad: ['diag-group-facts', 'diag-group-playback', 'diag-group-logs', 'diag-group-adclean'],
+  unknown: ['diag-group-facts', 'diag-group-adclean', 'diag-group-playback', 'diag-group-logs'],
+};
+
+function bucketOfRow(row: DiagRow): OverviewBucket {
+  if (row?.ok === true) return 'good';
+  if (row?.ok === false) return 'bad';
+  return 'unknown';
+}
+
+function bucketOfAdClean(ad: AdCleanView): OverviewBucket {
+  if (ad.containerMissing === true || ad.verdict === 'dead') return 'warn';
+  if (ad.verdict === 'working') return 'good';
+  return 'unknown';
+}
+
 /** 分组卡：复用 `.unlock-card` 材质，不叠第二层卡片 */
 function diagGroup(id: string, title: string, nodes: readonly HTMLElement[]): HTMLElement {
   const group = el('section', 'diag-group');
@@ -1114,12 +1144,11 @@ function diagGroup(id: string, title: string, nodes: readonly HTMLElement[]): HT
 
 /**
  * 健康概览卡：四档计数来自 core 纯函数，未知项绝不并进正常。
- * 每个指标整块可点，跳到对应的分组（T04 的二级日志页入口另行接入）。
+ * 每个指标整块可点；跳哪里由 `jump(bucket, label)` 按当前数据算。
  */
 function overviewCard(
   overview: HealthCounts & { severity: HealthSeverity },
-  hasAdClean: boolean,
-  jump: (id: string) => void,
+  jump: (bucket: OverviewBucket, label: string) => void,
 ): HTMLElement {
   const card = el('div', 'diag-overview');
   card.setAttribute('role', 'group');
@@ -1131,12 +1160,10 @@ function overviewCard(
     button.setAttribute('aria-label', `${ariaLabel}：${label} ${String(overview[bucket])} 项`);
     button.appendChild(el('span', 'diag-overview-num', String(overview[bucket])));
     button.appendChild(el('span', 'diag-overview-label', label));
-    const target =
-      bucket === 'warn' && !hasAdClean ? OVERVIEW_TARGETS.unknown : OVERVIEW_TARGETS[bucket];
     button.addEventListener('click', (ev) => {
       ev.stopPropagation();
       ev.preventDefault();
-      jump(target);
+      jump(bucket, label);
     });
     card.appendChild(button);
   }
@@ -1257,13 +1284,57 @@ export function diagnosticsPane(
   const meta: LogsMeta = data.logsMeta ?? describeLogsMetaFallback();
   const overview = computeOverview(data.rows, meta, data.loading, data.adClean);
 
-  /** 指标点击后聚焦对应分组；jsdom 没有 scrollIntoView，聚焦本身就是可断言的跳转 */
-  const jumpTo = (id: string): void => {
-    const target = box.querySelector<HTMLElement>(`#${id}`);
-    if (!target) return;
+  /**
+   * 四档在**当前数据**里各落在哪些分组。与 `computeOverview()` 用同一批输入，
+   * 所以点「异常」会去真正有红行的「环境自检」，而不是固定跳到日志摘要。
+   */
+  const bucketsByGroup: Record<string, OverviewBucket[]> = {
+    [OVERVIEW_TARGETS.good]: data.rows.map(bucketOfRow),
+    [OVERVIEW_TARGETS.warn]: data.adClean === undefined ? [] : [bucketOfAdClean(data.adClean)],
+    'diag-group-playback': [
+      data.loading.kind === 'ok' ? 'good' : data.loading.kind === 'unanswered' ? 'bad' : 'unknown',
+    ],
+    [OVERVIEW_TARGETS.bad]: [meta.ok === true ? 'good' : meta.ok === false ? 'bad' : 'unknown'],
+  };
+
+  /** 点击后的可见反馈：任何一次点击都不能静默无反应 */
+  const jumpFeedback = el('p', 'pane-note');
+  jumpFeedback.setAttribute('role', 'status');
+  jumpFeedback.setAttribute('aria-live', 'polite');
+  jumpFeedback.hidden = true;
+
+  /**
+   * 指标点击 → 找**当前真的含这一档**的分组；找不到就跳最近的信息位置并说清楚。
+   *
+   * jsdom 没有 `scrollIntoView`，聚焦本身可断言；真机用 `block:'start'`
+   * （`nearest` 在目标已经露出一角时不会滚，用户会觉得"点了没动"）。
+   */
+  const jumpTo = (bucket: OverviewBucket, label: string): void => {
+    const ordered = OVERVIEW_TARGET_ORDER[bucket];
+    const hit = ordered.find((id) => bucketsByGroup[id]?.includes(bucket));
+    const fallback =
+      bucket === 'warn' && data.adClean === undefined
+        ? OVERVIEW_TARGETS.unknown
+        : OVERVIEW_TARGETS[bucket];
+    const targetId = hit ?? fallback;
+    const target = box.querySelector<HTMLElement>(`#${targetId}`);
+
+    jumpFeedback.hidden = false;
+    if (!target) {
+      jumpFeedback.textContent = `找不到「${label}」对应的分组，已停留在概览卡。`;
+      return;
+    }
+    jumpFeedback.textContent = hit
+      ? `已定位到「${label}」所在分组。`
+      : `当前没有「${label}」项，已跳到最近的信息位置。`;
+
     target.tabIndex = -1;
     target.focus();
-    if (typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'nearest' });
+    target.classList.add('diag-group-focus');
+    globalThis.setTimeout(() => target.classList.remove('diag-group-focus'), 1200);
+    if (typeof target.scrollIntoView === 'function') {
+      target.scrollIntoView({ block: 'start' });
+    }
   };
 
   const bar = el('div', 'sub-bar');
@@ -1300,7 +1371,8 @@ export function diagnosticsPane(
   box.appendChild(bar);
 
   // ── 健康概览卡：3 秒判断"严不严重、看哪"──
-  box.appendChild(overviewCard(overview, data.adClean !== undefined, jumpTo));
+  box.appendChild(overviewCard(overview, jumpTo));
+  box.appendChild(jumpFeedback);
 
   // ── 一句"该看哪"（与自检同一个 tipFor，口径不复制）──
   box.appendChild(el('p', 'pane-note', tipFor(data.rows)));

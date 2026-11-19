@@ -91,6 +91,7 @@ vi.mock('../../../src/content/site-clean/ads', () => ({
 vi.mock('../../../src/content/site-clean/home-clean', () => ({ applyHomeClean: () => undefined }));
 
 import { mountPanelBody } from '../../../src/content/panel/panel';
+import { diagnosticsPane } from '../../../src/content/panel/diagnostics';
 import { mountSidebar } from '../../../src/content/panel/sidebar';
 import type { PanelModel } from '../../../src/content/panel/panel-data';
 
@@ -668,5 +669,94 @@ describe('★★ 日志读失败 vs 真的没有日志（task-26）', () => {
     expect(codeOnly, '导出侧兜底自己写了 ok/err 字面量 —— 两侧又开始各写一份').not.toMatch(
       /\b(?:ok|err)\s*:/,
     );
+  });
+});
+
+/**
+ * ## ★★ 概览卡四指标点击必须"真的跳过去"（2026-11-20 实机 bug）
+ *
+ * 用户原话：「点击正常、需处理、异常、未知这四个小卡片之后不会正确的
+ * 调整到对应的出现正常、需处理、异常、未知的位置」。
+ *
+ * 旧实现把四档绑死到四个 id（异常 → 日志摘要），但真正的红行往往在
+ * 「环境自检」；且 `scrollIntoView({block:'nearest'})` 在目标只露一角时不滚。
+ * 现在按当前数据找含该档的分组，用 `block:'start'` + 焦点 + 可见提示。
+ */
+describe('★★ 概览卡四指标跳转', () => {
+  const actions = {
+    back: () => undefined,
+    exportJson: () => undefined,
+    refresh: () => undefined,
+  };
+
+  function paneWith(): HTMLElement {
+    const pane = diagnosticsPane(
+      {
+        rows: [
+          { label: '正常行', value: 'a', ok: true },
+          { label: '异常行', value: 'b', ok: false },
+          { label: '未知行', value: 'c' },
+        ],
+        logs: [],
+        version: 'test',
+        logsMeta: { ok: true, err: null, count: 0, limit: 500, instanceId: 'x', readAt: 0 },
+        loading: { kind: 'absent' },
+        adClean: { candidates: 0, marked: 0, containerMissing: false, verdict: 'dead' },
+      },
+      actions,
+    );
+    document.body.appendChild(pane);
+    return pane;
+  }
+
+  it('★★ 四个指标都能点到真实存在的目标分组（focus 可断言）', () => {
+    const pane = paneWith();
+    const expected = [
+      'diag-group-facts',
+      'diag-group-adclean',
+      'diag-group-facts', // 异常行在环境自检，不是日志摘要
+      'diag-group-facts',
+    ];
+    const buttons = [...pane.querySelectorAll<HTMLButtonElement>('.diag-overview-metric')];
+    expect(buttons).toHaveLength(4);
+
+    buttons.forEach((button, index) => {
+      // 先确认目标 id 真在渲染出的 DOM 里（不是 querySelector 返回 null 后静默 return）
+      expect(
+        pane.querySelector(`#${expected[index]}`),
+        `目标 ${expected[index]} 不存在`,
+      ).not.toBeNull();
+      button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      expect(
+        (document.activeElement as HTMLElement | null)?.id,
+        `第 ${index + 1} 张卡没跳到 ${expected[index]}`,
+      ).toBe(expected[index]);
+    });
+    pane.remove();
+  });
+
+  it('★★ 某档当前没有对应项时给可见反馈，不静默无反应', () => {
+    const pane = diagnosticsPane(
+      {
+        rows: [{ label: '正常行', value: 'a', ok: true }],
+        logs: [],
+        version: 'test',
+        logsMeta: { ok: true, err: null, count: 0, limit: 500, instanceId: 'x', readAt: 0 },
+        loading: { kind: 'absent' },
+        // 不传 adClean ⇒ 没有「需处理」分组
+      },
+      actions,
+    );
+    document.body.appendChild(pane);
+
+    const warnButton = pane.querySelector<HTMLButtonElement>('.diag-overview-warn');
+    expect(warnButton).not.toBeNull();
+    warnButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+
+    const feedback = pane.querySelector<HTMLElement>('[role="status"]');
+    expect(feedback, '没有可见反馈元素').not.toBeNull();
+    expect(feedback?.hidden).toBe(false);
+    expect(feedback?.textContent).toContain('需处理');
+    pane.remove();
   });
 });

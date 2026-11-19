@@ -201,6 +201,41 @@ describe('same-identity：不许遮蔽其他诊断（本步的核心修复）', 
   });
 });
 
+/**
+ * 活动页（festival）的 `absent` 是 HANDOFF 硬约定 21：
+ * 那类页面只有 `window.__INITIAL_STATE__`，主账号基线技术上取不到。
+ * 把它当异常会让活动页凭空多一红，还会遮蔽 tipFor 后面真正要看的结论。
+ * 判据只能来自 `parsePlayPage()` 的结论（这里以 `playPageKind` 注入），
+ * **不能**从 `pageKey` 猜 —— 活动页的 pageKey 也是 bvid。
+ */
+describe('festival：absent 是未知，不是异常', () => {
+  it('★★ 活动页 absent → 不设 ok，文案如实说"基线未知"，tipFor 不先报基线', async () => {
+    const rows = await collectFacts({
+      pageView: view('absent', false, null),
+      playPageKind: 'festival',
+    });
+    const row = baselineRow(rows);
+    expect(row).toBeDefined();
+    expect(row?.ok).toBeUndefined();
+    expect(row?.value).toContain('基线未知');
+    expect(tipFor(rows)).not.toContain('主账号基线不可用');
+  });
+
+  it('★ 对照：普通视频页 absent 仍然是真失败（没有放宽判据）', async () => {
+    const rows = await collectFacts({
+      pageView: view('absent', false, null),
+      playPageKind: 'video',
+    });
+    expect(baselineRow(rows)?.ok).toBe(false);
+    expect(tipFor(rows)).toContain('主账号基线不可用');
+  });
+
+  it('★ 调用方没给 playPageKind 时保持旧口径（不猜页面类型）', async () => {
+    const rows = await collectFacts({ pageView: view('absent', false, null) });
+    expect(baselineRow(rows)?.ok).toBe(false);
+  });
+});
+
 describe('same-identity：中性 ≠ 正常', () => {
   /**
    * 一条容易犯的错：为了让 `tipFor` 不报警，把 `ok` 设成 `true`。
