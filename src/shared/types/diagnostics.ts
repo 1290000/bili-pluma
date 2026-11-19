@@ -27,6 +27,13 @@ export interface DiagRow {
   label: string;
   value: string;
   ok?: boolean;
+  /**
+   * 只给排查者看的补充信息（DOM `title`，鼠标悬停可见）。
+   *
+   * ⚠️ **不进导出 JSON**：技术细节（数据字段名、口径说明）不该占正文，
+   * 也不该跟着用户分享的日志一起发出去。`export-model.ts` 只挑 label/value/ok。
+   */
+  title?: string;
 }
 
 /** 一条诊断日志（时间正序存储） */

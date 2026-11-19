@@ -209,7 +209,7 @@ describe('same-identity：不许遮蔽其他诊断（本步的核心修复）', 
  * **不能**从 `pageKey` 猜 —— 活动页的 pageKey 也是 bvid。
  */
 describe('festival：absent 是未知，不是异常', () => {
-  it('★★ 活动页 absent → 不设 ok，文案如实说"基线未知"，tipFor 不先报基线', async () => {
+  it('★★ 活动页 absent → 不设 ok，文案如实说"本页数据源不含基线"，tipFor 不先报基线', async () => {
     const rows = await collectFacts({
       pageView: view('absent', false, null),
       playPageKind: 'festival',
@@ -217,7 +217,7 @@ describe('festival：absent 是未知，不是异常', () => {
     const row = baselineRow(rows);
     expect(row).toBeDefined();
     expect(row?.ok).toBeUndefined();
-    expect(row?.value).toContain('基线未知');
+    expect(row?.value).toContain('本页数据源不含基线');
     expect(tipFor(rows)).not.toContain('主账号基线不可用');
   });
 
@@ -243,13 +243,14 @@ describe('festival：absent 是未知，不是异常', () => {
  * 所以统一走中性，既不报红也不谎报正常。
  */
 describe('对比结论：无提升不是异常', () => {
-  it('★★ improved:false（两侧相同）→ 不设 ok，文案说明不计入异常', async () => {
+  it('★★ improved:false（两侧相同）→ 不设 ok，正文精炼且口径在 title', async () => {
     const rows = await rowsFor(view('ssr', true, CAP));
     const row = rows.find((r) => r.label === '对比结论');
     expect(row).toBeDefined();
     expect(row?.ok).toBeUndefined();
-    expect(row?.value).toContain('无提升');
-    expect(row?.value).toContain('不计入异常');
+    expect(row?.value).toBe('无提升（画质相同）');
+    // "正常结论，不计入异常"是给排查者的口径说明，不占用户正文
+    expect(row?.title).toContain('不计入异常');
   });
 
   it('★ improved:true 仍然 ok:true（真提升照常算正常）', async () => {

@@ -622,7 +622,7 @@ export function describeFilterFailure(snapshot: LoadingSnapshotLite): string | n
   if (filter.reason === 'off') return null;
 
   if (filter.reason === 'rulesMissing') {
-    return '屏蔽开关开着，但规则没下发到页面 —— 这一页没换掉 PCDN 候选';
+    return '规则未下发，本页未替换 PCDN 候选';
   }
 
   /**
@@ -630,7 +630,7 @@ export function describeFilterFailure(snapshot: LoadingSnapshotLite): string | n
    * （此时下面那条 `未占主导` 会照常说，两条各说各的事）。
    */
   if (filter.fallbackKept > 0 && filter.rewritten === 0) {
-    return `屏蔽开关开着，但 ${String(filter.fallbackKept)} 条候选换不了 —— 这一次没换掉 PCDN`;
+    return `屏蔽开着，${String(filter.fallbackKept)} 条候选换不了`;
   }
 
   return null;

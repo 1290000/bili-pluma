@@ -1675,6 +1675,8 @@ export function mountPanelBody(actions: PanelActions): PanelController {
              * 了 `ads.ts`（`panel.ts:32`，写偏好后要主动应用），所以判据是同源的。
              */
             adClean: inspectAdClean(document),
+            /** 与 `loadDiag()` 同一判据（parsePlayPage），广告文案靠它区分"本页无广告" */
+            playPageKind: parsePlayPage(window.location.href)?.kind ?? null,
           },
           {
             back: () => {

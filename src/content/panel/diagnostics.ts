@@ -39,6 +39,7 @@ import type {
 import type { CdnKind } from '@core/cdn/classify';
 import type { FilterSkipReason } from '@core/cdn/filter';
 import { currentSegment, detectSwitches } from '@core/loading/timeline';
+import { parsePlayPage } from '@shared/utils/video-page';
 import { el, iconChevron } from './dom';
 import { playingEvent, renderedKind, type LoadingOutcome } from './loading-pane';
 
@@ -625,14 +626,14 @@ export function downloadJson(text: string, fileName: string): void {
  * - `none` = 一条都没有 ⇒ 可能是没在播、也可能全都没认出来
  */
 export function confidenceText(c: LoadingExport['confidence']): string {
-  return c === 'measured'
-    ? '有实测数据（线路来自真实请求）'
-    : '没有可用的线路数据（未播放，或全部认不出来源）';
+  return c === 'measured' ? '有实测数据' : '没有可用的线路数据';
 }
 
 function factRow(r: DiagRow): HTMLElement {
   const tone = r.ok === true ? ' ok' : r.ok === false ? ' bad' : '';
   const row = el('div', `diag-row${tone}`);
+  // 技术细节只给悬停的排查者看，不占正文、也不进导出（export-model 只挑 label/value/ok）
+  if (r.title) row.title = r.title;
   row.appendChild(el('span', 'diag-dot'));
   row.appendChild(el('span', 'diag-label', r.label));
   row.appendChild(el('span', 'diag-value', r.value));
@@ -722,7 +723,7 @@ export function loadingSectionNodes(outcome: LoadingOutcome): HTMLElement[] {
       nodes.push(
         factRow({
           label: '加载记录',
-          value: '加载快照读取失败（无应答）—— 刷新页面后重试',
+          value: '加载快照读取失败，刷新页面后重试',
           ok: false,
         }),
       );
@@ -927,12 +928,16 @@ export function loadingSectionNodes(outcome: LoadingOutcome): HTMLElement[] {
  * | --- | --- | --- | --- |
  * | `working` | 标记数 > 0 | `已标记 N 处广告位` | 正常 |
  * | `suspect` | 有候选、标记 0 | `找到 N 个候选位置，但没有一处命中广告判据` | 中性 |
- * | `dead` | 连候选都没有 | `整页找不到任何广告位结构（判据可能已因 B 站改版失效）` | 警告 |
+ * | `dead` | 连候选都没有 | 播放页：`本页没有广告位（正常）`；类型未知时：`整页没有广告位结构（判据可能失效）` | 警告 |
  *
  * `suspect` 为什么**不用**警告色：预筛（33 个选择器）宽于判据是**设计**，
  * 候选在而判据不命中完全可能是"这些候选本来就不是广告"。
  * 只有 `dead` 才够格叫失效 —— 那意味着 `.feed-card` / `.ad-report` 这类
  * B 站成片出现的容器一个都没有。
+ *
+ * ⚠️ 播放页（UGC / PGC / 活动页）本来就没有信息流广告位。2026-11-20 实测
+ * 用户反馈在那儿说"判据可能失效"是误报，所以正文按 `parsePlayPage()` 的
+ * `playPageKind` 分流；**色调与 overview 计数都不变**（`dead` 仍是 warn）。
  *
  * ## 为什么先有一句"这段看什么"
  *
@@ -941,12 +946,15 @@ export function loadingSectionNodes(outcome: LoadingOutcome): HTMLElement[] {
  *
  * @param ad 来自 `inspectAdClean()` 的观测（`panel.ts` 在渲染时当场取）
  */
-function adCleanSection(ad: {
-  candidates: number;
-  marked: number;
-  containerMissing: boolean;
-  verdict: 'working' | 'suspect' | 'dead';
-}): HTMLElement {
+function adCleanSection(
+  ad: {
+    candidates: number;
+    marked: number;
+    containerMissing: boolean;
+    verdict: 'working' | 'suspect' | 'dead';
+  },
+  playPageKind?: NonNullable<ReturnType<typeof parsePlayPage>>['kind'] | null,
+): HTMLElement {
   const wrap = el('div', 'diag-ad-clean');
   wrap.appendChild(el('p', 'diag-section', '页内净化'));
 
@@ -996,7 +1004,7 @@ function adCleanSection(ad: {
    * 结论句单独一行（与结论卡 `.ld-conclusion-note` 同一思路：它解释的是**上面两行
    * 合起来**的意思，挤在 `diag-value` 里会被读成第三个计数）。
    */
-  const note = el('p', 'pane-note', adCleanVerdictText(ad));
+  const note = el('p', 'pane-note', adCleanVerdictText(ad, playPageKind));
   if (ad.verdict === 'dead' || ad.containerMissing) note.classList.add('warn');
   wrap.appendChild(note);
 
@@ -1013,28 +1021,39 @@ function adCleanSection(ad: {
  * "可能已"）—— 我们观测到的是"整页没有广告位结构"，而不是"B 站改版了"。
  * 把因果说死会让用户去找一个我们并不知道的问题。
  */
-export function adCleanVerdictText(ad: {
-  candidates: number;
-  marked: number;
-  containerMissing: boolean;
-  verdict: 'working' | 'suspect' | 'dead';
-}): string {
+export function adCleanVerdictText(
+  ad: {
+    candidates: number;
+    marked: number;
+    containerMissing: boolean;
+    verdict: 'working' | 'suspect' | 'dead';
+  },
+  playPageKind?: NonNullable<ReturnType<typeof parsePlayPage>>['kind'] | null,
+): string {
+  /**
+   * 播放页（UGC / PGC / 活动页）本来就没有首页信息流那种广告位结构 ——
+   * 在这里说"判据可能失效"是把"这页没广告"误报成"B 站改版了"（用户实测）。
+   * 只有拿不到页面类型（手工构造的测试数据）时才退回旧的谨慎措辞。
+   *
+   * `dead` 的 warn 色调**不变**（口径与 overview 一致，不回退成 bad），
+   * 改的只是正文：如实说"本页没有广告位"。
+   */
+  if (playPageKind !== null && playPageKind !== undefined && ad.verdict !== 'working') {
+    return '本页没有广告位（正常）。';
+  }
   /**
    * `containerMissing` 排在**最前面**：它是时间维度的证据（15 秒内一个已知容器
    * 都没出现），比"此刻页面上数不到"强得多。哪怕此刻已经有标记（`working`），
    * "曾经 15 秒没容器"仍是要让人知道的事 —— 那说明页面结构与预期不符。
    */
   if (ad.containerMissing) {
-    return '页面结构与预期不符：15 秒内没找到任何已知内容容器 —— 净化规则可能已因 B 站改版失效。';
+    return '15 秒内没找到已知内容容器，净化规则可能失效。';
   }
   if (ad.verdict === 'working') return `已隐藏 ${String(ad.marked)} 处广告位。`;
   if (ad.verdict === 'suspect') {
-    return (
-      `找到 ${String(ad.candidates)} 个候选位置，但没有一处命中广告判据 —— ` +
-      '通常是这一页本来就没有广告。'
-    );
+    return `找到 ${String(ad.candidates)} 个候选位置，未命中广告判据（本页可能没广告）。`;
   }
-  return '整页找不到任何广告位结构，广告判据可能已因 B 站改版失效。';
+  return '整页没有广告位结构，判据可能失效。';
 }
 
 /**
@@ -1149,20 +1168,39 @@ function diagGroup(id: string, title: string, nodes: readonly HTMLElement[]): HT
 function overviewCard(
   overview: HealthCounts & { severity: HealthSeverity },
   jump: (bucket: OverviewBucket, label: string) => void,
+  onEmpty: (label: string) => void,
 ): HTMLElement {
   const card = el('div', 'diag-overview');
   card.setAttribute('role', 'group');
   card.setAttribute('aria-label', '诊断健康概览');
 
   for (const [bucket, label, ariaLabel] of OVERVIEW_BUCKETS) {
-    const button = el('button', `diag-overview-metric diag-overview-${bucket}`);
+    const count = overview[bucket];
+    const empty = count === 0;
+    const button = el(
+      'button',
+      `diag-overview-metric diag-overview-${bucket}${empty ? ' diag-overview-empty' : ''}`,
+    );
     button.type = 'button';
-    button.setAttribute('aria-label', `${ariaLabel}：${label} ${String(overview[bucket])} 项`);
-    button.appendChild(el('span', 'diag-overview-num', String(overview[bucket])));
+    button.setAttribute('aria-label', `${ariaLabel}：${label} ${String(count)} 项`);
+    /**
+     * 0 档**没有可跳的目标**，跳转本身就是无意义动作（用户实测）。
+     * 不 focus / 不 scroll / 不高亮，只在概览卡附近就地给一句可见反馈。
+     * 用 aria-disabled 而不是 disabled：后者不触发 click，就拿不到那句反馈。
+     */
+    if (empty) {
+      button.setAttribute('aria-disabled', 'true');
+      button.title = `当前没有${label}项`;
+    }
+    button.appendChild(el('span', 'diag-overview-num', String(count)));
     button.appendChild(el('span', 'diag-overview-label', label));
     button.addEventListener('click', (ev) => {
       ev.stopPropagation();
       ev.preventDefault();
+      if (empty) {
+        onEmpty(label);
+        return;
+      }
       jump(bucket, label);
     });
     card.appendChild(button);
@@ -1187,9 +1225,8 @@ function logSummaryBar(
     const failed = el('div', 'diag-row bad');
     failed.appendChild(el('span', 'diag-dot'));
     failed.appendChild(el('span', 'diag-label', '诊断日志读取失败'));
-    failed.appendChild(
-      el('span', 'diag-value', '页面里的扩展已经失效（扩展可能刚更新过）—— 刷新页面后重开面板再看'),
-    );
+    failed.appendChild(el('span', 'diag-value', '读取失败，刷新页面后重开面板'));
+    failed.title = '页面里的扩展可能刚更新过（孤儿态）';
     wrap.appendChild(failed);
     if (meta.err !== null) wrap.appendChild(el('p', 'pane-note', `（${meta.err}）`));
   } else {
@@ -1205,7 +1242,7 @@ function logSummaryBar(
     line.appendChild(el('span', 'diag-log-summary-warn', `日志警告 ${String(counts.warning)}`));
     line.appendChild(el('span', undefined, `日志信息 ${String(counts.info)}`));
     wrap.appendChild(line);
-    wrap.appendChild(el('p', 'pane-note', '此处只按日志等级计数；上方概览卡统计的是自检状态。'));
+    wrap.appendChild(el('p', 'pane-note', '按日志等级计数，不同于上方自检状态。'));
     if (logs.length === 0) wrap.appendChild(el('p', 'pane-note', '还没有日志。'));
   }
 
@@ -1271,6 +1308,11 @@ export function diagnosticsPane(
       containerMissing: boolean;
       verdict: 'working' | 'suspect' | 'dead';
     };
+    /**
+     * 当前播放页类型（只走 `parsePlayPage()`）。广告结论要靠它区分
+     * "这页本来就没广告"与"判据可能失效"；不传时按未知处理，保留旧措辞。
+     */
+    playPageKind?: NonNullable<ReturnType<typeof parsePlayPage>>['kind'] | null;
   },
   actions: {
     back: () => void;
@@ -1377,7 +1419,13 @@ export function diagnosticsPane(
   box.appendChild(bar);
 
   // ── 健康概览卡：3 秒判断"严不严重、看哪"──
-  box.appendChild(overviewCard(overview, jumpTo));
+  box.appendChild(
+    overviewCard(overview, jumpTo, (label) => {
+      // 就地反馈：不聚焦、不滚动、不高亮任何分组（0 档没有目标可去）
+      jumpFeedback.hidden = false;
+      jumpFeedback.textContent = `当前没有${label}项。`;
+    }),
+  );
   box.appendChild(jumpFeedback);
 
   // ── 一句"该看哪"（与自检同一个 tipFor，口径不复制）──
@@ -1413,7 +1461,11 @@ export function diagnosticsPane(
    * 缺数据就少画一段，**不补一个"未知"**（那看起来像一种状态）。
    */
   if (data.adClean !== undefined) {
-    box.appendChild(diagGroup('diag-group-adclean', '净化状态', [adCleanSection(data.adClean)]));
+    box.appendChild(
+      diagGroup('diag-group-adclean', '净化状态', [
+        adCleanSection(data.adClean, data.playPageKind),
+      ]),
+    );
   }
 
   // ── 环境自检（保留 .diag-facts 类名，测试靠它定位这一块）──
@@ -1445,13 +1497,9 @@ export function diagnosticsPane(
   });
   box.appendChild(exportBtn);
 
-  box.appendChild(
-    el(
-      'p',
-      'pane-note',
-      '面板侧取流通道的结局会记在日志里（panel/page-state · kind=…），排查时先看它。',
-    ),
-  );
+  const hint = el('p', 'pane-note', '取流数据没读到？先看日志里的取流通道结局。');
+  hint.title = '日志 step：panel/page-state · kind=…';
+  box.appendChild(hint);
 
   return box;
 }

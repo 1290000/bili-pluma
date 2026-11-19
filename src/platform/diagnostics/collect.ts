@@ -18,6 +18,7 @@ import { redactForExport } from '@core/diagnostics/export-model';
 import { queryPageState } from '@platform/page/page-state-client';
 import { ROUTES_CHECKED_AT, ROUTES_REVISION } from '@shared/constants/routes';
 import { readDiag, diag } from '@platform/storage/diag-store';
+import { readPrimaryProfile } from '@platform/storage/primary-profile-store';
 import { readStreamingIdentity } from '@platform/storage/streaming-identity-store';
 import { DEFAULT_STREAMING_IDENTITY, isStreamingReady } from '@shared/constants/streaming-identity';
 import type { PageTracksView, PrimaryBaselineReason } from '@shared/types/playinfo';
@@ -39,15 +40,50 @@ import type { PlayPageInfo } from '@shared/utils/video-page';
  */
 const REASON_TEXT: Record<PrimaryBaselineReason, string> = {
   ssr: 'SSR，可用',
-  'client-written': '⚠️ 客户端写入（取流账号身份）→ 不可用',
-  /**
-   * ⚠️ **不带 ⚠️ 前缀**：这不是异常，是"两个号是同一个，本来就没有基线"。
-   * 加上警示符号会让用户以为出问题了（而 `ok` 字段之所以不设，也是同一理由）。
-   */
+  'client-written': '取流账号身份，不可作基线',
   'same-identity': '同一身份，无需基线',
-  absent: '页面没有 __playinfo__',
+  absent: '本页数据源不含基线',
   unparsable: '有数据但解析不出轨道',
 };
+
+/**
+ * 主账号昵称的**导出口径**：只留一个稳定的短码，不留任何昵称字符。
+ *
+ * ## 为什么不是「首尾各留一个字」
+ *
+ * 中文昵称按字符取首尾仍然高度可识别（`张*明`、`王*`），而导出日志是用户
+ * 会**主动发给别人**排查的东西 —— 那等于把可识别信息随手交出去。
+ *
+ * ## 为什么是 hash 短码
+ *
+ * - 同账号稳定 → "这次读到的是不是上次那个号"仍然可判（这是诊断价值所在）；
+ * - 不同账号不同 → 换号/换身份能被发现；
+ * - 只有枚举化的 8 位十六进制串，昵称一个字符都不进 facts → 不进导出 JSON。
+ *
+ * 算法只需确定性，不需要密码学强度（昵称不是口令）：FNV-1a 32 位，对 UTF-16
+ * 码元逐位混入，中文/emoji 同样能稳定出码。停在没有昵称时**原样保留那句
+ * 「未读到」**——"没读到"与"读到了但脱敏"必须能一眼分开。
+ *
+ * ⚠️ 注意：这里只改诊断 facts 的导出口径。页内账号卡仍显示原文昵称
+ * （用户自己的页面、自己的眼睛，不涉及分享）。
+ *
+ * @param uname 页面读到的昵称；`null` / 空串表示没读到
+ * @returns 脱敏短码（`u_` + 8 位十六进制），或"未读到"的原文案
+ */
+export function redactNickname(uname: string | null | undefined): string {
+  if (typeof uname !== 'string' || uname.trim().length === 0) {
+    // 不说"可能未登录"：基线可用时用户确实登录了，只是这一路没读到昵称
+    return '未读到昵称（不代表未登录）';
+  }
+
+  const text = uname.trim();
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return `u_${hash.toString(16).padStart(8, '0')}`;
+}
 
 /**
  * 调用方**自己就在那个页面里**时（页内面板），直接传当前页数据。
@@ -109,11 +145,12 @@ async function pageTracksRows(
     if (injected === null) {
       rows.push({
         label: '当前页取流数据',
-        value: '本页没有取流数据（首页 / 直播页，或本页不是播放页）',
+        value: '本页没有取流数据',
+        title: '首页 / 直播页，或本页不是播放页',
       });
       return rows;
     }
-    return pageTracksRowsFrom(injected, rows, playPageKind);
+    return await pageTracksRowsFrom(injected, rows, playPageKind);
   }
 
   const res = await queryPageState();
@@ -137,7 +174,7 @@ async function pageTracksRows(
     return rows;
   }
 
-  return pageTracksRowsFrom(res.view, rows, playPageKind);
+  return await pageTracksRowsFrom(res.view, rows, playPageKind);
 }
 
 /**
@@ -146,11 +183,11 @@ async function pageTracksRows(
  * 从原 `pageTracksRows()` 的后半段**原样切出**（不重写逻辑），
  * 两条入口共用：options 走 `queryPageState()` 拿到的 view，面板走自己手里的 view。
  */
-function pageTracksRowsFrom(
+async function pageTracksRowsFrom(
   v: PageTracksView,
   rows: DiagRow[],
   playPageKind: PlayPageInfo['kind'] | null | undefined,
-): DiagRow[] {
+): Promise<DiagRow[]> {
   const primary = v.primary;
   const playback = v.playback?.capability ?? null;
 
@@ -208,7 +245,10 @@ function pageTracksRowsFrom(
     value:
       REASON_TEXT[primary.reason] +
       (primary.capability ? ` · 最高 ${String(primary.capability.maxHeight)}p` : '') +
-      (festivalBaselineAbsent ? '（活动页只有 __INITIAL_STATE__，基线未知）' : ''),
+      (festivalBaselineAbsent ? '（活动页正常）' : ''),
+    ...(festivalBaselineAbsent
+      ? { title: '活动页只有 __INITIAL_STATE__，没有 __playinfo__，基线不可得' }
+      : {}),
     ...(baselineIsNeutral ? {} : { ok: primary.usable }),
   });
 
@@ -249,14 +289,40 @@ function pageTracksRowsFrom(
         ? `提升 ${String(v.diff.heightGain)}p` +
           (v.diff.frameRateGain > 0 ? ` · +${String(v.diff.frameRateGain)}fps` : '') +
           (v.diff.hiResGained ? ' · +Hi-Res' : '')
-        : '无提升（两侧能力相同，或取流账号更弱）—— 正常结论，不计入异常'
+        : '无提升（画质相同）'
       : '无法比较（缺一侧数据）',
+    ...(v.diff && !v.diff.improved
+      ? { title: '两侧能力相同或取流账号更弱；正常结论，不计入异常' }
+      : {}),
     ...(v.diff?.improved === true ? { ok: true } : {}),
   });
 
+  /**
+   * ## 为什么 live 读不到时要查缓存（2026-11-20 实机 bug）
+   *
+   * 昵称只有 `__INITIAL_STATE__.user.uname` 一个上游来源（ADR 0025），
+   * 它随 `ssr-playinfo` 写进 `PageState.user`；但 `setPageKey()` 在 SPA 换片 /
+   * 换集时会**清空 user**，而主世界只在整页加载时补报那三次 ——
+   * 于是"基线能力读得到、昵称却永远未读到"，那句"可能未登录"是错的。
+   *
+   * ADR 0025 的缓存来自**同一个 SSR 字段**，写入还额外要求读到真实
+   * `DedeUserID`（页面脚本伪造不了），所以是可靠的第二来源。缓存也没有时
+   * 才如实说"未读到"，且**不再暗示未登录**。
+   */
+  const liveName = primary.user?.uname ?? null;
+  const cachedName =
+    liveName === null ? ((await readPrimaryProfile().catch(() => null))?.uname ?? null) : null;
+  const uname = liveName ?? cachedName;
+
   rows.push({
-    label: '主账号昵称（页面读取）',
-    value: primary.user?.uname || '（未读到，可能未登录或页面还没就绪）',
+    label: '主账号昵称',
+    // 原文昵称绝不进 facts —— 它会跟着诊断导出 JSON 被用户分享出去
+    value: redactNickname(uname),
+    ...(uname === null
+      ? { title: '本页数据与本地缓存都没有读到昵称；不代表未登录' }
+      : cachedName !== null && liveName === null
+        ? { title: '来自上次在播放页读到的缓存（ADR 0025）' }
+        : {}),
   });
 
   return rows;
@@ -502,8 +568,13 @@ async function diagFacts(): Promise<{
  */
 export async function collectFacts(opts: CollectOptions = {}): Promise<DiagRow[]> {
   const rows: DiagRow[] = [];
-  const put = (label: string, value: unknown, ok?: boolean): void => {
-    rows.push({ label, value: String(value), ...(ok === undefined ? {} : { ok }) });
+  const put = (label: string, value: unknown, ok?: boolean, title?: string): void => {
+    rows.push({
+      label,
+      value: String(value),
+      ...(ok === undefined ? {} : { ok }),
+      ...(title ? { title } : {}),
+    });
   };
 
   /**
@@ -614,15 +685,15 @@ export async function collectFacts(opts: CollectOptions = {}): Promise<DiagRow[]
   const ruleCountKnown = proxy.ruleCount >= 0;
   const consistent = proxy.enabled;
   /**
-   * 文案仍如实报出数值，但要标明口径。
-   *
-   * ⚠️ 不能只写「0 条路径规则」—— 那正是让人误读成"没装上"的地方。
-   * 「本实例」三个字是这句文案的**全部价值**，删了就又回到误解。
+   * 文案如实报数；口径说明（"本实例视角"）移到 title，不占正文。
    */
-  const countText = !ruleCountKnown
-    ? '规则数读不到（background 侧失败）'
-    : `${String(proxy.ruleCount)} 条路径规则（本实例视角，不等于全局）`;
-  put('播放代理总开关', proxy.enabled ? `已开启（${countText}）` : '已关闭', consistent);
+  const countText = !ruleCountKnown ? '规则数读不到' : `${String(proxy.ruleCount)} 条路径规则`;
+  put(
+    '播放代理总开关',
+    proxy.enabled ? `已开启（${countText}）` : '已关闭',
+    consistent,
+    '规则数是本实例视角，不等于全局；无痕分区是独立实例',
+  );
 
   // 7) DNR 规则 —— "取流是否生效"的直接证据
   //
@@ -669,15 +740,10 @@ export async function collectFacts(opts: CollectOptions = {}): Promise<DiagRow[]
       put('DNR 标签页规则', tabRules.length, true);
       for (const id of tabRules.slice(0, 5)) put(`  ${String(id)}`, '(标签页规则 id)', true);
     } else if (expectedTabRule) {
-      put('DNR 标签页规则', '0（页面已确认装上规则，但这里读到 0 —— 不一致）', false);
+      put('DNR 标签页规则', '0（页面已装，这里读到 0）', false);
     } else {
       // 读到 0，但当前页本就不需要标签页规则：如实报数，走三态里的"未知/中性"
-      put(
-        'DNR 标签页规则',
-        opts.playPageKind === null || opts.playPageKind === undefined
-          ? '0（当前没有需要标签页规则的播放页，正常）'
-          : '0（当前页没有要求装标签页规则，正常）',
-      );
+      put('DNR 标签页规则', '0（本页不需要，正常）');
     }
   }
 
@@ -702,8 +768,9 @@ export async function collectFacts(opts: CollectOptions = {}): Promise<DiagRow[]
   if (fails > 0) {
     put(
       '白名单是否过期',
-      `最近 ${String(fails)} 次取流失败 —— 如果刷新后仍持续，可能是接口路径变了，` +
-        '去仓库看看有没有新版本',
+      `最近 ${String(fails)} 次取流失败；刷新后仍持续请更新版本`,
+      undefined,
+      '若刷新后仍失败，可能是接口路径变了',
     );
   }
 
@@ -762,10 +829,10 @@ export function tipFor(rows: readonly DiagRow[]): string {
    * 不存在只可能是调用方喂了残缺数据 —— 那种情况说"读不到"比说"已关闭"安全。
    */
   if (proxyRow && proxyRow.ok === false) {
-    return '代理已关闭，所有请求以主账号身份发出（开关在面板「画质」Tab）。';
+    return '代理已关闭，请求以主账号身份发出。';
   }
   if (proxyRow === undefined) {
-    return '代理状态未知（这一项没有采到）。';
+    return '代理状态未知。';
   }
 
   // ── DNR 全局路径规则：三态 ──
@@ -777,28 +844,25 @@ export function tipFor(rows: readonly DiagRow[]): string {
      * 那条断言会永远红（或者反过来，一旦有人把它改成"可能没装上"就骗过了测试）。
      * 中性就要**彻底中性**：只说"未知"，不说任何与失败相近的词。
      */
-    return '规则状态未知：当前环境读不到 DNR 规则，这不代表规则没生效。';
+    return '规则状态未知（当前环境读不到 DNR 规则）。';
   }
   if (pathRow.ok === false) {
-    return '代理开了但全局规则没装上 —— 打开视频页不会生效，检查 background 的启动自愈日志。';
+    return '代理开了但全局规则没装上，打开视频页不会生效。';
   }
 
   // ── DNR 标签页规则：三态 ──
   if (tabRow === undefined) {
-    return '全局规则正常；标签页规则状态未知（当前环境读不到）。';
+    return '全局规则正常；标签页规则状态未知。';
   }
   if (tabRow.ok === false) {
-    return (
-      '全局规则正常，但当前播放页没有标签页规则 —— ' +
-      '页面说已装上却读到 0（不一致），代理可能没生效。'
-    );
+    return '全局规则正常，但当前页没有标签页规则（页面说已装，读到 0 —— 不一致）。';
   }
   if (tabRow.ok === undefined) {
     // 0 条但不需要标签页规则（首页 / 单账号 / 开关关）—— 与 collectFacts 的判据同源
-    return '全局规则正常。标签页规则为 0 是当前页面不需要它（正常）。';
+    return '全局规则正常，标签页规则为 0 是本页不需要（正常）。';
   }
 
-  return '规则齐全。两者都有 = 视频页正在被代理。';
+  return '规则齐全，视频页正在被代理。';
 }
 
 /** 诊断日志（时间正序）。条数上限见 `diag-store` 的 `DIAG_LIMIT` */

@@ -96,7 +96,7 @@ afterEach(() => {
 });
 
 /** 取总开关那一行 */
-async function proxyRow(): Promise<{ label: string; value: string; ok?: boolean }> {
+async function proxyRow(): Promise<{ label: string; value: string; ok?: boolean; title?: string }> {
   const rows = await collectFacts({ pageView: null });
   const row = rows.find((r) => r.label === PROXY_ROW);
   expect(row, `没有产出「${PROXY_ROW}」行`).toBeDefined();
@@ -119,13 +119,14 @@ describe('★ 第 6 项：`enabled` 是唯一判据，`ruleCount` 只作信息�
     expect(row.value).not.toContain('不一致');
   });
 
-  it('enabled=true + ruleCount=0 时，文案要说明"本实例视角"，不能让人误读成没生效', async () => {
+  it('enabled=true + ruleCount=0 时，数值如实展示且口径在 title', async () => {
     installChrome({ enabled: true, ruleCount: 0 }, { path: [], tab: [] });
     const row = await proxyRow();
 
     // 数值仍然如实展示（它是诊断信息），只是不再决定颜色
     expect(row.value).toContain('0');
-    expect(row.value).toContain('本实例');
+    // "本实例视角"是口径说明，移到 title，不占正文
+    expect(row.title).toContain('本实例');
   });
 
   it('enabled=true + ruleCount=3（基线）→ ok:true，且不出现"本实例"多余的警告感', async () => {

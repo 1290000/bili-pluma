@@ -29,7 +29,11 @@ import {
   exportFileName,
   type LoadingExport,
 } from '../../../src/content/panel/diagnostics';
-import type { DiagEntry, DiagRow } from '../../../src/platform/diagnostics/collect';
+import {
+  redactNickname,
+  type DiagEntry,
+  type DiagRow,
+} from '../../../src/platform/diagnostics/collect';
 import type { LoadingOutcome } from '../../../src/content/panel/loading-pane';
 import type { LoadingSnapshotLite } from '../../../src/content/isolated/loading-trace';
 
@@ -179,6 +183,24 @@ describe('★ 面板诊断导出不含凭据', () => {
     const json = payload(leaky, []).toLowerCase();
     const hit = SECRETS.filter((s) => json.includes(s.toLowerCase()));
     expect(hit, `脱敏后仍泄漏：${String(hit)}`).toEqual([]);
+  });
+
+  it('★★ 自担保：主账号昵称原文不进导出，脱敏短码要留下', () => {
+    /**
+     * 2026-11-20 实机反馈的 PII 泄漏。`redactForExport()` 只认凭据模式，
+     * 昵称不在它的词表里 —— 必须在 **facts 采集处**（`collectFacts()`）就脱敏。
+     *
+     * 自担保分三步：① 扫描器抓得到原文；② 采集口径产出短码；
+     * ③ 短码进导出后原文消失、短码仍在（"是不是同一个号"仍可判）。
+     */
+    const raw = 'TestUser_很长很长';
+    const row = (value: string): DiagRow => ({ label: '主账号昵称', value });
+    expect(payload([row(raw)], []).toLowerCase()).toContain(raw.toLowerCase());
+
+    const masked = redactNickname(raw);
+    const json = payload([...realRows(), row(masked)], realLogs());
+    expect(json.toLowerCase()).not.toContain(raw.toLowerCase());
+    expect(json).toContain(masked);
   });
 
   it('★ 日志里塞凭据也会被剥掉（logs 不是安全通道）', () => {
@@ -1199,7 +1221,7 @@ describe('★★ 诊断页「本次加载」（T7）', () => {
      */
     const box = pane({ kind: 'unanswered' });
     const text = box.textContent ?? '';
-    expect(text).toContain('加载快照读取失败（无应答）');
+    expect(text).toContain('加载快照读取失败');
     expect(text).toContain('刷新页面后重试');
     expect(text).not.toContain('本页没有加载记录');
     expect(box.querySelector('.diag-row.bad')).not.toBeNull();
@@ -1362,6 +1384,6 @@ describe('★★ 诊断主界面：概览卡 + 分组卡 + 日志摘要条', () 
      * 与概览卡的"异常"口径必须一眼可分：
      * 概览数的是自检状态 bad，这里数的是日志等级 E/C。
      */
-    expect(text).toContain('此处只按日志等级计数；上方概览卡统计的是自检状态');
+    expect(text).toContain('按日志等级计数，不同于上方自检状态');
   });
 });

@@ -1496,7 +1496,7 @@ describe('尾注的锚点（PGC 换集后时间轴没有 nav）', () => {
 // ─────────────────── 屏蔽「开着却没换成」必须在结论卡说出来（2026-11-19）───────────────────
 
 /**
- * 这一组守的是本项目最容易静默的那件事：**屏蔽开着、一条候选都没换掉，
+ * 这一组守的是本项目最容易静默的那件事：**开关开着、一条候选都没换掉，
  * 而界面上一句话都没有**。
  *
  * 为什么它以前是空的：`describePcdnCaveat()` 的第一条判据是
@@ -1512,10 +1512,10 @@ describe('屏蔽失败要说出来：describeFilterFailure', () => {
   const withFilter = (filter: Partial<NonNullable<LoadingSnapshotLite['filter']>>) =>
     snapshot({ filter: { applied: false, rewritten: 0, proxied: 0, fallbackKept: 0, ...filter } });
 
-  it('★ 开关开着但规则没下发（rulesMissing）→ 明说是错配，不是"没换"', () => {
+  it('★ 开关开着但规则未下发（rulesMissing）→ 明说是错配，不是"没换"', () => {
     const text = describeFilterFailure(withFilter({ reason: 'rulesMissing' }));
     expect(text).not.toBeNull();
-    expect(text).toContain('规则没下发');
+    expect(text).toContain('规则未下发');
     // 不许把原因说成"换不了吧" —— 两件事的处理方向完全不同（一个是配置错配）
     expect(text).not.toContain('换不了');
   });
@@ -1524,7 +1524,7 @@ describe('屏蔽失败要说出来：describeFilterFailure', () => {
     const text = describeFilterFailure(withFilter({ fallbackKept: 3, rewritten: 0 }));
     expect(text).not.toBeNull();
     expect(text).toContain('3 条候选换不了');
-    expect(text).toContain('开关开着');
+    expect(text).toContain('屏蔽开着');
   });
 
   it('⛔ 用户自己关着（reason=off）→ 不许报警', () => {

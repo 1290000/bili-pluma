@@ -28,13 +28,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   queryPageState: vi.fn(),
+  readPrimaryProfile: vi.fn(),
 }));
 
 vi.mock('@platform/page/page-state-client', () => ({
   queryPageState: (...a: unknown[]) => mocks.queryPageState(...a),
 }));
 
-import { collectFacts, tipFor } from '@platform/diagnostics/collect';
+vi.mock('@platform/storage/primary-profile-store', () => ({
+  readPrimaryProfile: (...a: unknown[]) => mocks.readPrimaryProfile(...a),
+}));
+
+import { collectFacts, redactNickname, tipFor } from '@platform/diagnostics/collect';
 import type { PageTracksView } from '@shared/types/playinfo';
 
 /** 一份最小可用的 view：主账号基线可用、播放账号有 1080P */
@@ -98,6 +103,8 @@ function installChrome(overrides: Record<string, unknown> = {}): void {
 beforeEach(() => {
   mocks.queryPageState.mockReset();
   mocks.queryPageState.mockResolvedValue({ kind: 'no-tab' });
+  mocks.readPrimaryProfile.mockReset();
+  mocks.readPrimaryProfile.mockResolvedValue(null);
   installChrome();
 });
 
@@ -398,4 +405,104 @@ describe('其余各项不受参数影响（改动范围守卫）', () => {
     const b = (await collectFacts({ pageView: null })).filter((r) => !pageRows([r]).length);
     expect(a.map((r) => r.label)).toEqual(b.map((r) => r.label));
   });
+});
+
+/**
+ * ★ PII 红线（2026-11-20 用户实机反馈）：诊断 facts 会**整包导出成 JSON**，
+ * 用户把它发给别人排查时，主账号昵称原文等于把身份交出去。
+ *
+ * 反向验证：把 `pageTracksRowsFrom()` 里那行改回 `primary.user?.uname || …`，
+ * 本组前两条必红（导出行里出现原文昵称）。
+ */
+describe('★ PII：主账号昵称只以稳定短码进诊断 facts', () => {
+  const RAW_NAME = 'TestUser_很长很长';
+  /** 绝不写真实 mid（scanner 会抓到）；用一个固定的假值当"账号标识"守卫 */
+  const RAW_MID = '1234567890123456';
+
+  /** 造一份带指定昵称的 pageView；mid 也塞一个真实形状的值作守卫 */
+  function withUser(uname: string | null) {
+    const base = view();
+    return view({
+      primary: {
+        ...base.primary,
+        user: uname === null ? null : { uname, face: null, level: 6 },
+        mid: RAW_MID,
+      },
+    });
+  }
+
+  async function nicknameValue(uname: string | null): Promise<string | undefined> {
+    const rows = await collectFacts({ pageView: withUser(uname) });
+    return rows.find((r) => r.label === '主账号昵称')?.value;
+  }
+
+  it('★ 原文昵称与真实 mid 都不进 facts（导出安全）', async () => {
+    const rows = await collectFacts({ pageView: withUser(RAW_NAME) });
+    const serialized = JSON.stringify(rows);
+    expect(serialized).not.toContain(RAW_NAME);
+    expect(serialized).not.toContain(RAW_MID);
+  });
+
+  it('★ 脱敏后仍留下短码：格式是 u_ + 8 位十六进制', async () => {
+    expect(await nicknameValue(RAW_NAME)).toMatch(/^u_[0-9a-f]{8}$/);
+  });
+
+  it('★ 同账号稳定、换账号不同（保留「是不是同一个号」的排查价值）', async () => {
+    const first = await nicknameValue(RAW_NAME);
+    const second = await nicknameValue(RAW_NAME);
+    const other = await nicknameValue('另一个账号名');
+    expect(first).toBe(second);
+    expect(first).not.toBe(other);
+  });
+
+  it('★ 没读到与「读到了但脱敏」一眼可分（不丢三态）', async () => {
+    expect(await nicknameValue(null)).toBe('未读到昵称（不代表未登录）');
+    expect(await nicknameValue('')).toBe('未读到昵称（不代表未登录）');
+    expect(await nicknameValue(RAW_NAME)).not.toContain('未读到');
+  });
+
+  it('中文 / emoji 昵称同样整体脱敏，不留首尾字符', () => {
+    const code = redactNickname('张伟😀小明');
+    expect(code).toMatch(/^u_[0-9a-f]{8}$/);
+    for (const ch of ['张', '伟', '😀', '小', '明']) expect(code).not.toContain(ch);
+  });
+});
+
+/**
+ * ★ 问题 C（2026-11-20）：SSR 链路**确实有**昵称字段，但 `setPageKey()` 在 SPA
+ * 换片时会把 `PageState.user` 清空，而主世界只在整页加载时补报三次 ——
+ * 于是"基线读得到、昵称永远未读到"。ADR 0025 的缓存来自同一个 SSR 字段，
+ * 是可靠第二来源。反向验证：删掉 `cachedName` 的回退，前两条必红。
+ */
+describe('★ 问题 C：live 没读到时回退 ADR 0025 缓存', () => {
+  const NAME = 'TestUser_很长很长';
+
+  it('live 有昵称时不读缓存（实时优先，不拿旧数据冒充）', async () => {
+    const rows = await collectFacts({ pageView: withLive(NAME) });
+    expect(rows.find((r) => r.label === '主账号昵称')?.value).toBe(redactNickname(NAME));
+    expect(mocks.readPrimaryProfile).not.toHaveBeenCalled();
+  });
+
+  it('★ live 为空 + 缓存有同一昵称 → 仍给出同一个短码（排查价值不丢）', async () => {
+    mocks.readPrimaryProfile.mockResolvedValue({ uname: NAME, level: 6, savedAt: Date.now() });
+    const rows = await collectFacts({ pageView: withLive(null) });
+    const row = rows.find((r) => r.label === '主账号昵称');
+    expect(row?.value).toBe(redactNickname(NAME));
+    expect(row?.value).not.toContain(NAME);
+    expect(row?.title).toContain('缓存');
+  });
+
+  it('两处都没有时说"未读到"，且不再暗示未登录', async () => {
+    const rows = await collectFacts({ pageView: withLive(null) });
+    const row = rows.find((r) => r.label === '主账号昵称');
+    expect(row?.value).toBe('未读到昵称（不代表未登录）');
+    expect(row?.value).not.toContain('未登录或页面还没就绪');
+  });
+
+  function withLive(uname: string | null) {
+    const base = view();
+    return view({
+      primary: { ...base.primary, user: uname ? { uname, face: null, level: 6 } : null },
+    });
+  }
 });

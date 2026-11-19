@@ -158,7 +158,7 @@ describe('adCleanVerdictText：文案不许把"没命中"说成"坏了"', () => 
     ).toContain('已隐藏 3 处');
   });
 
-  it('★ suspect → 说清"通常是这一页本来就没有广告"', () => {
+  it('★ suspect → 说清"通常是这一页本页可能没广告"', () => {
     const text = adCleanVerdictText({
       candidates: 2,
       marked: 0,
@@ -166,7 +166,7 @@ describe('adCleanVerdictText：文案不许把"没命中"说成"坏了"', () => 
       verdict: 'suspect',
     });
     expect(text).toContain('2 个候选位置');
-    expect(text).toContain('本来就没有广告');
+    expect(text).toContain('本页可能没广告');
     // ⛔ 不许说成失效
     expect(text).not.toContain('失效');
   });
@@ -178,9 +178,9 @@ describe('adCleanVerdictText：文案不许把"没命中"说成"坏了"', () => 
       containerMissing: false,
       verdict: 'dead',
     });
-    expect(text).toContain('找不到任何广告位结构');
+    expect(text).toContain('没有广告位结构');
     // 观测到的是"整页没有广告位结构"，不是"B 站改版了"
-    expect(text).toContain('可能已因');
+    expect(text).toContain('可能失效');
     expect(text).not.toContain('已失效');
   });
 
@@ -206,6 +206,49 @@ describe('adCleanVerdictText：文案不许把"没命中"说成"坏了"', () => 
     expect(new Set([a, b, c]).size).toBe(3);
   });
 
+  /**
+   * ★ 问题 D（2026-11-20）：活动页 / PGC **本来就没有信息流广告位**。
+   * 在那儿说"判据可能失效"是把正常状态误报成故障。反向验证：删掉
+   * `adCleanVerdictText()` 里的 `playPageKind` 分支，本组前两条必红。
+   */
+  it('★★ 播放页 dead → 如实说"本页没有广告位（正常）"，不提判据失效', () => {
+    for (const kind of ['video', 'pgc', 'festival'] as const) {
+      const text = adCleanVerdictText(
+        { candidates: 0, marked: 0, containerMissing: false, verdict: 'dead' },
+        kind,
+      );
+      expect(text).toBe('本页没有广告位（正常）。');
+      expect(text).not.toContain('失效');
+    }
+  });
+
+  it('★★ 播放页 suspect / containerMissing 也不误报"判据失效"', () => {
+    for (const kind of ['pgc', 'festival'] as const) {
+      expect(
+        adCleanVerdictText(
+          { candidates: 3, marked: 0, containerMissing: false, verdict: 'suspect' },
+          kind,
+        ),
+      ).toBe('本页没有广告位（正常）。');
+      expect(
+        adCleanVerdictText(
+          { candidates: 0, marked: 0, containerMissing: true, verdict: 'dead' },
+          kind,
+        ),
+      ).toBe('本页没有广告位（正常）。');
+    }
+  });
+
+  it('⛔ 页面类型未知时仍保留谨慎措辞（手工构造数据不被误判成正常）', () => {
+    const text = adCleanVerdictText({
+      candidates: 0,
+      marked: 0,
+      containerMissing: false,
+      verdict: 'dead',
+    });
+    expect(text).toContain('可能失效');
+  });
+
   it('★★ 容器超时信号优先于其它一切（哪怕此刻已经有标记）', () => {
     /**
      * `containerMissing` 是**时间维度**的证据：15 秒内 4 个已知容器一个都没出现。
@@ -219,7 +262,7 @@ describe('adCleanVerdictText：文案不许把"没命中"说成"坏了"', () => 
       verdict: 'working',
     });
     expect(text).toContain('15 秒内没找到');
-    expect(text).toContain('可能已因 B 站改版失效');
+    expect(text).toContain('可能失效');
     // ⛔ 不许被 working 那句盖掉（否则窗口过去后就再也看不到这条信号）
     expect(text).not.toContain('已隐藏 5 处');
   });

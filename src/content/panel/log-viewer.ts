@@ -174,9 +174,7 @@ export function logViewerPane(
    * 与诊断主界面概览卡的"正常/需处理/异常/未知"（自检状态）不是同一口径。
    * 写清楚免得用户看到「概览异常 1、日志 ERROR 0」以为是同一个数算错了。
    */
-  filter.appendChild(
-    el('p', 'pane-note', '这里只按日志等级计数；自检状态请看诊断主界面的概览卡。'),
-  );
+  filter.appendChild(el('p', 'pane-note', '按日志等级计数，自检状态见主界面。'));
 
   const sourceSelect = el('select', 'diag-source-select') as HTMLSelectElement;
   for (const option of ['all', ...SOURCES]) {
@@ -325,7 +323,7 @@ export function logViewerPane(
     list.replaceChildren();
     empty.replaceChildren();
     if (!logsMeta.ok) {
-      empty.appendChild(el('p', 'pane-note', '诊断日志读取失败：页面里的扩展可能刚更新过。'));
+      empty.appendChild(el('p', 'pane-note', '诊断日志读取失败。'));
       const btn = el('button', 'sub-entry', '刷新页面后重试');
       btn.type = 'button';
       btn.addEventListener('click', (ev) => {

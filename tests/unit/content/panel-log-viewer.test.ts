@@ -209,7 +209,7 @@ describe('★ 日志页组件：过滤与计数', () => {
       expect(text).toContain(piece);
     }
     // 用户实机把"概览异常 1"和"日志 ERROR 0"当成同一个数 —— 文案必须拆开
-    expect(box.textContent).toContain('这里只按日志等级计数；自检状态请看诊断主界面的概览卡');
+    expect(box.textContent).toContain('按日志等级计数，自检状态见主界面');
   });
 });
 

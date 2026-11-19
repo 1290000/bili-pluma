@@ -243,8 +243,9 @@ describe('★ 诊断浮层接线', () => {
 
     expect(c.root.textContent).toContain('InPrivate 权限');
     expect(c.root.textContent).toContain('已允许');
-    // 日志里的 panel/page-state 要出现（阶段 3 的目的之一）
-    expect(c.root.textContent).toContain('panel/page-state');
+    // 日志里的 panel/page-state 要可查：正文只留人话，技术细节移到 title
+    expect(c.root.textContent).toContain('取流通道结局');
+    expect(c.root.querySelector('[title*="panel/page-state"]')).not.toBeNull();
   });
 
   it('★ 点返回弹栈，回到净化 Tab', async () => {
@@ -735,7 +736,7 @@ describe('★★ 概览卡四指标跳转', () => {
     pane.remove();
   });
 
-  it('★★ 某档当前没有对应项时给可见反馈，不静默无反应', () => {
+  it('★★ 计数为 0 的档位：不跳转、不高亮、只就地反馈（用户实测修正）', () => {
     const pane = diagnosticsPane(
       {
         rows: [{ label: '正常行', value: 'a', ok: true }],
@@ -743,7 +744,7 @@ describe('★★ 概览卡四指标跳转', () => {
         version: 'test',
         logsMeta: { ok: true, err: null, count: 0, limit: 500, instanceId: 'x', readAt: 0 },
         loading: { kind: 'absent' },
-        // 不传 adClean ⇒ 没有「需处理」分组
+        // 不传 adClean ⇒ 「需处理」计数为 0
       },
       actions,
     );
@@ -751,12 +752,29 @@ describe('★★ 概览卡四指标跳转', () => {
 
     const warnButton = pane.querySelector<HTMLButtonElement>('.diag-overview-warn');
     expect(warnButton).not.toBeNull();
+    expect(warnButton?.textContent).toContain('0');
+    expect(warnButton?.classList.contains('diag-overview-empty')).toBe(true);
+    expect(warnButton?.getAttribute('aria-disabled')).toBe('true');
+    expect(warnButton?.title).toContain('当前没有需处理项');
+
+    // 没有可跳目标：聚焦、滚动、高亮一个都不许发生
+    const scrollSpy = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: scrollSpy,
+    });
     warnButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+
+    expect(scrollSpy).not.toHaveBeenCalled();
+    expect(pane.querySelector('.diag-group-focus')).toBeNull();
+    expect((document.activeElement as HTMLElement | null)?.id).not.toBe('diag-group-adclean');
 
     const feedback = pane.querySelector<HTMLElement>('[role="status"]');
     expect(feedback, '没有可见反馈元素').not.toBeNull();
     expect(feedback?.hidden).toBe(false);
-    expect(feedback?.textContent).toContain('需处理');
+    expect(feedback?.textContent).toContain('当前没有需处理项');
+    expect(feedback?.getAttribute('aria-live')).toBe('polite');
+    Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
     pane.remove();
   });
 });
@@ -786,6 +804,6 @@ describe('★★ 自检异常 vs 日志异常：文案口径分离', () => {
     const summary = pane.querySelector('.diag-log-summary')?.textContent ?? '';
     expect(summary).toContain('日志异常 0');
     expect(summary).toContain('日志信息 1');
-    expect(summary).toContain('此处只按日志等级计数；上方概览卡统计的是自检状态');
+    expect(summary).toContain('按日志等级计数，不同于上方自检状态');
   });
 });

@@ -1361,6 +1361,15 @@ export const PANEL_CSS = `
   background: var(--pluma-accent-soft);
 }
 
+/* 0 档没有可跳的目标：弱化视觉，去掉 hover 手型（仍可点以获得就地反馈） */
+.diag-overview-metric.diag-overview-empty {
+  opacity: 0.45;
+  cursor: default;
+}
+.diag-overview-metric.diag-overview-empty:hover {
+  background: var(--pluma-card);
+}
+
 .diag-overview-good { border-left-color: var(--pluma-ok); }
 .diag-overview-warn { border-left-color: var(--pluma-warning); }
 .diag-overview-bad { border-left-color: var(--pluma-danger); }
