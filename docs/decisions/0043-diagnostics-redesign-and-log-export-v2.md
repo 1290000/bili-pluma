@@ -74,8 +74,16 @@ P2 账号 / 清理 / 心跳 / 统计 / 标签页。`page/quality` 高频日志�
   并保留「原始输入带凭据、导出里一个都不留」的自担保测试。
 - 改了 `src/platform/http/dnr.ts` ⇒ 必须重跑两个 DNR 回归脚本
   （`run-q2-auto` 与 `dnr-disable-clears-tab-rules`），单测测不到 DNR 行为。
-- **已知未覆盖**：活动页（festival）window-only 事件不进本次统一时间线，
-  现有采集边界不动；需要时另立变更。
-- **页面侧既有暴露面，本 ADR 不处理**：`postMessage('*')` 广播完整取流响应体是页面侧
-  既有行为，本 ADR 不处理、不扩大、不声称已修；后续单独处理。
-- 8 项决策全部确认，实施按 T01 → T02 → T03 → T04 → T04.5 → T05 顺序完成并全量验证。
+- **活动页（festival）埋点（后续补齐，commit `7100095`）**：本 ADR 初版时 festival 的
+  `firstWave` / `lastRespCode` / `gateTimeouts` 只写 `window.__PLUMA_FESTIVAL__`，
+  诊断日志看不到。后续新增 `festivalPost()` 上报 + `describeFestivalStage()` 文案 +
+  `diagnostic-routes` 路由，三个关键节点（响应码 / 首波来源 / 门控超时）进统一日志。
+  仅记枚举与数字，不含 URL 或响应体。
+- **postMessage 广播签名响应体（后续修复，commit `7100095`）**：原本四条
+  `playurl-raw` / `pgc-takeover-ok` / `pgc-playview-stream` 经 `postMessage(payload,'*')`
+  把含 `upsig`/`uparams` 的完整响应体广播给同页脚本。后续在发送前经
+  `sanitizeForCapability()` 剥掉所有直链字段，只留 `capabilityOf` 需要的画质能力字段
+  （已确认能力计算不读 `base_url`）；**页面自身拿到的原始响应不变**，播放不受影响。
+  原"本 ADR 不处理"的表述已作废。
+- 8 项决策全部确认，实施按 T01 → T02 → T03 → T04 → T04.5 → T05 顺序完成并全量验证；
+  上述两项后续修复同样全量验证通过（21/21）。
