@@ -2,7 +2,11 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { normalizeLogLevel, severityRank, sourceGroupOf } from '../../../../src/core/diagnostics/log-level';
+import {
+  normalizeLogLevel,
+  severityRank,
+  sourceGroupOf,
+} from '../../../../src/core/diagnostics/log-level';
 
 describe('normalizeLogLevel', () => {
   it('按关键词分到 C / E / W，普通日志落 I', () => {

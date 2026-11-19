@@ -42,12 +42,14 @@ import {
 } from '@platform/storage/ui-prefs-store';
 import { collectFacts, readLastDiagEcho, type DiagRow } from '@platform/diagnostics/collect';
 import {
+  diag,
   readDiag,
   readDiagTrace,
   DIAG_LIMIT,
   instanceId,
   type DiagEntry,
 } from '@platform/storage/diag-store';
+import { buildLogFileName } from '@core/diagnostics/export-model';
 import { el, replaceChildren } from './dom';
 import {
   patchCleanOption,
@@ -74,7 +76,6 @@ import {
   describeLogsMetaFallback,
   diagnosticsPane,
   downloadJson,
-  exportFileName,
   type LogsMeta,
 } from './diagnostics';
 
@@ -1666,12 +1667,21 @@ export function mountPanelBody(actions: PanelActions): PanelController {
                    * 导出与界面不会一个说"没有记录"、另一个说"读取失败"。
                    */
                   loading: model?.loading ?? { kind: 'absent' },
+                  adClean: inspectAdClean(document),
                   now,
                   trace: diagTrace,
                   echo: diagEcho,
                 }),
-                exportFileName(now),
+                buildLogFileName(now),
               );
+              /**
+               * 导出动作本身留一行可观测记录（T02）：只记 schema 与条数，
+               * 不记任何文件内容 / 自由文本，便于确认用户真的导出过。
+               */
+              void diag(
+                'panel/log-export',
+                `schema=2 count=${String(diagData?.logs?.length ?? 0)}`,
+              ).catch(() => undefined);
             },
           },
         ),

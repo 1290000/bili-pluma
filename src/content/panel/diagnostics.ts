@@ -28,6 +28,8 @@
 
 import type { DiagEntry, DiagRow } from '@platform/diagnostics/collect';
 import { tipFor } from '@platform/diagnostics/collect';
+import { buildLogExport, buildLogFileName } from '@core/diagnostics/export-model';
+import type { AdCleanView } from '@shared/types/diagnostics';
 import type { CdnKind } from '@core/cdn/classify';
 import type { FilterSkipReason } from '@core/cdn/filter';
 import { currentSegment, detectSwitches } from '@core/loading/timeline';
@@ -170,6 +172,8 @@ export interface ExportPayloadSource {
    * 导出要的是数据，`buildLoadingExport()` 负责裁剪成可外传的形状。
    */
   loading: LoadingOutcome;
+  /** 页内净化的当场观测；缺席 = 本页没有这项观测，导出里记 null */
+  adClean?: AdCleanView | null;
 }
 
 // ─────────────────────── 第八个字段：本次加载（T8，2026-11-17）───────────────────────
@@ -542,79 +546,36 @@ export function buildLoadingExport(outcome: LoadingOutcome): LoadingExport {
   };
 }
 
-/** 组装导出 JSON 的文本。**不开新的字段**，见上面注释 */
+/**
+ * 组装导出 JSON 的文本（v2）。
+ *
+ * 顶层字段与白名单规则全部在 `core/diagnostics/export-model.ts` 的
+ * `buildLogExport()` 里一次性钉死：这里只负责把面板侧的数据源递进去，
+ * 不再自己拼对象 —— 多一处拼装就多一条字段泄漏路径。
+ * `describeLogsError()` 产出的 `err` 仍是唯一允许的失败文本。
+ */
 export function buildExportPayload(src: ExportPayloadSource): string {
+  const loading = buildLoadingExport(src.loading);
   return JSON.stringify(
-    {
-      exportedAt: src.now.toISOString(),
-      version: src.version,
-      facts: src.rows,
+    buildLogExport({
+      rows: src.rows,
       logs: src.logs,
-      /**
-       * ⚠️ 这是第五个字段。加它是因为**前四个装不下定位信息**
-       * （`logs` 是环形缓冲，会被高频日志挤掉）。
-       *
-       * 它仍然遵守"绝不含凭据"：`detail` 只由 `diag/facts` 的应答摘要构成
-       * （四项环境事实，不含任何凭据值、不含 token）。
-       * `panel-diagnostics-export.test.ts` 的扫描覆盖了它。
-       */
-      trace: src.trace,
-      /**
-       * ⚠️ 第六个字段。理由与 `trace` 相同但更硬：
-       * `trace` 走 storage 可能写不进，`echo` 走**消息应答**从没丢过。
-       * 两者并存，任一路能通就能定位。
-       *
-       * 仍然不含凭据：内容只是四项环境事实的执行摘要
-       * （`ok:true` / `nil` / `ERR:...` / `TIMEOUT`），不涉及任何账号数据。
-       */
-      echo: src.echo,
-      /**
-       * ⚠️ 第七个字段（2026-11-12，task-26）。
-       *
-       * **仍然遵守"绝不含凭据"，而且这一条的约束比前六个更硬**，因为它带了一个
-       * 自由文本字段 `err`。三道闸：
-       *
-       * 1. `err` **不是** `String(e)`，而是 `describeLogsError()` 的**白名单**
-       *    输出（只可能是 `'Extension context invalidated.'` / `'unknown'` 等
-       *    几个固定串），所以不存在"意外对象被带出去"这条路
-       * 2. 其余五个字段都是**计数 / 布尔 / 实例 id / 时间戳**（`instanceId` 是
-       *    `Math.random().toString(36)` 的 6 位，与任何账号无关）
-       * 3. `panel-diagnostics-export.test.ts` 的形状守卫与凭据扫描都覆盖了它
-       *
-       * 为什么值得多加这一个字段：没有它，孤儿态导出的 `logs: []` 会
-       * **伪装成"没有日志"**，而导出恰恰是最需要它诚实的那一刻。
-       */
       logsMeta: src.logsMeta,
-      /**
-       * ⚠️ 第八个字段（2026-11-17，T8）：**本次加载**。
-       *
-       * 它与前七个的区别：前七个都是"扩展自己的状态"，只有它描述
-       * **页面自己在做什么**（分片从哪条线路来的）。形状见 `LoadingExport`。
-       *
-       * 三道闸，缺一不可：
-       *
-       * 1. **只挑四个键**（`t` / `stage` / `host` / `kind`）—— `LoadEvent.note`
-       *    可能含 `MediaError.code` 这类自由文本，白名单式挑字段而不是黑名单式删
-       * 2. **host 白名单化**（`sanitizeHost()`），query / path / 端口根本进不来
-       * 3. **枚举化**（`pickOne`）—— 上游给了不认识的类别/阶段也不会把原串带出去
-       *
-       * ⚠️ `status !== 'ok'` 时其余字段是 `null` / `[]` / `0`，**不是猜出来的默认值**。
-       * 消费方必须先看 `status` —— 与 `logsMeta.ok` 同一条纪律。
-       */
-      loading: buildLoadingExport(src.loading),
-    },
+      version: src.version,
+      now: src.now,
+      loading,
+      adClean: src.adClean ?? null,
+      trace: src.trace,
+      echo: src.echo,
+    }),
     null,
     2,
   );
 }
 
-/** 导出文件名（带时间戳，避免多次导出互相覆盖） */
+/** 导出文件名（带时间戳，避免多次导出互相覆盖）；与 core 共用同一份格式 */
 export function exportFileName(now: Date): string {
-  const pad = (n: number): string => String(n).padStart(2, '0');
-  const stamp =
-    `${String(now.getFullYear())}${pad(now.getMonth() + 1)}${pad(now.getDate())}` +
-    `-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-  return `pluma-diag-${stamp}.json`;
+  return buildLogFileName(now);
 }
 
 /**

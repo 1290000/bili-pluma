@@ -26,16 +26,17 @@
  * | 一次写入卡住 → 后续写入**仍能完成** | 共用链 → 永久堵死 |
  * | `diag` 卡住不影响 `trace`（反之亦然） | 共用链 → 互相牵连 |
  * | 超时后链继续（不抛错） | 超时抛错 → 后续全红 |
- * | 语义不变：30 条环形、时间正序 | 改坏缓存逻辑 |
+ * | 语义不变：500 条环形、时间正序 | 改坏缓存逻辑 |
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
-  DIAG_KEY,
   DIAG_LIMIT,
   WRITE_TIMEOUT_MS,
   diag,
+  diagKey,
+  instanceId,
   readDiag,
   trace,
   readDiagTrace,
@@ -59,7 +60,13 @@ function installWorkingStorage(): { bag: Record<string, unknown> } {
   vi.stubGlobal('chrome', {
     storage: {
       local: {
-        get: vi.fn(async (key: string) => ({ [key]: bag[key] })),
+        /**
+         * T01 起 `diag()` 写按实例分 key、`readDiag()` 用 get(null) 列举合并，
+         * 所以 mock 两种入参都要支持（返回克隆，模拟真实 storage 快照语义）。
+         */
+        get: vi.fn(async (key: string | null) =>
+          key === null ? structuredClone(bag) : { [key]: structuredClone(bag[key]) },
+        ),
         set: vi.fn(async (patch: Record<string, unknown>) => {
           Object.assign(bag, patch);
         }),
@@ -161,13 +168,13 @@ describe('★★ 一次卡住不会永久悬挂', () => {
   });
 });
 
-describe('★ 语义没变（30 条环形、时间正序）', () => {
+describe('★ 语义没变（500 条环形、时间正序）', () => {
   it('保留最近 DIAG_LIMIT 条', async () => {
     const { bag } = installWorkingStorage();
     for (let i = 0; i < DIAG_LIMIT + 10; i += 1) {
       await diag('s', `n${String(i)}`);
     }
-    const list = bag[DIAG_KEY] as { detail?: string }[];
+    const list = bag[diagKey(instanceId())] as { detail?: string }[];
     expect(list.length).toBe(DIAG_LIMIT);
     // 最后一条是最新的
     expect(list[list.length - 1]?.detail).toBe(`n${String(DIAG_LIMIT + 9)}`);
@@ -178,7 +185,7 @@ describe('★ 语义没变（30 条环形、时间正序）', () => {
     await diag('a', '1');
     await diag('b', '2');
     await diag('c', '3');
-    const list = bag[DIAG_KEY] as { step: string }[];
+    const list = bag[diagKey(instanceId())] as { step: string }[];
     expect(list.map((e) => e.step)).toEqual(['a', 'b', 'c']);
   });
 

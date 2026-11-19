@@ -167,56 +167,82 @@ describe('★ 面板诊断导出不含凭据', () => {
     }
   });
 
-  it('★ 检测能力自担保：塞一条带凭据的 fact，扫描器必须抓到', () => {
+  it('★ 自担保：原始输入含凭据，导出里必须一个都不留', () => {
     /**
-     * ⚠️ 这条是给上面那条测试做担保的。
-     * 如果 `SECRETS` 写错了、或比对方式坏了，上面那条会**永远绿**。
+     * ⚠️ 旧版这条断言的是"扫描器抓得到 payload 里的泄漏"——v2 里导出已脱敏，
+     * 所以反过来守：先证明**输入**确实带凭据（扫描器没坏），再证明**输出**干净。
+     * 只写后一半会永远绿，只写前一半守不住导出。
      */
-    const leaky: DiagRow[] = [
-      { label: '凭据', value: 'SESSDATA=deadbeef,1700000000,1*FAKEsessdata', ok: true },
-    ];
+    const raw = 'SESSDATA=deadbeef,1700000000,1*FAKEsessdata';
+    expect(raw.toLowerCase()).toContain('sessdata=');
+    const leaky: DiagRow[] = [{ label: '凭据', value: raw, ok: true }];
     const json = payload(leaky, []).toLowerCase();
     const hit = SECRETS.filter((s) => json.includes(s.toLowerCase()));
-    expect(hit.length, '扫描器抓不到已知的泄漏串，SECRETS 或比对方式坏了').toBeGreaterThan(0);
+    expect(hit, `脱敏后仍泄漏：${String(hit)}`).toEqual([]);
   });
 
-  it('★ 日志里塞凭据也会被抓到（logs 不是安全通道）', () => {
+  it('★ 日志里塞凭据也会被剥掉（logs 不是安全通道）', () => {
     const logs: DiagEntry[] = [
       { at: 1, step: 'leak', detail: 'Cookie: SESSDATA=deadbeef,1700000000,1*FAKEsessdata' },
     ];
     const json = payload([], logs).toLowerCase();
-    expect(json).toContain('sessdata=');
+    expect(json).not.toContain('sessdata=');
+    expect(json).not.toContain('cookie:');
+    expect(json).not.toContain('deadbeef');
+  });
+
+  it('★ v2 新字段（timeline / echo / trace / configuration）也逐个脱敏', () => {
+    const secret = 'w_rid=leakyvalue';
+    const json = buildExportPayload({
+      rows: [{ label: `label:${secret}`, value: `value:${secret}` }],
+      logs: [{ at: 1, step: 'step', detail: `detail:${secret}`, from: `from:${secret}` }],
+      version: `version:${secret}`,
+      now: NOW,
+      trace: { at: 2, step: 'trace', detail: `detail:${secret}`, from: `from:${secret}` },
+      echo: `echo:${secret}`,
+      logsMeta: {
+        ok: true,
+        err: null,
+        count: 1,
+        limit: 500,
+        instanceId: `id:${secret}`,
+        readAt: NOW.getTime(),
+      },
+      loading: { kind: 'absent' },
+    });
+    expect(json).not.toContain(secret);
+    expect(json).not.toContain('w_rid');
   });
 });
 
 describe('★ 形状守卫：顶层字段固定', () => {
-  it('payload 的顶层键恰好是 exportedAt / version / facts / logs / trace / echo / logsMeta / loading', () => {
+  it('payload 的顶层键恰好是 v2 的 12 个（T02 从 8 字段升级）', () => {
     /**
      * 多一个字段就可能多一条泄漏路径，少了也不会报错 —— 两边都得钉住。
-     * 反例：往 `buildExportPayload` 里加 `credential: ...` → 本条必红。
      *
-     * ⚠️ 两个调试字段是 2026-11-10 加的，理由：主日志是环形缓冲会被冲掉，
-     * 定位信息必须有一条挤不掉的通道 —— `trace` 走 storage（可能写不进），
-     * `echo` 走消息应答（没丢过）。**加字段就要改这里**，这正是本断言的作用。
-     *
-     * ⚠️ `logsMeta` 是 2026-11-12（task-26）加的第一个**含自由文本**的字段。
-     * 它的 `err` 必须走 `describeLogsError()` 的白名单，绝不能是 `String(e)` ——
-     * 下面的「err 白名单」用例守着这一点。
-     *
-     * ⚠️ `loading` 是 2026-11-17（T8，第八个），由 `buildLoadingExport()` 产出。
-     * 它也是白名单式的（四个键 + 三个枚举），**不许**把快照整个摊平进来。
+     * ⚠️ v1 的 8 键（exportedAt/version/facts/logs/trace/echo/logsMeta/loading）
+     * 在 T02 收敛进 v2：facts → `configuration.facts`，loading →
+     * `diagnostics.loading`，logsMeta → `readIntegrity`，trace/echo →
+     * `diagnostics.*` 且同时并入 `timeline`。旧断言保留的意图是"加字段要改这里"，
+     * 改的是键集合，不是放弃这条守卫。
      */
     const obj = JSON.parse(payload(realRows(), realLogs())) as Record<string, unknown>;
     expect(Object.keys(obj).sort()).toEqual([
-      'echo',
+      'configuration',
+      'diagnostics',
+      'exportScope',
       'exportedAt',
-      'facts',
-      'loading',
+      'kind',
       'logs',
-      'logsMeta',
-      'trace',
+      'notes',
+      'readIntegrity',
+      'schema',
+      'summary',
+      'timeline',
       'version',
     ]);
+    expect(obj.schema).toBe(2);
+    expect(obj.kind).toBe('pluma-log-export');
   });
 
   it('★ 源码级：`buildExportPayload` 的输出里不许出现凭据类字段名', async () => {
@@ -272,12 +298,25 @@ describe('导出内容本身', () => {
     expect(obj.exportedAt).toBe(NOW.toISOString());
   });
 
-  it('facts / logs 原样保留（不丢行、不改顺序）', () => {
+  it('facts / logs 不丢行、不改顺序（v2 里逐级挑字段，不展开原对象）', () => {
     const rows = realRows();
     const logs = realLogs();
-    const obj = JSON.parse(payload(rows, logs)) as { facts: DiagRow[]; logs: DiagEntry[] };
-    expect(obj.facts).toEqual(rows);
-    expect(obj.logs).toEqual(logs);
+    const obj = JSON.parse(payload(rows, logs)) as {
+      configuration: { facts: DiagRow[] };
+      logs: Array<Record<string, unknown>>;
+    };
+    expect(obj.configuration.facts).toEqual(rows);
+    expect(obj.logs).toHaveLength(logs.length);
+    expect(obj.logs.map((e) => e.step)).toEqual(logs.map((e) => e.step));
+    expect(obj.logs.map((e) => e.message)).toEqual(logs.map((e) => e.detail));
+    expect(obj.logs[0]).toEqual({
+      at: 1793028000000,
+      level: 'I',
+      source: 'background',
+      step: 'proxy/enable',
+      message: '代理已开启',
+      instance: 'ab12cd',
+    });
   });
 
   it('★ 日志里的 panel/page-state 能被导出（诊断浮层要能看它）', () => {
@@ -348,7 +387,7 @@ describe('★ logsMeta.err 白名单（task-26）', () => {
         // 第八个字段也要给（必填）—— 这一条测的是 err 白名单，给它最空的一态
         loading: { kind: 'absent' },
       }),
-    ) as { logsMeta: { err: string } };
+    ) as { readIntegrity: { err: string } };
     const json = JSON.stringify(obj).toLowerCase();
     expect(json).not.toContain('abc123');
     expect(json).not.toContain('sessdata');
@@ -483,9 +522,11 @@ describe('★★★ `logsMeta` 缺失时渲染不崩（task-28）', () => {
 });
 
 describe('文件名', () => {
-  it('带时间戳、以 .json 结尾', () => {
+  it('v2 文件名改前缀：pluma-log-<时间戳>.json', () => {
+    // T02 由 core 的 buildLogFileName 统一产出；旧 pluma-diag-* 不再使用
     const name = exportFileName(NOW);
-    expect(name).toMatch(/^pluma-diag-\d{8}-\d{6}\.json$/);
+    expect(name).toMatch(/^pluma-log-\d{8}-\d{6}\.json$/);
+    expect(name).not.toContain('pluma-diag');
   });
 
   it('不同时间文件名不同（多次导出不互相覆盖）', () => {
@@ -516,7 +557,7 @@ function loadingOf(outcome: LoadingOutcome): LoadingExport {
     },
     loading: outcome,
   });
-  return (JSON.parse(json) as { loading: LoadingExport }).loading;
+  return (JSON.parse(json) as { diagnostics: { loading: LoadingExport } }).diagnostics.loading;
 }
 
 describe('★ loading：四条硬裁剪（每条一个用例）', () => {

@@ -2,10 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import {
-  computeOverview,
-  summarizeLogs,
-} from '../../../../src/core/diagnostics/overview';
+import { computeOverview, summarizeLogs } from '../../../../src/core/diagnostics/overview';
 import type { LogsMeta } from '../../../../src/shared/types/diagnostics';
 
 const meta = (ok: boolean): LogsMeta => ({
@@ -46,12 +43,17 @@ describe('computeOverview 三态', () => {
     const withoutAd = computeOverview([], meta(true), { kind: 'ok' });
     expect(withoutAd).toEqual({ good: 2, warn: 0, bad: 0, unknown: 0, severity: 'good' });
 
-    const withAd = computeOverview([], meta(true), { kind: 'ok' }, {
-      candidates: 5,
-      marked: 5,
-      containerMissing: true,
-      verdict: 'working',
-    });
+    const withAd = computeOverview(
+      [],
+      meta(true),
+      { kind: 'ok' },
+      {
+        candidates: 5,
+        marked: 5,
+        containerMissing: true,
+        verdict: 'working',
+      },
+    );
     expect(withAd.warn).toBe(1);
     expect(withAd.severity).toBe('warn');
   });

@@ -32,6 +32,7 @@ const mocks = vi.hoisted(() => ({
   readPcdnFilterEnabled: vi.fn(),
   writePcdnFilterEnabled: vi.fn(),
   readRawCleanOptions: vi.fn(),
+  diag: vi.fn(),
 }));
 
 vi.mock('@platform/diagnostics/collect', () => ({
@@ -53,7 +54,11 @@ vi.mock('@platform/storage/diag-store', () => ({
    * 这批用例当时就是这么红的（5 条），表现是 `expected '正在采集…' to contain
    * 'InPrivate 权限'` —— 看现象像渲染坏了，实际是 mock 少了一个常量。
    */
-  DIAG_LIMIT: 30,
+  DIAG_LIMIT: 500,
+  /** T02：导出动作自己记一条 diag；mock 里必须提供，否则点击导出会抛 */
+  diag: async (...a: unknown[]) => {
+    mocks.diag(...a);
+  },
   instanceId: () => 'test01',
 }));
 
@@ -594,15 +599,18 @@ describe('★★ 日志读失败 vs 真的没有日志（task-26）', () => {
     expect(exported, '没有捕获到导出内容').not.toBeNull();
     const obj = JSON.parse(exported ?? '{}') as {
       logs: unknown[];
-      logsMeta?: { ok: boolean; err: string | null; count: number; limit: number };
+      /** T02：v1 的 logsMeta 收敛进 v2 的 readIntegrity（同一语义，字段白名单化） */
+      readIntegrity?: { ok: boolean; err: string | null; count: number; limit: number };
     };
     expect(obj.logs).toEqual([]);
-    expect(obj.logsMeta, '导出里没有 logsMeta，孤儿态依旧伪装成"没有日志"').toBeDefined();
-    expect(obj.logsMeta?.ok, 'logs 是空数组但 ok 却是 true —— 假正常').toBe(false);
-    expect(obj.logsMeta?.err).toBe('Extension context invalidated.');
-    expect(obj.logsMeta?.count).toBe(0);
-    /** 上限从 diag-store 导入，不许写死 */
-    expect(obj.logsMeta?.limit).toBe(30);
+    expect(obj.readIntegrity, '导出里没有读取完整性信息，孤儿态依旧伪装成"没有日志"').toBeDefined();
+    expect(obj.readIntegrity?.ok, 'logs 是空数组但 ok 却是 true —— 假正常').toBe(false);
+    expect(obj.readIntegrity?.err).toBe('Extension context invalidated.');
+    expect(obj.readIntegrity?.count).toBe(0);
+    /** 上限从 diag-store 导入，不许写死（T01 已从 30 升到 500） */
+    expect(obj.readIntegrity?.limit).toBe(500);
+    /** T02 可观测闭环：导出动作自己留一行 schema/count 日志 */
+    expect(mocks.diag).toHaveBeenCalledWith('panel/log-export', 'schema=2 count=0');
   });
 
   /**
