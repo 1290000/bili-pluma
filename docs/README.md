@@ -106,6 +106,7 @@
 | [0040](./decisions/0040-festival-page-injection.md) | **注入面扩大到活动专区页**：两个 content 入口各加一条精确 `/festival/*` 模式，`parsePlayPage()` 认活动页（bvid 在 query）；不改 DNR / 白名单 / Cookie 读取，流接管另属第 3 步 |
 | [0041](./decisions/0041-pgc-callback-takeover.md) | **PGC 页回调接管**：`createPlayer` 返回前同步替换 `reqHttpPlayUrlInfo`（保留 requestConfig 原对象 / 摘 prefetch 并兜底还原 / 门控未知不发请求 / 失败交还原回调）；取流结果合并进 SSR 骨架（`STREAM_FIELDS` 白名单）；`PGC_CALLBACK_TAKEOVER` 常量是唯一回滚开关 |
 | [0042](./decisions/0042-explain-cdn-hit-rule.md) | **把 `os=mcdn` 判据的命中来源结构化输出**：新增 `explainCdn()` 返回 `rule`，`classifyCdn()` 委托它、返回形状与语义一个字不改（30 处精确断言零改动）；采集侧补 `hostCls`（只看主机时的类别）；面板据此把「官方镜像 + 资源标记 mcdn」如实说出来，不再画橙色 P2P。判据不收窄（收窄会漏判真实 PCDN） |
+| [0043](./decisions/0043-diagnostics-redesign-and-log-export-v2.md) | **诊断页改为概览卡 + 分组 + 二级日志页，导出升级 v2**：三态 fail-closed、日志 500 条按实例分 key 合并、schema=2 白名单导出与统一时间线；写入点扩充与 PII 脱敏一并收口；明确不处理页面侧 `postMessage('*')` 既有暴露面 |
 
 > ⚠️ **这张表必须与实际 `docs/decisions/` 对账** —— 2026-10-30 发现它漏了 0029/0030
 > （新增 ADR 时忘了登记）。现在由 `check-adr-index` 自动断言，漏登记会红。
