@@ -959,6 +959,16 @@ function adCleanSection(
   wrap.appendChild(el('p', 'diag-section', '页内净化'));
 
   /**
+   * 排版：结论是用户真正关心的事（"帮我隐藏了几处"），所以提到卡内第一行、
+   * 用主信息样式，不再是一行灰色小字；两行计数收进同一张紧凑卡里。
+   * 结构与判据无关：两个计数仍是同一份 `ad` 数据，结论仍走同一个纯函数。
+   */
+  const card = el('div', 'diag-ad-card');
+  const note = el('p', 'diag-ad-verdict', adCleanVerdictText(ad, playPageKind));
+  if (ad.verdict === 'dead' || ad.containerMissing) note.classList.add('warn');
+  card.appendChild(note);
+
+  /**
    * ⚠️ **不共用 `.diag-facts`**，另起一个类名（样式在 sidebar.ts 里并列声明）。
    *
    * 共用会让 `querySelector('.diag-facts')` 先命中**本段**（它在 DOM 里靠前），
@@ -999,14 +1009,8 @@ function adCleanSection(
   if (ad.verdict === 'dead' || ad.containerMissing) markedRow.classList.add('warn');
   facts.appendChild(markedRow);
 
-  wrap.appendChild(facts);
-  /**
-   * 结论句单独一行（与结论卡 `.ld-conclusion-note` 同一思路：它解释的是**上面两行
-   * 合起来**的意思，挤在 `diag-value` 里会被读成第三个计数）。
-   */
-  const note = el('p', 'pane-note', adCleanVerdictText(ad, playPageKind));
-  if (ad.verdict === 'dead' || ad.containerMissing) note.classList.add('warn');
-  wrap.appendChild(note);
+  card.appendChild(facts);
+  wrap.appendChild(card);
 
   return wrap;
 }
@@ -1496,10 +1500,6 @@ export function diagnosticsPane(
     actions.exportJson();
   });
   box.appendChild(exportBtn);
-
-  const hint = el('p', 'pane-note', '取流数据没读到？先看日志里的取流通道结局。');
-  hint.title = '日志 step：panel/page-state · kind=…';
-  box.appendChild(hint);
 
   return box;
 }

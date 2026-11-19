@@ -1368,6 +1368,22 @@ describe('★★ 诊断主界面：概览卡 + 分组卡 + 日志摘要条', () 
     expect(box.querySelector('#diag-group-adclean .diag-ad-facts')).not.toBeNull();
   });
 
+  it('★ 净化段是一张紧凑卡：结论在前且为主信息，计数在后', () => {
+    const box = render();
+    const card = box.querySelector('#diag-group-adclean .diag-ad-card');
+    expect(card).not.toBeNull();
+    const verdict = card?.querySelector('.diag-ad-verdict');
+    const facts = card?.querySelector('.diag-ad-facts');
+    expect(verdict).not.toBeNull();
+    expect(facts).not.toBeNull();
+    // DOM 顺序：结论主信息在两行计数之前
+    const children = [...(card?.children ?? [])];
+    expect(children.indexOf(verdict!)).toBeLessThan(children.indexOf(facts!));
+    // 主信息样式落在结论句上；不同 verdict 只换强调色，不换结构
+    expect(verdict?.classList.contains('diag-ad-verdict')).toBe(true);
+    expect(verdict?.textContent?.length).toBeGreaterThan(0);
+  });
+
   it('★ 日志摘要条按 E/W/I 分级计数', () => {
     const box = render([
       { at: 1, step: 'x', detail: 'fatal' },

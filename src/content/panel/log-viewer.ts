@@ -110,7 +110,11 @@ export function logViewerPane(
   filters: LogViewerFilters,
   actions: LogViewerActions,
 ): HTMLElement {
-  const entries = Array.isArray(logs) ? [...logs] : [];
+  /**
+   * 数据层 `readDiag()` 恒返回**时间正序**（导出 / 分析脚本依赖它），
+   * 只在展示层倒序：新的在上、老的在下。绝不改数据层顺序。
+   */
+  const entries = Array.isArray(logs) ? [...logs].reverse() : [];
   const selected = new Set<LogBucket>(
     filters.levels.length > 0 ? filters.levels.map(bucketOfLevel) : BUCKETS,
   );

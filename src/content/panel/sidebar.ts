@@ -1042,6 +1042,42 @@ export const PANEL_CSS = `
   gap: 3px;
 }
 
+/* 净化段外层：只负责与上一组拉开距离，材质在内部卡片上 */
+.diag-ad-clean {
+  margin-top: 4px;
+}
+
+/* 净化状态卡：与 .unlock-card 同一档材质（卡片底 + 发丝描边），不新造材质。
+   结论句在卡内第一行且是主信息；两行计数收在下面，整体比散排紧凑。 */
+.diag-ad-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 0.5px solid var(--pluma-line);
+  border-radius: var(--pluma-radius-card);
+  background: var(--pluma-card);
+}
+
+.diag-ad-verdict {
+  margin: 0;
+  padding: 5px 8px;
+  border-left: 3px solid var(--pluma-ok);
+  border-radius: var(--pluma-radius-card);
+  background: color-mix(in srgb, var(--pluma-ok) 10%, transparent);
+  color: var(--pluma-text);
+  font-size: var(--pluma-font-body);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--pluma-font-weight-strong);
+  line-height: var(--pluma-line-height-body);
+}
+
+/* 警告档只换强调色，形状与字号不变（告警疲劳：不放大、不加图标） */
+.diag-ad-verdict.warn {
+  border-left-color: var(--pluma-warning);
+  background: color-mix(in srgb, var(--pluma-warning) 12%, transparent);
+}
+
 /* 诊断事实行（2026-11-16）：行首 6px 状态点 + label + 右对齐 value。
    原来是 space-between + baseline —— 加点之后 space-between 会把 label 推向中间，
    所以改成"点 + label（不伸）+ value（伸满并右对齐）"，点这一列自然对齐。 */

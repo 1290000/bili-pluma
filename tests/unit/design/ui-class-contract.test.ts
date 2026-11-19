@@ -119,6 +119,13 @@ const CONTRACT: Record<string, readonly string[]> = {
     'diag-log-summary-error',
     'diag-log-summary-warn',
     'diag-log-summary-info',
+    /** 净化状态卡：结论主信息 + 两行紧凑计数（保留独立的 .diag-ad-facts） */
+    'diag-ad-clean',
+    'diag-ad-card',
+    'diag-ad-verdict',
+    'diag-ad-facts',
+    /** 概览 0 档的弱化样式 */
+    'diag-overview-empty',
   ],
   日志页: [
     'diag-filter',

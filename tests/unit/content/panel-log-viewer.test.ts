@@ -165,6 +165,34 @@ afterEach(() => {
   document.body.textContent = '';
 });
 
+describe('★ 二级日志页：新的在上、老的在下', () => {
+  it('★★ 展示层按 at 降序，第一条最新、最后一条最旧', () => {
+    const box = render();
+    const rows = [...box.querySelectorAll<HTMLElement>('.diag-log-entry')];
+    expect(rows).toHaveLength(LOGS.length);
+    expect(rows[0]?.textContent).toContain('login/e'); // at=5000
+    expect(rows[rows.length - 1]?.textContent).toContain('panel/a'); // at=1000
+    // 中间也必须是严格降序，不能只把首尾调换
+    const steps = rows.map((r) => r.textContent ?? '');
+    expect(steps.findIndex((s) => s.includes('isolated/d'))).toBeLessThan(
+      steps.findIndex((s) => s.includes('content/c')),
+    );
+  });
+
+  it('★★ 展示层倒序不得改动传入数组（数据层正序是铁律）', () => {
+    const input = [...LOGS];
+    render(input);
+    expect(input.map((e) => e.at)).toEqual([1000, 2000, 3000, 4000, 5000]);
+  });
+
+  it('★★ 数据层 diag-store 仍是时间正序（守卫：别为了显示去改数据层）', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const source = await readFile('src/platform/storage/diag-store.ts', 'utf8');
+    // compareEntries 的 da - db 就是"旧在前"；改成 db - da 会让导出 timeline 倒过来
+    expect(source).toContain('if (da !== db) return da - db;');
+  });
+});
+
 describe('★ 日志页组件：过滤与计数', () => {
   it('★ 等级芯片四档带计数，C 计入 ERROR', () => {
     const box = render();
@@ -237,7 +265,9 @@ describe('★ 日志页组件：空态三选一与就地展开', () => {
 
   it('★ 点条目就地展开完整内容与实例字段，再点收起', () => {
     const box = render();
-    const row = box.querySelector('.diag-log-entry') as HTMLElement;
+    // 最新在上：最旧那条（panel/a）现在是最后一行
+    const rows = box.querySelectorAll<HTMLElement>('.diag-log-entry');
+    const row = rows[rows.length - 1]!;
     row.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     const expanded = box.querySelector('.diag-log-expanded');
     expect(expanded).not.toBeNull();
@@ -249,9 +279,9 @@ describe('★ 日志页组件：空态三选一与就地展开', () => {
 
   it('★ 只看此 step 会写回搜索框并过滤', () => {
     const box = render();
-    (box.querySelector('.diag-log-entry') as HTMLElement).dispatchEvent(
-      new MouseEvent('click', { bubbles: true }),
-    );
+    const rows = box.querySelectorAll<HTMLElement>('.diag-log-entry');
+    // 取最旧那条（panel/a），现在排在最后
+    rows[rows.length - 1]!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     const only = [...box.querySelectorAll<HTMLButtonElement>('.diag-log-actions .sub-entry')].find(
       (b) => b.textContent?.includes('只看此 step'),
     );

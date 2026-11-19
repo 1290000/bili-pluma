@@ -243,9 +243,9 @@ describe('★ 诊断浮层接线', () => {
 
     expect(c.root.textContent).toContain('InPrivate 权限');
     expect(c.root.textContent).toContain('已允许');
-    // 日志里的 panel/page-state 要可查：正文只留人话，技术细节移到 title
-    expect(c.root.textContent).toContain('取流通道结局');
-    expect(c.root.querySelector('[title*="panel/page-state"]')).not.toBeNull();
+    // 用户明确要求删掉那句"先看日志里的取流通道结局"引导文案；日志本身照常写
+    expect(c.root.textContent).not.toContain('取流通道');
+    expect(c.root.querySelector('[title*="panel/page-state"]')).toBeNull();
   });
 
   it('★ 点返回弹栈，回到净化 Tab', async () => {
