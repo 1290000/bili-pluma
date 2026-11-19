@@ -8,6 +8,7 @@
  * "检查失败：<原因>"）。把后两种混成"检查失败"，用户就永远不知道该等还是该报 bug。
  */
 
+import { redactForExport } from '@core/diagnostics/export-model';
 import { runCheck, type ReleaseSource } from '@core/update/check';
 import {
   shouldPrompt,
@@ -18,6 +19,7 @@ import {
   withFailedUpdate,
   type UpdateState,
 } from '@core/update/state';
+import { diag } from '@platform/storage/diag-store';
 import { fetchLatestRelease } from '@platform/update/github';
 import { readUpdateState, writeUpdateState } from '@platform/update/state-store';
 import { currentVersion } from '@platform/update/version';
@@ -71,6 +73,12 @@ export async function handleUpdateCheck(
     manualCooldownMs: UPDATE_MANUAL_COOLDOWN_MS,
     source,
   });
+
+  // 写入侧纪律：outcome 是枚举；reason 可能来自网络错误消息，过 redactForExport 再落盘
+  void diag(
+    'update/check',
+    `outcome=${result.outcome} manual=${manual} current=${version} reason=${redactForExport(result.reason ?? 'none')}`,
+  );
 
   // 只有状态**真的变了**才写：失败/限流时 runCheck 会原样返回同一个对象，
   // 写它既没用，又会白触发 storage.onChanged 让面板白刷新一次。
@@ -181,9 +189,19 @@ export async function checkPendingUpdate(): Promise<void> {
 
   const version = currentVersion();
   if (version === pending.to) {
+    void diag(
+      'update/pending',
+      `applied=true from=${pending.from} to=${pending.to} current=${version}`,
+    );
     await writeUpdateState(withApplied(state, version));
     return;
   }
+  // 版本没对上 = "目录选错"的唯一硬判据（用户为此点过目录授权），必须留痕
+  void diag(
+    'update/pending',
+    `applied=false suspected=wrong-directory from=${pending.from} to=${pending.to} current=${version}`,
+    { level: 'W' },
+  );
   await writeUpdateState(withFailedUpdate(state, { to: pending.to, at: pending.at }));
 }
 
@@ -205,9 +223,17 @@ export async function runStartupUpdateCheck(): Promise<void> {
       manualCooldownMs: UPDATE_MANUAL_COOLDOWN_MS,
       source: defaultSource,
     });
+    void diag(
+      'update/startup',
+      `outcome=${result.outcome} reason=${redactForExport(result.reason ?? 'none')}`,
+    );
     if (result.state !== state) await writeUpdateState(result.state);
     await applyUpdateBadge(result.state, version);
-  } catch {
+  } catch (e) {
+    // 静默指"不弹通知"，不是"零留痕"：异常类型写 diag，供"自动检查为何不查"排查
+    void diag('update/startup', `exception=${e instanceof Error ? e.name : 'unknown'}`, {
+      level: 'E',
+    });
     /* 自动检查失败一律静默：它是后台行为，不该产生可见噪音 */
   }
 }

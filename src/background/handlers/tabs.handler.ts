@@ -28,6 +28,7 @@
  */
 
 import { describeRules } from '@platform/http/dnr';
+import { diag } from '@platform/storage/diag-store';
 import type { ResponseMsg } from '@shared/types/messages';
 import { parsePlayPage } from '@shared/utils/video-page';
 
@@ -54,11 +55,19 @@ export async function findAffectedTabs(): Promise<number[]> {
     for (const id of rule.tabIds) ruledTabIds.add(id);
   }
 
-  if (ruledTabIds.size === 0) return [];
+  if (ruledTabIds.size === 0) {
+    void diag('tabs/affected', 'findAffectedTabs ruled=0 affected=0');
+    return [];
+  }
 
-  return tabs
+  const affected = tabs
     .filter((t) => typeof t.id === 'number' && ruledTabIds.has(t.id) && parsePlayPage(t.url ?? ''))
     .map((t) => t.id as number);
+  void diag(
+    'tabs/affected',
+    `findAffectedTabs ruled=${ruledTabIds.size} affected=${affected.length}`,
+  );
+  return affected;
 }
 
 export async function handleAffectedTabs(): Promise<ResponseMsg> {
@@ -79,13 +88,17 @@ export async function handleAffectedTabs(): Promise<ResponseMsg> {
  */
 export async function handleTabsReload(tabIds: number[]): Promise<ResponseMsg> {
   let reloaded = 0;
+  let failed = 0;
   for (const id of tabIds) {
     try {
       await chrome.tabs.reload(id);
       reloaded += 1;
     } catch {
-      // 标签页可能在用户点按钮前就被关了。跳过即可
+      // 标签页可能在用户点按钮前就被关了。跳过即可，但记一条（只记 count 与 tabId）
+      failed += 1;
+      void diag('tabs/reload', `reload failed tab=${id}`);
     }
   }
+  void diag('tabs/reload', `done requested=${tabIds.length} reloaded=${reloaded} failed=${failed}`);
   return { type: 'tabs/reload:ok', reloaded };
 }

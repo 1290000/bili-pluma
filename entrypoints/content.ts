@@ -920,6 +920,14 @@ function listenMainWorld(): void {
       if (typeof lastStage === 'string' && lastStage) {
         pgcReloadTrace.mainWorldStage = lastStage;
       }
+      /**
+       * 修 pgc 事实死路径（T04.5）：`diagnostic-routes.ts` 注册了 pgc，但这里
+       * 的 `return` 让消息永远走不到末尾的 `describeDiagnostic()`。保留 return
+       * 的状态消费语义（不能落到基线解析），同时在此复用同一条脱敏文案写 diag。
+       * 零新增消息类型、不改任何状态写入 —— 覆盖 PGC 首波/换流/门控的既有埋点。
+       */
+      const pgcNote = describeDiagnostic(d as { type?: string } & Record<string, unknown>);
+      if (pgcNote !== null) reportQuality({ height: 0, note: pgcNote });
       return;
     }
 
@@ -3380,6 +3388,8 @@ export default defineContentScript({
       if (typeof d.at !== 'number' || !Number.isFinite(d.at)) return;
 
       noteExtPatch(d.at);
+      // 把"扩展真的改写了取流响应"写进 diag（复用 page/quality 通道，零新增消息类型）
+      reportQuality({ height: 0, note: '[ext-patch] 主世界确认改写取流响应' });
     });
 
     /**
@@ -3418,12 +3428,21 @@ export default defineContentScript({
           ? (d.reason as 'rulesMissing' | 'off')
           : undefined;
 
+      const applied = d.applied === true;
+      const rewritten = toCount(d.rewritten);
+      const proxied = toCount(d.proxied);
+      const fallbackKept = toCount(d.fallbackKept);
       notePcdnFilter({
-        applied: d.applied === true,
-        rewritten: toCount(d.rewritten),
-        proxied: toCount(d.proxied),
-        fallbackKept: toCount(d.fallbackKept),
+        applied,
+        rewritten,
+        proxied,
+        fallbackKept,
         ...(reason !== undefined ? { reason } : {}),
+      });
+      // 写入侧纪律：只记布尔/计数/枚举，零 URL / 响应体
+      reportQuality({
+        height: 0,
+        note: `[pcdn-filter] applied=${applied} rewritten=${rewritten} proxied=${proxied} fallbackKept=${fallbackKept}${reason !== undefined ? ` reason=${reason}` : ''}`,
       });
     });
 

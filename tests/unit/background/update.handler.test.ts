@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+// T04.5 P1 起 handleUpdateCheck / checkPendingUpdate 会写 diag；
+// 本文件的 setCalls 断言只关心"业务状态写盘次数"，把 diag 通道隔离开。
+vi.mock('@platform/storage/diag-store', () => ({
+  diag: () => Promise.resolve(),
+}));
+
 import {
   applyUpdateBadge,
   handleUpdateAuto,

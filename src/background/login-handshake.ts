@@ -20,6 +20,8 @@
  * 如果二维码窗口始终没出现（真的没开 InPrivate 权限），说明页保留。
  */
 
+import { diag } from '@platform/storage/diag-store';
+
 const READY_KEY = 'pluma:login-ready';
 
 /** 二维码窗口已就绪的标记存活时间 */
@@ -33,6 +35,7 @@ export interface ReadyMark {
 export async function markLoginReady(): Promise<void> {
   const mark: ReadyMark = { at: Date.now() };
   await chrome.storage.local.set({ [READY_KEY]: mark });
+  void diag('login/ready', 'markReady ok');
 }
 
 /** 清除就绪标记 */
@@ -61,7 +64,8 @@ export function watchForLoginReady(onReady: () => void, timeoutMs = 8000): () =>
     if (done) return;
     done = true;
     cleanup();
-    // 超时不做任何事——说明页保留，让用户看到指引
+    // 超时不做任何 UI 动作——说明页保留，让用户看到指引；但 diag 留痕
+    void diag('login/ready', `watch timeout timeoutMs=${timeoutMs}`, { level: 'W' });
   }, timeoutMs);
 
   const listener = (changes: Record<string, chrome.storage.StorageChange>, area: string): void => {
@@ -69,6 +73,7 @@ export function watchForLoginReady(onReady: () => void, timeoutMs = 8000): () =>
     if (done) return;
     done = true;
     cleanup();
+    void diag('login/ready', 'watch onReady');
     onReady();
   };
 

@@ -21,6 +21,7 @@
 import { repairExpireAt } from '@core/auth/account-info';
 import { applyVerdict, needsRecheck } from '@core/auth/health';
 import { checkCredential } from '@platform/http/nav';
+import { diag } from '@platform/storage/diag-store';
 import { readPersistedCredential } from '@platform/storage/credential-store';
 import { readHealth, writeHealth } from '@platform/storage/health-store';
 import { readStreamingIdentity } from '@platform/storage/streaming-identity-store';
@@ -60,6 +61,10 @@ export async function handleAccountSummary(recheck = false): Promise<ResponseMsg
        * 也就是 `extension` 身份的正常路径。
        */
       if (isStreamingReady(streamingIdentity, false)) {
+        void diag(
+          'account/summary',
+          `configured=true branch=page-identity identity=${streamingIdentity} cacheHit=n/a`,
+        );
         return {
           type: 'account/summary:ok',
           configured: true,
@@ -69,6 +74,10 @@ export async function handleAccountSummary(recheck = false): Promise<ResponseMsg
         };
       }
       // 未配置：不探测、不报警。这是"还没开始用"，不是"出错了"
+      void diag(
+        'account/summary',
+        `configured=false branch=no-credential identity=${streamingIdentity} cacheHit=n/a`,
+      );
       return { type: 'account/summary:ok', configured: false, account: null, needsRecheck: false };
     }
 
@@ -87,6 +96,7 @@ export async function handleAccountSummary(recheck = false): Promise<ResponseMsg
     if (fresh && recheck === false) {
       const cached = await readCachedSummary();
       if (cached) {
+        void diag('account/summary', `configured=true branch=fresh-cache cacheHit=true`);
         return {
           type: 'account/summary:ok',
           configured: true,
@@ -97,6 +107,10 @@ export async function handleAccountSummary(recheck = false): Promise<ResponseMsg
     }
 
     const verdict = await checkCredential(credential, now);
+    void diag(
+      'account/summary',
+      `configured=true branch=probed verdict=${verdict.kind} cacheHit=false fresh=${fresh}`,
+    );
     const next = applyVerdict(record, verdict, now);
     await writeHealth(next);
 

@@ -138,9 +138,12 @@ export async function handlePageActivate(payload: ActivatePayload): Promise<Acti
       return { activated: false, reason: 'page-identity' };
     }
 
+    // 红线（§5.6.4）：明文账号 ID 绝不落盘。只记"是否同号"这个比较结果
+    // —— 它才是排查需要的证据，具体号码对排查没有价值。
+    const midsEqual = payload.primaryMid !== null && payload.primaryMid === credential.dedeUserId;
     await diag(
       'page/activate',
-      `取流账号 mid=${credential.dedeUserId} 页面 mid=${String(payload.primaryMid)}`,
+      `mid 比对=${midsEqual ? '相同' : '不同'} 页面 mid=${payload.primaryMid === null ? '缺失' : '存在'}`,
     );
 
     // ── 同账号：**不需要代理**，不是"出错了"（2026-11-11 改） ──

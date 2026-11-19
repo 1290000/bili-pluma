@@ -14,6 +14,7 @@
  * 所以也放这里 —— 两处 UI 都调它，就不会出现"一边说正常一边说异常"。
  */
 
+import { redactForExport } from '@core/diagnostics/export-model';
 import { queryPageState } from '@platform/page/page-state-client';
 import { ROUTES_CHECKED_AT, ROUTES_REVISION } from '@shared/constants/routes';
 import { readDiag, diag } from '@platform/storage/diag-store';
@@ -335,7 +336,8 @@ async function diagFacts(): Promise<{
     } catch {
       raw = String(res);
     }
-    trace(`reply: ${raw.slice(0, 280)}`);
+    // 红线（§5.6.4.3）：应答原文可能含签名 URL / upsig，先过 redactForExport 再落盘
+    trace(`reply: ${redactForExport(raw).slice(0, 280)}`);
   } catch (e) {
     const detail =
       e instanceof Error ? `${e.name}: ${e.message}` : typeof e === 'string' ? e : String(e);

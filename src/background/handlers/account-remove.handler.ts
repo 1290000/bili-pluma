@@ -41,6 +41,7 @@ import { removeCredential } from '@platform/storage/credential-store';
 import { clearHealth } from '@platform/storage/health-store';
 import { clearPrimaryProfile } from '@platform/storage/primary-profile-store';
 import { clearStats } from '@platform/storage/stats-store';
+import { diag } from '@platform/storage/diag-store';
 import type { ResponseMsg } from '@shared/types/messages';
 
 import { clearCachedSummary } from './account.handler';
@@ -53,14 +54,24 @@ export async function handleAccountRemove(): Promise<ResponseMsg> {
     // `removeCredential()`，否则任何时刻都可能出现"规则已删但凭据还在"的可用态，
     // 或者更糟 —— "凭据已删但规则还在"（那才是真正危险的中间态）。
     await clearAllRules();
+    void diag('account/remove', 'step=rules ok');
     await removeCredential();
+    void diag('account/remove', 'step=credential ok');
     await clearHealth();
+    void diag('account/remove', 'step=health ok');
     await clearStats();
+    void diag('account/remove', 'step=stats ok');
     await clearCachedSummary();
+    void diag('account/remove', 'step=summaryCache ok');
     await clearPrimaryProfile();
+    void diag('account/remove', 'step=primaryProfile ok all=ok');
 
     return { type: 'account/remove:ok' };
   } catch (e) {
+    // 只记异常类型（安全审计 trail），不记 e.message（可能含敏感片段）
+    void diag('account/remove', `failed reason=${e instanceof Error ? e.name : 'unknown'}`, {
+      level: 'E',
+    });
     return {
       type: 'account/remove:err',
       detail: e instanceof Error ? e.message.slice(0, 80) : '未知错误',

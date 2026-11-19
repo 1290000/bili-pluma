@@ -6,15 +6,20 @@
  */
 
 import { summarize } from '@core/playinfo/stats';
+import { diag } from '@platform/storage/diag-store';
 import { readTimeline } from '@platform/storage/stats-store';
 import type { ResponseMsg } from '@shared/types/messages';
 
 export async function handleStatsRecent(): Promise<ResponseMsg> {
   try {
     const buckets = await readTimeline();
+    void diag('stats/recent', `read ok buckets=${buckets.length}`);
     // rate 为 null 表示窗口内一次请求都没有 —— UI 要画灰，不要画成 0% 红条
     return { type: 'stats/recent:ok', buckets, rate: summarize(buckets).rate };
   } catch (e) {
+    void diag('stats/recent', `read failed reason=${e instanceof Error ? e.name : 'unknown'}`, {
+      level: 'E',
+    });
     return {
       type: 'stats/recent:err',
       detail: e instanceof Error ? e.message.slice(0, 80) : '未知错误',

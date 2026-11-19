@@ -37,6 +37,7 @@ import {
   writeStreamingIdentity,
 } from '@platform/storage/streaming-identity-store';
 import { readFeedAccountEnabled } from '@platform/storage/ui-prefs-store';
+import { diag } from '@platform/storage/diag-store';
 import { BILI_API_HOSTS, ENABLED_ROUTE_PATHS, isProxyPath } from '@shared/constants/routes';
 import {
   DEFAULT_STREAMING_IDENTITY,
@@ -184,6 +185,8 @@ export async function enableProxy(cookie: string, paths?: string[]): Promise<voi
     .filter((r): r is chrome.declarativeNetRequest.Rule => r !== null);
 
   if (addRules.length === 0) {
+    // 写入侧纪律：只记 count/枚举，不记 cookie 或完整路径
+    void diag('dnr/enable', `无可用路径 targets=${targets.length} added=0`, { level: 'E' });
     throw new Error('白名单里没有启用中的代理路径，无法开启');
   }
 
@@ -214,11 +217,17 @@ export async function enableProxy(cookie: string, paths?: string[]): Promise<voi
    *
    * ⚠️ 必须先清整个路径规则段，不能只删"当前白名单算出的 ID"——见 installPathRules 的注释（O1）
    */
-  await removeAllPathRules();
+  const cleared = await removeAllPathRules();
 
   await chrome.declarativeNetRequest.updateSessionRules({ addRules });
 
   await chrome.storage.local.set({ [ENABLED_KEY]: true });
+
+  // 三类规则数量变化：10000 段=清 old/装 new，11000/20000 段本函数不动（记 0）
+  void diag(
+    'dnr/enable',
+    `path10000 cleared=${cleared} added=${addRules.length}; feed11000 unchanged; tab20000 unchanged`,
+  );
 }
 
 /**
@@ -242,8 +251,12 @@ export async function enableProxy(cookie: string, paths?: string[]): Promise<voi
  */
 export async function disableProxy(): Promise<void> {
   await chrome.storage.local.set({ [ENABLED_KEY]: false });
-  await removeAllPathRules();
-  await removeAllTabRules();
+  const clearedPath = await removeAllPathRules();
+  const clearedTab = await removeAllTabRules();
+  void diag(
+    'dnr/disable',
+    `path10000 cleared=${clearedPath}; feed11000 unchanged; tab20000 cleared=${clearedTab}`,
+  );
 }
 
 /**
@@ -317,9 +330,13 @@ export async function disableProxy(): Promise<void> {
  * 已按此实现的参照：`rebuildRulesIfEnabled()` / `applyRulePlan()`（无凭据即不装）。
  */
 export async function clearAllRules(): Promise<void> {
-  await removeAllPathRules();
+  const clearedPath = await removeAllPathRules();
   await removeFeedAccountRule();
-  await removeAllTabRules();
+  const clearedTab = await removeAllTabRules();
+  void diag(
+    'dnr/clearAll',
+    `path10000 cleared=${clearedPath}; feed11000 cleared (no count); tab20000 cleared=${clearedTab}`,
+  );
 }
 
 // ── 取流身份切换（2026-11-11） ──
@@ -444,33 +461,48 @@ export async function applyRulePlan(): Promise<{
    * 与取流身份强相关（`installTabRule` 用当前凭据）。
    * 清掉后由各页面 `page/activate` 自己重建（它们知道 `PageKind`）。
    */
-  await removeAllPathRules();
+  const clearedPath = await removeAllPathRules();
   await removeFeedAccountRule();
-  await removeAllTabRules();
+  const clearedTab = await removeAllTabRules();
 
-  if (credential === null) {
-    // 没有凭据 → 两个槽都装不了（`buildRulePlan` 已判成 false，这里只是提前返回）
-    return { feedStreaming: false, feedAccount: false };
-  }
+  let installedStreaming = 0;
+  let feedApplied = false;
 
-  const cookie = serializeCookie({
-    SESSDATA: credential.sessdata,
-    bili_jct: credential.biliJct,
-    DedeUserID: credential.dedeUserId,
-  });
+  if (credential !== null) {
+    const cookie = serializeCookie({
+      SESSDATA: credential.sessdata,
+      bili_jct: credential.biliJct,
+      DedeUserID: credential.dedeUserId,
+    });
 
-  // ③ 装取流路径（`planPaths` 已保证不含 `feed/rcmd`）
-  if (paths.streamingPaths.length > 0) {
-    const addRules = paths.streamingPaths
-      .map((p) => buildPathRule(p, cookie))
-      .filter((r): r is chrome.declarativeNetRequest.Rule => r !== null);
-    if (addRules.length > 0) {
-      await chrome.declarativeNetRequest.updateSessionRules({ addRules });
+    // ③ 装取流路径（`planPaths` 已保证不含 `feed/rcmd`）
+    if (paths.streamingPaths.length > 0) {
+      const addRules = paths.streamingPaths
+        .map((p) => buildPathRule(p, cookie))
+        .filter((r): r is chrome.declarativeNetRequest.Rule => r !== null);
+      if (addRules.length > 0) {
+        await chrome.declarativeNetRequest.updateSessionRules({ addRules });
+        installedStreaming = addRules.length;
+      }
     }
+
+    // ④ 装推荐流（独立 ID 段）
+    feedApplied = await setFeedAccountRule(cookie, paths.feedAccount);
   }
 
-  // ④ 装推荐流（独立 ID 段）
-  const feedApplied = await setFeedAccountRule(cookie, paths.feedAccount);
+  /**
+   * 写入侧纪律（§5.6.4）：三个输入是布尔/枚举、plan 决策是布尔、清空/实装是计数、
+   * feedApplied 是布尔 —— 全部编译期拼好，零凭据值、零完整 URL、零请求头。
+   * 这是"规则到底装没装 / 为什么没装"的唯一落点，一条日志记全。
+   */
+  void diag(
+    'dnr/plan',
+    `identity=${identity} feedAccountEnabled=${feedAccountEnabled} ` +
+      `hasCredential=${credential !== null} ` +
+      `plan.streaming=${plan.feedStreaming} plan.feedAccount=${plan.feedAccount} ` +
+      `cleared.path10000=${clearedPath} cleared.tab20000=${clearedTab} ` +
+      `installed.streaming=${installedStreaming} feedApplied=${feedApplied}`,
+  );
 
   return {
     feedStreaming: paths.streamingPaths.length > 0,
@@ -548,6 +580,10 @@ function buildPathRule(
   const id = explicitId ?? ruleIdForPath(path);
   if (id < 0) {
     console.error(`[dnr] 路径不在白名单里，无法分配规则 ID：${path}（已忽略）`);
+    // 只记枚举/原因，路径走 redact 纪律（split('?')[0] 只留路径）
+    void diag('dnr/build-rule', `路径不在白名单，已忽略 path=${String(path).split('?')[0]}`, {
+      level: 'E',
+    });
     return null;
   }
 
@@ -593,6 +629,7 @@ export async function rebuildRulesIfEnabled(): Promise<{ rebuilt: number; cleare
   const cleared = await removeAllPathRules();
 
   if (!(await isProxyEnabled())) {
+    void diag('dnr/rebuild', `开关关闭 → 不重建 path10000 cleared=${cleared} rebuilt=0`);
     return { rebuilt: 0, cleared };
   }
 
@@ -601,6 +638,9 @@ export async function rebuildRulesIfEnabled(): Promise<{ rebuilt: number; cleare
   if (!credential) {
     // 配置丢了但开关还开着 —— 关掉，避免不一致
     await chrome.storage.local.set({ [ENABLED_KEY]: false });
+    void diag('dnr/rebuild', `开关开但无凭据 → 关开关 path10000 cleared=${cleared} rebuilt=0`, {
+      level: 'W',
+    });
     return { rebuilt: 0, cleared };
   }
 
@@ -611,6 +651,7 @@ export async function rebuildRulesIfEnabled(): Promise<{ rebuilt: number; cleare
   });
 
   const count = await installPathRules(cookie);
+  void diag('dnr/rebuild', `开关开且有凭据 → 重建 path10000 cleared=${cleared} rebuilt=${count}`);
   return { rebuilt: count, cleared };
 }
 
@@ -706,6 +747,7 @@ export async function setFeedAccountRule(cookie: string, enabled: boolean): Prom
      * **不静默**：这是配置错误，要说出来。
      */
     console.error(`[dnr] 无法为 ${FEED_RCMD_PATH} 建规则 —— 它不在代理白名单里`);
+    void diag('dnr/feed-rule', `推荐流路径不在白名单，未装 feedApplied=false`, { level: 'E' });
     return false;
   }
 
@@ -986,6 +1028,10 @@ export async function installTabRule(
      * 画质静默回落，而 popup 一切正常。
      */
     if (currentValue === cookie && currentFilter === urlFilter && currentTabs.includes(tabId)) {
+      void diag(
+        'dnr/tab-rule',
+        `kind=${kind} id=${id} branch=idempotent-skip tabs=${currentTabs.length}`,
+      );
       return;
     }
 
@@ -1000,12 +1046,17 @@ export async function installTabRule(
       removeRuleIds: [id],
       addRules: [tabRuleSpec(id, urlFilter, cookie, merged)],
     });
+    void diag(
+      'dnr/tab-rule',
+      `kind=${kind} id=${id} branch=merge tabsBefore=${currentTabs.length} tabsAfter=${merged.length}`,
+    );
     return;
   }
 
   await chrome.declarativeNetRequest.updateSessionRules({
     addRules: [tabRuleSpec(id, urlFilter, cookie, [tabId])],
   });
+  void diag('dnr/tab-rule', `kind=${kind} id=${id} branch=create tabsAfter=1`);
 }
 
 /**

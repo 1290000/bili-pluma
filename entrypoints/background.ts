@@ -10,6 +10,7 @@
  * 详见 docs/guides/debugging.md。
  */
 
+import { shouldRecordQuality } from '@platform/diagnostics/quality-dedupe';
 import { diag } from '@platform/storage/diag-store';
 import { forgetLoginWindow, openLoginWindow } from '@/src/background/login-window';
 import { clearLoginReady, markLoginReady } from '@/src/background/login-handshake';
@@ -329,7 +330,11 @@ export default defineBackground(() => {
     if (type === 'page/quality') {
       const { height, note } = message as { height: number; note?: string };
       // note 优先：它承载 HDR / 改写 / 请求观测这类更细的信息
-      void diag('page/quality', note ?? `页面实际播放 ${height}p`);
+      const text = note ?? `页面实际播放 ${height}p`;
+      // 降噪：同一标签页连续相同 note 只记第一次（note 一变立即放行）
+      if (shouldRecordQuality(_sender.tab?.id ?? -1, text)) {
+        void diag('page/quality', text);
+      }
       return false;
     }
 
