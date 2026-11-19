@@ -777,6 +777,45 @@ describe('★★ 概览卡四指标跳转', () => {
     Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
     pane.remove();
   });
+
+  it('★★ 跳转函数的兜底路径也不许"跳到最近位置"', async () => {
+    /**
+     * 0 档在 `overviewCard` 就被挡住了；这是第二道闸：即使计数 > 0、但目标分组
+     * 不在 DOM（动态移除），`jumpTo()` 也只给就地反馈，不 focus / 高亮 / 滚动。
+     */
+    const { readFile } = await import('node:fs/promises');
+    const source = await readFile('src/content/panel/diagnostics.ts', 'utf8');
+    expect(source).not.toContain('已跳到最近的信息位置');
+
+    const pane = diagnosticsPane(
+      {
+        rows: [{ label: '坏行', value: 'x', ok: false }],
+        logs: [],
+        version: 'test',
+        logsMeta: { ok: true, err: null, count: 0, limit: 500, instanceId: 'x', readAt: 0 },
+        loading: { kind: 'absent' },
+      },
+      actions,
+    );
+    document.body.appendChild(pane);
+    // 坏行走 diag-group-facts；把它从 DOM 里摘掉，逼出 !target 兜底
+    pane.querySelector('#diag-group-facts')?.remove();
+
+    const scrollSpy = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: scrollSpy,
+    });
+    pane
+      .querySelector<HTMLButtonElement>('.diag-overview-bad')
+      ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+
+    expect(scrollSpy).not.toHaveBeenCalled();
+    expect(pane.querySelector('.diag-group-focus')).toBeNull();
+    expect(pane.querySelector('[role="status"]')?.textContent).toBe('当前没有异常项。');
+    Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    pane.remove();
+  });
 });
 
 /**

@@ -1356,29 +1356,32 @@ export function diagnosticsPane(
   jumpFeedback.hidden = true;
 
   /**
-   * 指标点击 → 找**当前真的含这一档**的分组；找不到就跳最近的信息位置并说清楚。
+   * 指标点击 → 只跳到**当前真的含这一档**的分组。
    *
-   * jsdom 没有 `scrollIntoView`，聚焦本身可断言；真机用 `block:'start'`
-   * （`nearest` 在目标已经露出一角时不会滚，用户会觉得"点了没动"）。
+   * ⚠️ 2026-11-20 用户实测修正：没有对应分组（`hit === false`）时**什么都不跳** ——
+   * 为 0 的档位没有目标可去，聚焦/高亮/滚动"最近位置"都是无意义动作。
+   * `overviewCard` 那层已经挡住 0 档；这里是第二道闸，覆盖"计数 > 0 但分组
+   * 没渲染"的形状，两条路都必须只给就地反馈。
+   *
+   * jsdom 没有 `scrollIntoView`，聚焦本身可断言；真机用 `block:'start'`。
    */
   const jumpTo = (bucket: OverviewBucket, label: string): void => {
     const ordered = OVERVIEW_TARGET_ORDER[bucket];
     const hit = ordered.find((id) => bucketsByGroup[id]?.includes(bucket));
-    const fallback =
-      bucket === 'warn' && data.adClean === undefined
-        ? OVERVIEW_TARGETS.unknown
-        : OVERVIEW_TARGETS[bucket];
-    const targetId = hit ?? fallback;
-    const target = box.querySelector<HTMLElement>(`#${targetId}`);
 
     jumpFeedback.hidden = false;
-    if (!target) {
-      jumpFeedback.textContent = `找不到「${label}」对应的分组，已停留在概览卡。`;
+    if (!hit) {
+      // 没有真实目标：不 focus、不高亮、不滚动，只在概览卡就地反馈
+      jumpFeedback.textContent = `当前没有${label}项。`;
       return;
     }
-    jumpFeedback.textContent = hit
-      ? `已定位到「${label}」所在分组。`
-      : `当前没有「${label}」项，已跳到最近的信息位置。`;
+
+    const target = box.querySelector<HTMLElement>(`#${hit}`);
+    if (!target) {
+      jumpFeedback.textContent = `当前没有${label}项。`;
+      return;
+    }
+    jumpFeedback.textContent = `已定位到「${label}」所在分组。`;
 
     target.tabIndex = -1;
     target.focus();
