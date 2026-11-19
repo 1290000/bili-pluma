@@ -20,13 +20,13 @@ import { readDiag, diag } from '@platform/storage/diag-store';
 import { readStreamingIdentity } from '@platform/storage/streaming-identity-store';
 import { DEFAULT_STREAMING_IDENTITY, isStreamingReady } from '@shared/constants/streaming-identity';
 import type { PageTracksView, PrimaryBaselineReason } from '@shared/types/playinfo';
+import type { DiagRow } from '@shared/types/diagnostics';
 
-export interface DiagRow {
-  label: string;
-  value: string;
-  /** `true` = 正常，`false` = 需要关注，省略 = 中性 */
-  ok?: boolean;
-}
+/**
+ * `DiagRow` 等规范类型已下沉到 `shared/types/diagnostics.ts`（core 要用它们，
+ * 而 core 不许反向依赖 platform）。本模块保留原 import 路径的 re-export，
+ * 现有调用方一个都不用改。
+ */
 
 /**
  * 主账号基线不可用的原因，翻成人话。
@@ -702,4 +702,22 @@ export function tipFor(rows: readonly DiagRow[]): string {
 
 /** 诊断日志（时间正序）。条数上限见 `diag-store` 的 `DIAG_LIMIT` */
 export { readDiag };
-export type { DiagEntry } from '@platform/storage/diag-store';
+export type {
+  AdCleanView,
+  DiagEntry,
+  DiagRow,
+  DiagTraceView,
+  ExportLogV2,
+  ExportScope,
+  ExportSummary,
+  HealthCounts,
+  HealthOverview,
+  HealthSeverity,
+  LogCounts,
+  LogEntryView,
+  LogLevel,
+  LogSource,
+  LoadingStatus,
+  LogsMeta,
+  TimelineEvent,
+} from '@shared/types/diagnostics';

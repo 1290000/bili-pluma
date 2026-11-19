@@ -1,5 +1,5 @@
 /**
- * 诊断日志 —— 一个存在 `storage.local` 里的环形缓冲。
+ * 诊断日志 —— 存在 `storage.local` 里的、按实例分 key 的合并环形缓冲。
  *
  * ## 为什么在 `platform/`
  *
@@ -7,29 +7,59 @@
  * 但 options 的「诊断」分区也要读日志，而 **`entrypoints` 不许依赖 `background`** ——
  * 所以实现下沉到 `platform/storage`，两边都从这里取。
  *
- * ## 已知缺陷：并发写会丢条目
+ * ## 为什么按实例分 key（取代旧「30 条够」的注释）
  *
- * `diag()` 是"读整个数组 → push → 写回"。`incognito: "split"` 下普通/无痕是**两个
- * SW 实例**，共享同一个 `storage.local`：两个实例同时写，后写的覆盖先写的，
- * 表现为**日志莫名其妙缺一段**。
+ * 旧实现里 `diag()` 是"读整个数组 → push → 写回"。`incognito: "split"` 下
+ * 普通/无痕是**两个 SW 实例共享同一个 `storage.local`**：两边并发写会互相覆盖，
+ * 实测 5 页面各 6 条共 30 条只存下 6 条（丢 24 条）。**扩容不修并发只会把
+ * "缺段"放大到 500 条的规模**，所以分 key 与扩容是不可拆的同一个改动：
  *
- * 保持 30 条不解决这个问题，只是让它发生得少一点。真要修得**按实例分 key、
- * 读取时合并**（`from` 字段已经记了实例 ID，具备合并条件）。现在不做，
- * 是因为日志只用于排障，丢几条不至于误导 —— 但如果以后发现"日志跳着缺"，
- * 该修的是并发，不是扩容。
+ * - 写入：`diag()` 只读写自己的 `pluma:diag:<instanceId>`，每个 key 只有一个
+ *   实例写（单事件循环），push 后 `slice(-500)`；`detail` 截到 600 字符与
+ *   `trace()` 对齐。旧 key `pluma:diag` 只读兼容，升级后不再写。
+ * - 读取：`readDiag()` 用 `get(null)` 列举所有实例 key + 旧 key，按 `at` 归并
+ *   排序、复合键 `from|at|step|detail` 去重（同毫秒不同 step 合法）、
+ *   最后 `slice(-500)`；对外签名、时间正序与 `catch → []` 语义完全不变。
+ *
+ * `diagChain` 串行化、`traceChain` 独立、`withTimeout` / `WRITE_TIMEOUT_MS=3000`
+ * 的防悬挂语义一律保持不变。
  */
 
+import type { DiagEntry, LogLevel, LogSource } from '@shared/types/diagnostics';
+
+export type {
+  AdCleanView,
+  DiagEntry,
+  DiagRow,
+  DiagTraceView,
+  ExportLogV2,
+  ExportScope,
+  ExportSummary,
+  HealthCounts,
+  HealthOverview,
+  HealthSeverity,
+  LogCounts,
+  LogEntryView,
+  LogLevel,
+  LogSource,
+  LoadingStatus,
+  LogsMeta,
+  TimelineEvent,
+} from '@shared/types/diagnostics';
+
+/** 旧版单 key（只读兼容：历史日志不能凭空消失） */
 export const DIAG_KEY = 'pluma:diag';
+/** 新版按实例分 key 的前缀 */
+export const DIAG_PREFIX = 'pluma:diag:';
 
-/** 保留条数。30 条够覆盖"刚才发生了什么"（一次页面加载约产生 8-10 条） */
-export const DIAG_LIMIT = 30;
+/** 合并后保留条数。30 → 500：一次页面加载约 8-10 条，500 才有问题前的时间纵深 */
+export const DIAG_LIMIT = 500;
+/** 单条 `detail` 上限，与 `trace()` 对齐 */
+export const DIAG_DETAIL_MAX = 600;
 
-export interface DiagEntry {
-  at: number;
-  step: string;
-  detail?: string;
-  /** 哪个实例写的：`split` 模式下普通/无痕是两个独立 SW，靠它区分 */
-  from?: string;
+/** 本实例写入的 key */
+export function diagKey(id: string): string {
+  return DIAG_PREFIX + id;
 }
 
 /**
@@ -62,6 +92,9 @@ export function instanceId(): string {
  * 实测（5 个页面各 6 条，共 30 条）：**只存下 6 条，丢了 24 条**。
  * 表现是"诊断日志看不出问题"—— 因为大部分记录根本没落盘。
  *
+ * 分 key 之后这条链只串行化**本实例**的写入；跨实例不再共享同一个 key，
+ * 所以两条链各管各的、互不覆盖。
+ *
  * ## 为什么是 Promise 链而不是锁
  *
  * 这里只有单线程（一个 SW 实例一个事件循环），不需要真锁。
@@ -91,7 +124,7 @@ export function instanceId(): string {
  * - `diag()` 一条链，`trace()` 一条链 —— 互不牵连
  * - **每次写入与超时竞速**（`WRITE_TIMEOUT_MS`）：超时后链**继续往下走**，
  *   不会因为一次卡住而把后面全堵死
- * - 语义完全不变：仍是 30 条环形缓冲、时间正序、静默失败
+ * - 语义完全不变：仍是 `DIAG_LIMIT` 条环形缓冲、时间正序、静默失败
  */
 export const WRITE_TIMEOUT_MS = 3000;
 
@@ -120,20 +153,30 @@ function withTimeout(task: () => Promise<void>): Promise<void> {
   });
 }
 
-/** 记录一条诊断信息（只保留最近 `DIAG_LIMIT` 条） */
-export function diag(step: string, detail?: string): Promise<void> {
+/** `diag()` 的可选显式元数据；不传时由 core 从 step/detail 推断 */
+export interface DiagWriteOptions {
+  level?: LogLevel;
+  source?: LogSource;
+}
+
+/** 记录一条诊断信息（只保留本实例最近 `DIAG_LIMIT` 条） */
+export function diag(step: string, detail?: string, opts?: DiagWriteOptions): Promise<void> {
   diagChain = diagChain.then(() =>
     withTimeout(async () => {
       try {
-        const bag = await chrome.storage.local.get(DIAG_KEY);
-        const list = (bag[DIAG_KEY] as DiagEntry[] | undefined) ?? [];
-        list.push({
+        const key = diagKey(INSTANCE_ID);
+        const bag = await chrome.storage.local.get(key);
+        const list = (bag[key] as DiagEntry[] | undefined) ?? [];
+        const entry: DiagEntry = {
           at: Date.now(),
-          step,
+          step: String(step).slice(0, 60),
           from: INSTANCE_ID,
-          ...(detail === undefined ? {} : { detail }),
-        });
-        await chrome.storage.local.set({ [DIAG_KEY]: list.slice(-DIAG_LIMIT) });
+          ...(detail === undefined ? {} : { detail: String(detail).slice(0, DIAG_DETAIL_MAX) }),
+          ...(opts?.level === undefined ? {} : { level: opts.level }),
+          ...(opts?.source === undefined ? {} : { source: opts.source }),
+        };
+        list.push(entry);
+        await chrome.storage.local.set({ [key]: list.slice(-DIAG_LIMIT) });
       } catch {
         // 诊断失败不能影响主流程
       }
@@ -142,17 +185,73 @@ export function diag(step: string, detail?: string): Promise<void> {
   return diagChain;
 }
 
+/** 把任意运行时的 `at` 收成有限数字，防止历史脏数据让排序不稳定 */
+function atOf(entry: DiagEntry): number {
+  return typeof entry.at === 'number' && Number.isFinite(entry.at) ? entry.at : 0;
+}
+
+/**
+ * 合并排序：at 升序为主键，同毫秒再按 from / step / detail 作稳定次级键。
+ * 次级键保证两个实例即便写出相同的 at，结果也完全确定。
+ */
+function compareEntries(a: DiagEntry, b: DiagEntry): number {
+  const da = atOf(a);
+  const db = atOf(b);
+  if (da !== db) return da - db;
+
+  const fa = String(a.from ?? '');
+  const fb = String(b.from ?? '');
+  if (fa !== fb) return fa < fb ? -1 : 1;
+
+  const sa = String(a.step ?? '');
+  const sb = String(b.step ?? '');
+  if (sa !== sb) return sa < sb ? -1 : 1;
+
+  const ta = String(a.detail ?? '');
+  const tb = String(b.detail ?? '');
+  return ta < tb ? -1 : ta > tb ? 1 : 0;
+}
+
+/**
+ * 复合键去重：同毫秒、不同 step 是合法的两条，不能按 `at` 单独去重。
+ * 分 key 后正常情况下不会重复，这是防御列举重复读等意外的安全网。
+ */
+function dedupeKey(entry: DiagEntry): string {
+  return `${String(entry.from ?? '')}|${String(atOf(entry))}|${String(entry.step ?? '')}|${String(entry.detail ?? '')}`;
+}
+
 /**
  * 读取诊断日志，**时间正序（最旧在前）**。
  *
  * ⚠️ 这是**数据层**的顺序，与写入顺序一致，导出诊断包也按它。
  * 界面展示是**最新在上**，倒序在渲染层做（`options/sections/diagnostics.tsx`
  * 的 `LogList`）。**别为了显示去改这里** —— 会让导出文件和分析脚本跟着变。
+ *
+ * 读所有 `pluma:diag:*` 实例 key + 旧 `pluma:diag` 后合并；
+ * 读失败仍返回 `[]`（调用方靠 `LogsMeta.ok` 区分"读失败"与"真没日志"）。
  */
 export async function readDiag(): Promise<DiagEntry[]> {
   try {
-    const bag = await chrome.storage.local.get(DIAG_KEY);
-    return (bag[DIAG_KEY] as DiagEntry[] | undefined) ?? [];
+    const bag = await chrome.storage.local.get(null);
+    const merged: DiagEntry[] = [];
+    for (const [key, value] of Object.entries(bag)) {
+      if (key !== DIAG_KEY && !key.startsWith(DIAG_PREFIX)) continue;
+      if (!Array.isArray(value)) continue;
+      for (const item of value as DiagEntry[]) {
+        if (item && typeof item === 'object') merged.push(item);
+      }
+    }
+
+    const seen = new Set<string>();
+    const unique: DiagEntry[] = [];
+    for (const entry of merged) {
+      const signature = dedupeKey(entry);
+      if (seen.has(signature)) continue;
+      seen.add(signature);
+      unique.push(entry);
+    }
+    unique.sort(compareEntries);
+    return unique.slice(-DIAG_LIMIT);
   } catch {
     return [];
   }
@@ -168,7 +267,7 @@ export async function readDiag(): Promise<DiagEntry[]> {
  * `diag()` 是 30 条环形缓冲，而 `page/quality` 在播放中**每几秒写一轮、
  * 一次 3 条** —— 几分钟就把缓冲冲干净。
  *
- * 于是出现了两次误判：调��者看到"没有任何 `onMessage` / `entered` 日志"，
+ * 于是出现了两次误判：调者看到"没有任何 `onMessage` / `entered` 日志"，
  * 就以为"这条代码没执行"，而实际上**它执行了，只是被挤掉了**。
  *
  * 第七轮之前的排查因此反复跑偏。
