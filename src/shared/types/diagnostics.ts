@@ -28,6 +28,17 @@ export interface DiagRow {
   value: string;
   ok?: boolean;
   /**
+   * 纯展示信息 —— 例如「对比结论」「可见窗口数」「manifest incognito」。
+   *
+   * 这类行没有好坏之分，**不计入健康概览的四档计数**（good/bad/unknown/warn），
+   * 但仍照常显示在自检列表里。
+   *
+   * ⚠️ 与 `ok === undefined` 的「未判定」是两回事：后者是真未知（读不到 / 判不出），
+   * 必须落 unknown 档；本标记只由采集侧**显式**打在纯信息行上，
+   * 绝不能用 `ok === undefined` 反推 —— 那会把真未知一起剔除，破坏 fail-closed 三态纪律。
+   */
+  informational?: boolean;
+  /**
    * 只给排查者看的补充信息（DOM `title`，鼠标悬停可见）。
    *
    * ⚠️ **不进导出 JSON**：技术细节（数据字段名、口径说明）不该占正文，

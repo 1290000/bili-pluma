@@ -506,3 +506,66 @@ describe('★ 问题 C：live 没读到时回退 ADR 0025 缓存', () => {
     });
   }
 });
+
+/** 方案 A（2026-11-20）：7 个纯信息行显式标记，读取失败行不标 */
+describe('★ 纯信息行的 informational 标记', () => {
+  const INFO_LABELS = [
+    '对比结论',
+    '主账号昵称',
+    '可见窗口数',
+    '无痕窗口数（当前分区可见）',
+    '可见 cookie 分区',
+    'manifest incognito',
+    '代理路径白名单',
+  ];
+
+  const withName = () => {
+    const base = view();
+    return view({
+      primary: { ...base.primary, user: { uname: '某个昵称', face: null, level: 6 } },
+    });
+  };
+
+  it('★★ 7 个纯信息行全部带 informational:true', async () => {
+    const rows = await collectFacts({ pageView: withName() });
+    for (const label of INFO_LABELS) {
+      const row = rows.find((r) => r.label === label);
+      expect(row, `缺少行 ${label}`).toBeDefined();
+      expect(row?.informational, `${label} 必须标记为纯信息`).toBe(true);
+    }
+
+    // 反例哨兵：真故障行不许被标成纯信息
+    const proxyRow = rows.find((r) => r.label === '取流账号凭据');
+    expect(proxyRow?.informational).not.toBe(true);
+  });
+
+  it('★ manifest 读取失败那条不标（那是真 failure，不是纯信息）', async () => {
+    installChrome({
+      runtime: {
+        sendMessage: async (m: { type?: string }) => {
+          if (m.type === 'proxy/status')
+            return { type: 'proxy/status:ok', enabled: true, ruleCount: 2 };
+          if (m.type === 'diag/facts') {
+            return {
+              type: 'diag/facts:ok',
+              facts: {
+                incognitoAllowed: true,
+                windows: { total: 1, incognito: 0 },
+                cookieStores: ['0'],
+                dnrRuleIds: { path: [10001], tab: [20001] },
+              },
+            };
+          }
+          return { type: 'stats/recent:ok', buckets: [] };
+        },
+        getManifest: () => {
+          throw new Error('boom');
+        },
+      },
+    });
+    const rows = await collectFacts({ pageView: withName() });
+    const failRow = rows.find((r) => r.label === 'manifest incognito');
+    expect(failRow?.value).toBe('读取失败');
+    expect(failRow?.informational).not.toBe(true);
+  });
+});

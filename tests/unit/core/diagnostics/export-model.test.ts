@@ -101,6 +101,35 @@ describe('★ buildLogExport v2', () => {
     expect(out.exportedAt).toBe('2026-11-20T08:12:33.000Z');
   });
 
+  it('★ informational 只活在内存行，绝不进导出 facts 的字段白名单', () => {
+    const out = buildLogExport({
+      rows: [
+        { label: '对比结论', value: '无提升', informational: true, title: '内部口径说明' },
+        { label: 'InPrivate 权限', value: '已允许', ok: true },
+      ],
+      logs: [],
+      logsMeta: META,
+      version: '1.4.0',
+      now: new Date(0),
+      loading: { status: 'absent', events: [] },
+      adClean: null,
+      trace: null,
+      echo: null,
+    });
+    const facts = out.configuration.facts as unknown as Array<Record<string, unknown>>;
+    expect(facts).toHaveLength(2);
+    for (const fact of facts) {
+      expect(Object.keys(fact).sort()).toEqual(
+        ['label', 'value', ...(fact.ok === undefined ? [] : ['ok'])].sort(),
+      );
+      expect(fact).not.toHaveProperty('informational');
+      expect(fact).not.toHaveProperty('title');
+    }
+    const json = JSON.stringify(out);
+    expect(json).not.toContain('informational');
+    expect(json).not.toContain('内部口径说明');
+  });
+
   it('readIntegrity 只从 logsMeta 与日志实例集合推导', () => {
     const { readIntegrity } = build();
     expect(readIntegrity).toEqual({

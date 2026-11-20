@@ -63,6 +63,14 @@ export function computeOverview(
   };
 
   for (const row of rows ?? []) {
+    /**
+     * 纯展示信息（对比结论 / 昵称短码 / 窗口数 / manifest incognito / 白名单版本…）
+     * 没有好坏之分，不计入任何一档；仍照常显示在自检列表里。
+     *
+     * ⚠️ 必须在三态判断**之前**跳过，而且只看显式 `informational === true`：
+     * `ok === undefined` 的真未知（读不到 / 判不出）仍要落 unknown，不能被吞掉。
+     */
+    if (row?.informational === true) continue;
     if (row?.ok === true) add('good');
     else if (row?.ok === false) add('bad');
     else add('unknown');

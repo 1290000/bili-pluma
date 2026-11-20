@@ -284,6 +284,8 @@ async function pageTracksRowsFrom(
    */
   rows.push({
     label: '对比结论',
+    // 纯展示结论：有提升/无提升/无法比较都不是健康状态，不计入概览四档
+    informational: true,
     value: v.diff
       ? v.diff.improved
         ? `提升 ${String(v.diff.heightGain)}p` +
@@ -316,6 +318,8 @@ async function pageTracksRowsFrom(
 
   rows.push({
     label: '主账号昵称',
+    // 纯标识信息：短码是给排查者对照"是不是同一个号"的，无好坏之分
+    informational: true,
     // 原文昵称绝不进 facts —— 它会跟着诊断导出 JSON 被用户分享出去
     value: redactNickname(uname),
     ...(uname === null
@@ -568,12 +572,23 @@ async function diagFacts(): Promise<{
  */
 export async function collectFacts(opts: CollectOptions = {}): Promise<DiagRow[]> {
   const rows: DiagRow[] = [];
-  const put = (label: string, value: unknown, ok?: boolean, title?: string): void => {
+  /**
+   * @param informational 纯展示信息（无好坏之分），**不计入健康概览四档**。
+   *   必须显式传 true —— 不能用 `ok === undefined` 反推，那会把真未知一起吞掉。
+   */
+  const put = (
+    label: string,
+    value: unknown,
+    ok?: boolean,
+    title?: string,
+    informational?: boolean,
+  ): void => {
     rows.push({
       label,
       value: String(value),
       ...(ok === undefined ? {} : { ok }),
       ...(title ? { title } : {}),
+      ...(informational === true ? { informational: true } : {}),
     });
   };
 
@@ -603,15 +618,15 @@ export async function collectFacts(opts: CollectOptions = {}): Promise<DiagRow[]
   if (facts.windows === null) {
     put('窗口列表', '读取失败（background 未返回这一项）');
   } else {
-    put('可见窗口数', facts.windows.total);
-    put('无痕窗口数（当前分区可见）', facts.windows.incognito);
+    put('可见窗口数', facts.windows.total, undefined, undefined, true);
+    put('无痕窗口数（当前分区可见）', facts.windows.incognito, undefined, undefined, true);
   }
 
   // 4) cookie 分区
   if (facts.cookieStores === null) {
     put('cookie 分区', '读取失败（background 未返回这一项）');
   } else {
-    put('可见 cookie 分区', facts.cookieStores.join(', ') || '(空)');
+    put('可见 cookie 分区', facts.cookieStores.join(', ') || '(空)', undefined, undefined, true);
   }
 
   /**
@@ -752,7 +767,7 @@ export async function collectFacts(opts: CollectOptions = {}): Promise<DiagRow[]
     const manifest = chrome.runtime.getManifest() as chrome.runtime.Manifest & {
       incognito?: string;
     };
-    put('manifest incognito', manifest.incognito ?? '(未设置)');
+    put('manifest incognito', manifest.incognito ?? '(未设置)', undefined, undefined, true);
   } catch {
     put('manifest incognito', '读取失败');
   }
@@ -761,7 +776,13 @@ export async function collectFacts(opts: CollectOptions = {}): Promise<DiagRow[]
   //
   // 不做"超过 N 天就变琥珀"：B站 一年不改接口的话白名单一年不用动，
   // 那个颜色会一直亮着，最后没人看。日期回答的是"这份清单是哪天的"，不是"它过期了"。
-  put('代理路径白名单', `r${String(ROUTES_REVISION)} · 核对于 ${ROUTES_CHECKED_AT}`);
+  put(
+    '代理路径白名单',
+    `r${String(ROUTES_REVISION)} · 核对于 ${ROUTES_CHECKED_AT}`,
+    undefined,
+    undefined,
+    true,
+  );
 
   // 10) **按证据报警**：只有真的出现取流失败，才提示"可能是接口变了"
   const fails = await recentFailures();
