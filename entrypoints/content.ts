@@ -432,6 +432,15 @@ let pgcHandledCid = '';
  */
 let loadingTraceCid: string | null = null;
 
+/**
+ * 上面那个 cid 对应的**页面身份**（`playPageIdentity(location.href)`）。
+ *
+ * 2026-11-20 实机：视频正常播放中，8 条事件突然变 0，用户没换视频 —— 根因是
+ * B站在**同一页**为预加载 / 其它分 P 再发一次 playurl，`cid` 变了但页面身份没变，
+ * 旧判据只看 cid 就 reset 了整个时间轴。cid 必须与身份**同时**变化才算换片。
+ */
+let loadingTraceIdentity: string | null = null;
+
 /** 重画角标。所有字段变化后统一调这一个入口（实现已下沉到 `badge-state.ts`） */
 function paintBadge(): void {
   paintBadgeFromModule(badgeState, badgeEnabled, {
@@ -1112,6 +1121,10 @@ function listenMainWorld(): void {
          * 一条分片都没发过的线路说"当前线路"。计数与时间轴一起清，不留一半。
          */
         resetLoadingTrace();
+        // 基线一起作废：换集后新集的 cid 与旧集不同，留着会让 playurl-tracks
+        // 的兜底再清一次（与 handlePlayPageNavigation 同一条纪律）
+        loadingTraceCid = null;
+        loadingTraceIdentity = null;
         /**
          * ⚠️ **必须紧接着定原点**（2026-11-20，时间轴归零）。
          *
@@ -1192,7 +1205,24 @@ function listenMainWorld(): void {
        */
       const cidRaw = (d as { cid?: unknown }).cid;
       const cid = typeof cidRaw === 'string' ? cidRaw : '';
-      if (cid && loadingTraceCid !== null && cid !== loadingTraceCid) {
+      /**
+       * ## 2026-11-20 根治：cid 变 + **页面身份也变**才算换片
+       *
+       * 旧判据只看 `cid !== loadingTraceCid`。真机上用户没换视频、面板没关，
+       * 8 条事件（nav / playurl / seg / canplay / playing）在播放中突然变 0 ——
+       * 因为 B站在**同一页**还会为预加载 / 其它分 P 再发 playurl，cid 与当前片不同，
+       * 却被当成了换片。这里加上身份判据：同一 `video:BV…:pN` 里的 cid 变化
+       * （切画质、预加载下一集）**不清**已采到的数据。
+       *
+       * 真正的换片（合集 / 相关视频 pushState）身份一定变，`handlePlayPageNavigation`
+       * 那条按身份的 reset 仍在；本分支作为"导航事件没来"的兜底也仍有效 ——
+       * 那时 URL 已是新片，`loadingTraceIdentity` 还是旧片，身份判据照样成立。
+       */
+      const identity = playPageIdentity(location.href);
+      const cidChanged = cid !== '' && loadingTraceCid !== null && cid !== loadingTraceCid;
+      const identityChanged =
+        identity !== null && loadingTraceIdentity !== null && identity !== loadingTraceIdentity;
+      if (cidChanged && identityChanged) {
         // 与 PGC 换集（`:1094`）同一条纪律：SPA 换片是页内动作，采集器不会重装，
         // 不清的话上一片的线路统计与时间轴会留在新片名下。计数与时间轴一起清。
         resetLoadingTrace();
@@ -1208,7 +1238,10 @@ function listenMainWorld(): void {
         // 播放器可能把 `<video>` 整个重建了（那时旧元素上的监听器再也不会触发）
         attachLoadingTraceVideo();
       }
-      if (cid) loadingTraceCid = cid;
+      if (cid) {
+        loadingTraceCid = cid;
+        loadingTraceIdentity = identity;
+      }
 
       /**
        * 记录"本视频提供杜比视界"。
@@ -2767,6 +2800,13 @@ function handlePlayPageNavigation(destUrl: string, currentUrl: string): boolean 
   if (nextIdentity === null || nextIdentity === playPageIdentity(currentUrl)) return false;
 
   resetLoadingTrace();
+  /**
+   * 基线一并作废：换集后新页的第一条 playurl 是新片的，若还留着上一片的
+   * cid / 身份，`playurl-tracks` 那条兜底会**再清一次**（刚采到的事件又没了）。
+   * 清空后新页第一次取流只记基线，不会二次重置。
+   */
+  loadingTraceCid = null;
+  loadingTraceIdentity = null;
   /**
    * ⚠️ **紧接着定原点**（2026-11-20，时间轴归零）。这是第三处、也是最常见的
    * 一处（真机实测 6/6 轮换集都由 pushState 触发 `navigate`，只晚 0.6–1.6ms）。
