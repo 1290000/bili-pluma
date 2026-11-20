@@ -1756,6 +1756,15 @@
         if (festivalTrace.lastBvid && bvid !== festivalTrace.lastBvid) {
           festivalTrace.spaSwaps += 1;
           festivalRemount('bvid');
+          /**
+           * SPA 换集补报主账号昵称（根治「诊断页昵称对不上」）：
+           * ISOLATED 侧 setPageKey() 在换 bvid / cid / 分 P 时会清空 PageState.user，
+           * 而本文件原只在整页加载时补报三次 —— 之后 user 永远为 null，
+           * collect.ts 只能回退 ADR 0025 的 7 天缓存，换号 / 过期时短码对不上。
+           * 这里复用现成的 bvid 监听点，不另造导航监听；
+           * postSsrPlayinfo() 是本 IIFE 内的函数声明（提升），可直接调用。
+           */
+          postSsrPlayinfo();
         }
         festivalTrace.lastBvid = bvid;
       } catch (e) {
@@ -5440,6 +5449,23 @@
             cid: cid,
             result: sanitizeForCapability(full),
           });
+
+          /**
+           * ## 根治「SPA 换集后诊断页主账号昵称对不上」（2026-11-22）
+           *
+           * ISOLATED 侧收到上面这条 pgc-playview-stream 后会 `setPageKey(ep:…)`，
+           * 按防串号纪律**清空 PageState.user**。而 PGC SPA 切集时 `__playinfo__`
+           * 不重新赋值（上文已记），整页那三次 ssr-playinfo 也不会再来 ——
+           * 于是 user 永久为 null，collect.ts 只能回退 ADR 0025 的 7 天缓存；
+           * 换过号 / 缓存过期 / 多账号时就显示另一个账号的短码。
+           *
+           * 必须**紧跟在上面那条之后、同一轮发出**：同窗口 postMessage 有序，
+           * ISOLATED 先清后写，补报才能把当前 `__INITIAL_STATE__.user` 填回去。
+           * 重复上报幂等（user 覆盖、能力只接受好消息），不会冲掉本集能力。
+           *
+           * 反向验证：注掉本行 → 切集后 user 仍为 null，旧 bug 复现。
+           */
+          postSsrPlayinfo(); // SPA 换集后补报主账号昵称：见上方注释
 
           return JSON.stringify(body);
         }
