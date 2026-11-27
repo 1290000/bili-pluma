@@ -56,10 +56,15 @@ export function onClick(node: HTMLElement, handler: () => void): void {
  * | 传什么 | 效果 | 语义 | 例子 |
  * | --- | --- | --- | --- |
  * | 只传 `disabled` | 只**表盘**淡（`.switch.busy`） | **此刻**不可操作 | 读取中 / 读取失败 |
- * | 加传 `dim` | **整行**淡，含标签（`.row.dim`） | **本质**不可用（依赖不满足） | 没有账号 / 父开关关着 |
+ * | 加传 `dim` | **整行**淡，含标签（`.row.dim`） | **本质**不可用（依赖不满足） | 父开关关着（净化子项） |
  *
  * 判据一句话：**"用户做点什么，它就会变可用吗？"**
- * 会（等读出来就好）⇒ 只 `disabled`；不会（得先去登录 / 先开父开关）⇒ 加 `dim`。
+ * 会（等读出来就好）⇒ 只 `disabled`；不会（得先开父开关）⇒ 加 `dim`。
+ *
+ * ⚠️ **2026-11-27 新增第三种：`navigateInstead` ——「可点，点了去别处」**
+ * （ADR 0046）。「没有账号」那一类**已经不在上表里**了：它原来靠
+ * `dim` + 一句常驻说明，用户实测看不懂；现在是一个能点、点了跳「账号」Tab
+ * 的入口。**"控件没有账号就不能用"不等于"控件不该可点"** —— 它只是该换个动作。
  *
  * 两者可以同时传 —— 那时按 `dim` 渲染整行，表盘同时是 busy 态。
  *
@@ -71,6 +76,7 @@ export function onClick(node: HTMLElement, handler: () => void): void {
  * @param checked 当前值
  * @param disabled 是否禁用（`true` 时不可点，**且不显示为"关"**）
  * @param dim 是否**本质不可用**（整行淡）。见上表，别拿它表示"读取中"
+ * @param navigateInstead 「可点，但点了**不翻转值**，而是去别处」
  * @param onToggle 切换回调
  */
 export function switchRow(input: {
@@ -80,6 +86,31 @@ export function switchRow(input: {
   disabled?: boolean | undefined;
   /** **本质不可用**（依赖不满足）⇒ 整行淡。别拿它表示"读取中"，那是 `disabled` */
   dim?: boolean | undefined;
+  /**
+   * ## 「可点 → 去别处」，而不是「灰掉」+ 一句红字（2026-11-27，ADR 0046）
+   *
+   * 给「自动接管取流」用：没有可用取流账号时，开关**不再是禁用态**，
+   * 而是变成一个"点了会把你送到账号页"的入口。传了它的时候：
+   *
+   * | 行为 | 结果 |
+   * | --- | --- |
+   * | `disabled` | **必须为 `false`** —— 灰着就没法点了，白设 |
+   * | 点击 | **不翻转 `checked`**（值仍是用户设的那个），只调本回调 |
+   *
+   * ### 为什么不直接把 `onToggle` 写成"跳转"
+   *
+   * 那样用户点下去时 `<input>` 已经先翻成了相反值，`checked`/`.switch.on`
+   * 会跟着变 —— 点击后"开关看起来被开启了"，而功能并不会生效。
+   * 这里的复位是**在 change 事件里当场改回**，所以连一帧的错误状态都看不到。
+   *
+   * ### 为什么不是 `dim` + 一句说明
+   *
+   * 那是旧实现（"灰掉 + 常驻红字"）。用户实测反馈是：文字没人读，
+   * 而一个点不动的控件只会被当成"坏了"。**一个能点的跳转比一句解释有用。**
+   *
+   * 详版理由与"为什么不违反『不许只灰不说』"见 ADR 0046 §三。
+   */
+  navigateInstead?: (() => void) | undefined;
   onToggle: (next: boolean) => void;
 }): HTMLElement {
   const row = el('label', `row${input.dim ? ' dim' : ''}`);
@@ -94,8 +125,19 @@ export function switchRow(input: {
   cb.type = 'checkbox';
   cb.checked = input.checked;
   cb.disabled = input.disabled === true;
+  const navigateInstead = input.navigateInstead;
   cb.addEventListener('change', (ev) => {
     ev.stopPropagation();
+    if (navigateInstead) {
+      /**
+       * ⚠️ 顺序不能反：先复位 `checked`（否则 `.switch.on` 由 `checked` 驱动、
+       * 视觉上已经亮了），再跳转。跳转会由编排层 `render()` 整块换掉，
+       * 但在那之前这一帧是**用户能看见**的。
+       */
+      cb.checked = input.checked;
+      navigateInstead();
+      return;
+    }
     input.onToggle(cb.checked);
   });
   // 点 label 会冒泡到页面；整行的点击都拦掉

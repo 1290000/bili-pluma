@@ -46,6 +46,13 @@ function paintBadgeDom(rootEl: HTMLElement): void {
 
   rootEl.textContent = '';
   rootEl.classList.toggle('expanded', expanded);
+  /**
+   * 未接管态 → 中性圆点（2026-11-27，[ADR 0046](../../../docs/decisions/0046-guest-mode-quality-card-and-badge.md)）。
+   *
+   * ⚠️ **必须每次绘制都同步**（不是只在创建时设一次）：接管与未接管会随
+   * 总开关 / 账号切换实时变化，而这个函数是所有绘制的唯一出口。
+   */
+  rootEl.classList.toggle('idle', content.idle);
 
   const dot = document.createElement('span');
   dot.className = 'dot';
@@ -379,6 +386,18 @@ const BADGE_CSS = `
   border-radius: 50%;
   background: var(--pluma-accent);
   flex: 0 0 auto;
+}
+
+/* ── 未接管态：圆点换中性色（2026-11-27，ADR 0046）──
+   未接管时角标报的仍然是**本页真实画质**，只是这个数字不是扩展换来的。
+   用强调色会让用户以为"扩展正在给你更高画质" —— 那是旧的"接管标记"语义。
+   中性色（--pluma-text-muted）在明暗两套主题下都成立，且不写成十六进制值：
+   颜色一律走 tokens.css（AGENTS §5.3 的另一面：颜色是令牌，不是字面量）。
+
+   ⚠️ 只换圆点，**不动文字颜色与字号** —— 主文案是事实陈述，
+   未接管不代表它不可信（见 badge-content.ts 的 BadgeContent.idle）。 */
+.badge.idle .dot {
+  background: var(--pluma-text-muted);
 }
 
 .label {

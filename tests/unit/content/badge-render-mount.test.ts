@@ -135,12 +135,37 @@ describe('renderBadge 挂载点', () => {
     expect(document.querySelectorAll(`#${HOST_ID}`).length).toBe(1);
   });
 
-  it('visible 为 false 时移除已有角标', () => {
+  /**
+   * ## ⚠️ 本条的口径反转了（2026-11-27，ADR 0046 §四）
+   *
+   * 旧断言：「`proxying: false` + 高度 0 → 移除已有角标」。
+   *
+   * 现在角标是「本页画质指示器」：未接管时**只要确实观测到高度就照常显示**
+   * （只是圆点转中性色）。所以"不显示"的唯一成因变成
+   * **从未观测到任何高度** —— 那才是真正没东西可说的一态。
+   */
+  it('未接管 + 从未观测到高度 → 不创建角标', () => {
+    // `beforeEach` 已经 `resetBadgeCache()`，所以 lastPaintedHeight 是 0
+    renderBadge(TOKENS, input({ proxying: false, playingHeight: 0 }));
+    expect(document.getElementById(HOST_ID)).toBeNull();
+  });
+
+  it('★★ 接管中 → 关掉总开关后角标**仍在**（改成未接管态，不整块消失）', () => {
+    /**
+     * 真机场景：视频在播（1080p）时把总开关关掉。旧实现会整块摘掉角标 ——
+     * 而用户此刻仍然在看 1080P，那正是他打开角标想知道的事。
+     *
+     * 第二种 `renderBadge` 传 `playingHeight: 0` 是模拟"切画质瞬间读到 0"，
+     * 此时靠 `lastPaintedHeight` 保住已知事实（与原来那条"不闪回"的纪律同源）。
+     */
     renderBadge(TOKENS, input());
     expect(document.getElementById(HOST_ID)).not.toBeNull();
 
     renderBadge(TOKENS, input({ proxying: false, playingHeight: 0 }));
-    expect(document.getElementById(HOST_ID)).toBeNull();
+    expect(
+      document.getElementById(HOST_ID),
+      '未接管时角标整块消失了 —— 它现在报的是本页画质，不该跟着开关走',
+    ).not.toBeNull();
   });
 
   it('removeBadge 能摘掉挂在 documentElement 上的角标', () => {

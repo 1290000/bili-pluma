@@ -78,16 +78,16 @@ function checkboxFor(root: HTMLElement, label: string): HTMLInputElement | null 
 
 describe('画质 Tab', () => {
   /**
-   * `qualityTab()` 在 task-10 加了两个**必填**参数（`proxyUsable` /
-   * `proxyDisabledReason`），它们决定总开关能不能点。
+   * `qualityTab()` 的 `proxyUsable` 决定总开关是"照常切换"还是"点了跳账号页"
+   * （2026-11-27，ADR 0046）。
    *
-   * 本文件测的是**画质卡渲染**，不关心 task-10 的禁用判据，所以默认给
-   * "可点"（`proxyUsable: true`）。禁用判据的测试在
-   * `tests/unit/content/panel/proxy-usable.test.ts`。
+   * 本文件测的是**画质卡渲染**，不关心那条判据，所以默认给
+   * "可点、照常切换"（`proxyUsable: true` + 一个空的 `gotoAccount`）。
+   * 跳转判据的测试在 `tests/unit/content/panel/proxy-usable.test.ts`。
    */
   const QUALITY_ACTS_EXTRA = {
     proxyUsable: true,
-    proxyDisabledReason: null,
+    gotoAccount: () => undefined,
     /**
      * 屏蔽 PCDN（2026-11-21 从「显示」Tab 迁来，入口重排 C-1）：
      * 默认给"已读到、关着" —— 让不关心它的用例拿到可点控件。
@@ -345,32 +345,38 @@ describe('★ 显示 Tab（2026-11-10 新增，真机反馈）', () => {
    * 修法与「自动接管取流」一致：本质不可用时灰掉 + 说明原因，
    * 同时**保留用户设的值**（登录后自动生效）。
    */
-  it('★ 没接管 → 角标开关灰掉并说明原因，但**保留用户设的值**', () => {
-    const box = displayTab(true, {
-      ...DISPLAY_ACTS,
-      badgeUsable: false,
-      badgeDisabledReason: '还没有可用的取流账号 —— 到「账号」Tab 扫码登录后，角标才会出现',
-    });
+  /**
+   * ## ⚠️ 这一组的口径**反转了**（2026-11-27，ADR 0046 §四）
+   *
+   * 旧版断言：「没接管 → 角标开关**灰掉**并说明原因，但保留用户设的值」。
+   * 那是 2026-11-16 的修法 —— 当时角标的语义是"我现在被接管了"，
+   * 所以没接管时它不可能出现，开关就得灰掉。
+   *
+   * 现在角标是「**本页画质指示器**」：不接管时它也画（只要确实观测到高度），
+   * 只是圆点用中性色、详情前缀「未接管 · 」。**"没账号 ⇒ 开关不可用"这个前提没有了。**
+   *
+   * ⚠️ **不要按旧口径"修回去"** —— `badgeUsable` / `badgeDisabledReason`
+   * 两个参数已经从 `displayTab()` 的签名里删除。
+   */
+  it('★★ 没接管时角标开关**照样可点**（角标不再依赖账号）', () => {
+    const box = displayTab(true, { ...DISPLAY_ACTS, hasCredential: false });
     const cb = checkboxFor(box, '页内角标');
-    expect(cb?.disabled, '没接管时开关必须不可点').toBe(true);
-    // 值照旧是 true —— 不许为了"看起来一致"去改用户的设置
+    expect(cb?.disabled, '角标已经与账号无关，开关不该灰').toBe(false);
+    // 值照旧是用户设的 true
     expect(cb?.checked).toBe(true);
-    expect(box.textContent).toContain('扫码登录');
+    // 旧那句「扫码登录后，角标才会出现」已经删掉（它现在是假话）
+    expect(box.textContent).not.toContain('扫码登录');
+    expect(box.textContent).not.toContain('角标才会出现');
   });
 
-  it('★ 读失败优先于"没接管"（更基础的问题先说）', () => {
-    const box = displayTab(null, {
-      ...DISPLAY_ACTS,
-      badgeUsable: false,
-      badgeDisabledReason: '还没有可用的取流账号',
-      badgeReadFailed: true,
-    });
+  it('★ 读失败时仍然禁用并说明原因（真故障，与"没登录"无关）', () => {
+    const box = displayTab(null, { ...DISPLAY_ACTS, badgeReadFailed: true });
+    expect(checkboxFor(box, '页内角标')?.disabled).toBe(true);
     expect(box.textContent).toContain('读不到角标开关');
-    expect(box.textContent).not.toContain('还没有可用的取流账号');
   });
 
   it('可用时不渲染任何解释文字（不留噪音）', () => {
-    const box = displayTab(true, { ...DISPLAY_ACTS, badgeUsable: true });
+    const box = displayTab(true, { ...DISPLAY_ACTS });
     expect(checkboxFor(box, '页内角标')?.disabled).toBe(false);
     expect(box.textContent).not.toContain('扫码登录');
   });
@@ -529,9 +535,6 @@ const ACTS = {
  */
 const DISPLAY_ACTS = {
   toggleBadge: () => undefined,
-  /** 默认按「已接管」的典型态：角标此刻可能出现（不可用态另有专门的用例） */
-  badgeUsable: true,
-  badgeDisabledReason: null,
   feedAccountEnabled: false,
   toggleFeedAccount: () => undefined,
   hasCredential: false,
@@ -718,16 +721,31 @@ describe('账号 Tab', () => {
     expect(health?.classList.contains('bad')).toBe(true);
   });
 
-  // ────────────── 三种"看起来都像没配置"的状态必须分开说（2026-11-10）──────────────
+  // ────────────── 三种"看起来都像没配置"的状态必须分开说（2026-11-10，2026-11-27 改口径）──────────────
 
-  it('★★ 真没配置 → 「还没有配置取流账号」', () => {
+  /**
+   * ⚠️ 2026-11-27（ADR 0046 §五）：「还没有配置取流账号」**整句删除**，
+   * 由引导卡（`.acct-intro`）承担。
+   *
+   * 那句只说"你没有"，不说"那你现在还能干什么"。引导卡按
+   * [归因 → 后果 → 动作] 说全 —— 三态的分野**仍然存在**，只是第一格的载体变了：
+   *
+   * | 状态 | 现在渲染什么 |
+   * | --- | --- |
+   * | 真的没配置 | **引导卡**（标题 + 一句说明 + 两个按钮） |
+   * | 有凭据但读不出资料 | 卡片里的专门文案（不变） |
+   * | 完全不知道（`unknown`） | 一句「账号信息读取失败，稍后重试」+ **一个按钮都不给** |
+   */
+  it('★★ 真没配置 → 引导卡（不再是那句「还没有配置取流账号」）', () => {
     const box = accountTab(
       account({ playback: null, hasCredential: false, unknown: false }),
       Date.now(),
       'play',
       ACTS,
     );
-    expect(box.textContent).toContain('还没有配置取流账号');
+    expect(box.querySelector('.acct-intro')).not.toBeNull();
+    expect(box.textContent).toContain('尚未登录扩展账号');
+    expect(box.textContent).not.toContain('还没有配置取流账号');
   });
 
   it('★★ 有凭据但读不出资料 → 专门文案（不是「没配置」）', () => {
@@ -1120,8 +1138,13 @@ describe('取流身份胶囊（步骤 4，2026-11-11）', () => {
    *
    * 与 popup 里 `!configured` 那条**是同一个 bug 的面板侧镜像**：
    * 取流身份 = `'page'` 时 `hasCredential` 恒为 `false`，
-   * 而旧判据 `!pb && !hasCredential` 会把这种**完全可用**的配置
-   * 报成「还没有配置取流账号」。
+   * 而只看 `hasCredential` 的判据会把这种**完全可用**的配置报成「没配置」。
+   *
+   * ## ⚠️ 2026-11-27：判据没变，**载体变了**（ADR 0046 §五）
+   *
+   * 旧断言看的是「还没有配置取流账号」这行字，那句已删除。
+   * 现在同一个判据落在**引导卡 `.acct-intro` 渲不渲染**上 ——
+   * 四条的对照组关系（page / extension / null / 有凭据）**一个都没变**。
    */
   describe('账号 Tab：page 身份下不误报「未配置」', () => {
     /** `page` 身份 + 无凭据 + 读不到资料 = 单账号模式的典型形态 */
@@ -1145,25 +1168,28 @@ describe('取流身份胶囊（步骤 4，2026-11-11）', () => {
       });
     }
 
-    it('★★ page + 无凭据 → **不**显示「还没有配置取流账号」', () => {
+    it('★★ page + 无凭据 → **不**渲染引导卡（那是正常配置，不是"没登录"）', () => {
       const box = renderWith('page');
       /**
-       * 反向验证：把 `tabs.ts` 的判据改回 `if (!pb && !a.hasCredential)` →
-       * 这里会再次显示「还没有配置取流账号」→ 本用例红。
+       * 反向验证：把 `tabs.ts` 的 `showIntro` 判据改回 `!pb && !hasCredential`
+       * → `page` 身份下也会冒出引导卡 → 本用例红。
        */
+      expect(box.querySelector('.acct-intro')).toBeNull();
+      expect(box.textContent).not.toContain('尚未登录扩展账号');
       expect(box.textContent).not.toContain('还没有配置取流账号');
     });
 
-    it('★★ extension + 无凭据 → **仍然**显示「还没有配置取流账号」（对照组）', () => {
+    it('★★ extension + 无凭据 → **渲染**引导卡（对照组）', () => {
       /**
-       * 对照组：证明上面那条不是"恒不显示"。
+       * 对照组：证明上面那条不是"恒不渲染"。
        * 唯一差别是 `streamingIdentity` 的取值。
        */
       const box = renderWith('extension');
-      expect(box.textContent).toContain('还没有配置取流账号');
+      expect(box.querySelector('.acct-intro')).not.toBeNull();
+      expect(box.textContent).toContain('尚未登录扩展账号');
     });
 
-    it('⚠️ identity 为 null（还读不出来）→ 走旧的保守判据，仍然报未配置', () => {
+    it('⚠️ identity 为 null（还读不出来）→ 走保守判据，仍然渲染引导卡', () => {
       /**
        * 纪律与 popup 一致：**缺参数不改口**。不知道用户选了谁，
        * 就不能替他认定"这个配置是好的"。
@@ -1171,12 +1197,12 @@ describe('取流身份胶囊（步骤 4，2026-11-11）', () => {
        * 反向验证：把 `streamingIdentity === null` 当成 `'page'` → 本用例红。
        */
       const box = renderWith(null);
-      expect(box.textContent).toContain('还没有配置取流账号');
+      expect(box.querySelector('.acct-intro')).not.toBeNull();
     });
 
-    it('page + 有凭据（配过但选择不用）→ 也不误报', () => {
+    it('page + 有凭据（配过但选择不用）→ 也不渲染引导卡', () => {
       const box = renderWith('page', { ...BASE, hasCredential: true });
-      expect(box.textContent).not.toContain('还没有配置取流账号');
+      expect(box.querySelector('.acct-intro')).toBeNull();
     });
   });
 });

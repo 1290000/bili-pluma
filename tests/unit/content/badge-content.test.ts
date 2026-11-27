@@ -68,11 +68,45 @@ describe('audioChip', () => {
 });
 
 describe('buildBadge —— 不许谎报', () => {
-  it('没在代理 → 完全不显示', () => {
+  /**
+   * ## ⚠️ 本条的口径**反转了**（2026-11-27，ADR 0046 §四）
+   *
+   * 旧断言：「没在代理 → 完全不显示（就算观测到 2160 也不显示）」，理由写的是
+   * "没代理就不是我们做的事"。角标当时的语义是「**接管标记**」。
+   *
+   * 现在它是「**本页画质指示器**」——回答"我正在看的这一帧是多少 P"，
+   * 而那件事与谁在取流无关。所以未接管时**照实显示真实高度**，
+   * 只是：① 圆点用中性色（`idle`）；② 详情前缀「未接管 · 」。
+   *
+   * **"不许谎报"这条纪律没有松动**，只是判据换了：
+   * 真正的谎报是"没看到过高度却报一个数字"（见下一条）。
+   */
+  it('未接管 + 确实观测到 2160 → 显示真实高度，但标 idle', () => {
     const r = buildBadge({ ...base, proxying: false, playingHeight: 2160 });
-    expect(r.visible).toBe(false);
-    // 就算观测到 2160 也不能显示——没代理就不是我们做的事
+    expect(r.visible).toBe(true);
+    expect(r.label).toBe('4K');
+    expect(r.idle, '未接管时圆点该是中性色').toBe(true);
+    expect(r.detail).toContain('未接管');
+  });
+
+  it('★ 未接管 + playingHeight=1080 → 显示 1080P（label 是真实高度短语）', () => {
+    const r = buildBadge({ ...base, proxying: false, playingHeight: 1080 });
+    expect(r.visible).toBe(true);
+    expect(r.label).toBe('1080P');
+    expect(r.detail).toContain('未接管');
+    expect(r.idle).toBe(true);
+  });
+
+  it('★ 未接管 + 从未观测到高度 → 仍然完全不显示（这才是真正没东西可说）', () => {
+    const r = buildBadge({ ...base, proxying: false, playingHeight: 0, lastKnownHeight: 0 });
+    expect(r.visible, '没看到过高度却挂个角标，等于编一个数字').toBe(false);
     expect(r.label).toBe('');
+  });
+
+  it('接管态不标 idle（对照：证明 idle 不是恒真）', () => {
+    const r = buildBadge({ ...base, proxying: true, playingHeight: 2160 });
+    expect(r.idle).toBe(false);
+    expect(r.detail).not.toContain('未接管');
   });
 
   it('代理了但还没开播 → 只说"已接管"，绝不猜画质', () => {
@@ -555,9 +589,19 @@ describe('「已接管」乱跳：穷举所有可能路径（第三轮修复）'
     expect(r.label).toBe('已接管');
   });
 
-  it('代理未生效时角标不显示（不是显示已接管）', () => {
+  it('★ 未接管时角标显示（不再是"不显示已接管"），但这样说来源', () => {
+    /**
+     * 2026-11-27（ADR 0046 §四）：旧断言是 `visible === false`，
+     * 因为角标当时是"接管标记"。现在它是画质指示器 —— 观测到 2160 就该报 4K。
+     *
+     * ⚠️ 唯一不能出现的词是「已接管」：那是状态陈述，而此时**没有接管**。
+     */
     const r = buildBadge({ ...base, proxying: false, playingHeight: 2160 });
-    expect(r.visible).toBe(false);
+    expect(r.visible).toBe(true);
+    expect(r.label).not.toBe('已接管');
+    expect(r.label).toBe('4K');
+    expect(r.idle).toBe(true);
+    expect(r.detail.startsWith('未接管 · '), '详情必须以「未接管 · 」开头').toBe(true);
   });
 
   it('从 4K 切到 1080P，缓存必须跟着降（不能只升不降）', () => {

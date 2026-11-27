@@ -1,25 +1,28 @@
 // @vitest-environment jsdom
 
 /**
- * 总开关的"能不能点"由**面板层**算，判据走 `isStreamingReady()`（task-10）。
+ * 总开关的"这一次点了会发生什么"由**面板层**算，判据走 `isStreamingReady()`。
  *
- * ## 为什么这条必须单独测
+ * ## ⚠️ 2026-11-27 口径变更（ADR 0046 §三）
  *
- * `qualityTab()` 只接收**算好的结论**（`proxyUsable`）。真正容易错的是**谁去算、用什么算**：
+ * `qualityTab()` 只接收**算好的结论**（`proxyUsable`）。它现在的含义从
+ * "能不能点"变成"点了是**切换**还是**跳账号页**"：
  *
  * | 取流身份 | 有凭据 | `isStreamingReady` | 正确结果 |
  * | --- | --- | --- | --- |
- * | `page` | **无** | **`true`** | **可点** ← 最容易写错的一条 |
- * | `extension` | 有 | `true` | 可点 |
- * | `extension` | 无 | `false` | 灰 |
+ * | `page` | **无** | **`true`** | 照常切换 ← 最容易写错的一条 |
+ * | `extension` | 有 | `true` | 照常切换 |
+ * | `extension` | 无 | `false` | **可点 → 跳「账号」Tab** |
  *
  * ⚠️ **`page` 身份下 `hasCredential` 恒为 `false`**。若判据写成 `hasCredential`，
- * 一个**完全可用**的配置会被误禁 —— 这是 `isStreamingReady()` 被抽出来的原因
+ * 一个**完全可用**的配置会被判成"没账号"，用户每次点开关都被送到账号页 ——
+ * 这是 `isStreamingReady()` 被抽出来的原因
  * （`streaming-identity.ts`：「这是一条判据，只许有一处实现」）。
  *
  * ## 反向验证
  *
- * 把 `panel.ts` 的判据改成 `model.account.hasCredential` → `page` 那条必红。
+ * 把 `panel.ts` 的判据改成 `model.account.hasCredential` → `page` 那条必红
+ * （它会被当成"没账号"，点击后跳到账号页而不是切换）。
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -136,13 +139,20 @@ describe('★★★ `page` 身份下**不许**因 `hasCredential:false` 误禁�
 });
 
 describe('★★ `extension` 身份下按凭据判断', () => {
-  it('★★ extension + 无凭据 → **灰** + 说明原因', () => {
+  it('★★ extension + 无凭据 → 开关**可点**，且不渲染任何"去扫码"的红字', () => {
+    /**
+     * 旧口径是"灰 + 说明原因"。新口径是"可点 → 跳过去"，那两句红字整条删除
+     * （ADR 0046 §三）。断言里保留 `扫码登录取流账号` 的**反向**检查：
+     * 它在引导卡里仍然会出现，但**不该**出现在画质 Tab。
+     */
     controller = mountPanelBody(acts('extension') as never);
     controller.setModel(modelWith(false));
     controller.showTab('quality');
 
-    expect(proxySwitch(controller.root)?.disabled, 'extension 无凭据却还能点').toBe(true);
-    expect(controller.root.textContent ?? '', '灰了却不解释').toContain('扫码登录取流账号');
+    expect(proxySwitch(controller.root)?.disabled, 'extension 无凭据时开关被误禁了').toBe(false);
+    expect(controller.root.textContent ?? '', '画质 Tab 还有那句"去扫码"的红字').not.toContain(
+      '扫码登录取流账号',
+    );
   });
 
   it('★★ extension + 有凭据 → 可点', () => {
@@ -178,26 +188,26 @@ describe('★ 身份未知时不擅自禁用', () => {
  * `switchRow` 的 `disabled` 只表盘淡（**此刻**不可操作，会自己恢复），
  * `dim` 整行淡（**本质**不可用，得先去满足依赖）。
  *
- * 「自动接管取流」的判据是混合的，所以 dim 只认其中**根本**的那一半：
+ * ## ⚠️ 2026-11-27：`dim` 在这个开关上**整条去掉**（ADR 0046 §三）
  *
- * | 情形 | 本质？ | 该怎样 |
- * | --- | --- | --- |
- * | 没有可用账号（`!proxyUsable`） | 本质不可用 | 整行淡 |
- * | 状态读不到（`proxyEnabled === null`） | 此刻不可操作 | 只表盘淡 |
+ * 旧口径把「没有可用账号」判成"本质不可用 ⇒ 整行淡"。可那一类现在**可点**
+ * （点了跳账号页）—— 把一个能点的控件按暗，比不禁用更让人困惑。
  *
- * ⚠️ 所以是 `dim: !proxyUsable`，**不是** `dim: proxyDisabled`（后者把两者混在一起）。
+ * 剩下唯一会禁用的形态是「状态读不到」，而它属于"此刻不可操作"（会自己恢复），
+ * 本来就只该淡表盘。所以现在**任何情况都不整行淡** —— 这条断言很便宜，
+ * 却能挡住"顺手把 dim 加回来"。
  */
-describe('★★ 整行淡只用于"本质不可用"（没账号），不用于"读不到状态"', () => {
-  it('★★ extension + 无凭据（proxyUsable=false）⇒ 整行淡', () => {
+describe('★★ 总开关**任何情况都不整行淡**', () => {
+  it('★★ extension + 无凭据（proxyUsable=false）⇒ 不淡、**不禁用**', () => {
     controller = mountPanelBody(acts('extension') as never);
     controller.setModel(modelWithProxy(false, true));
     controller.showTab('quality');
 
-    expect(proxyRow(controller.root)?.classList.contains('dim'), '没账号是根本缺条件').toBe(true);
-    expect(proxySwitch(controller.root)?.disabled).toBe(true);
+    expect(proxyRow(controller.root)?.classList.contains('dim'), '能点的控件不该按暗').toBe(false);
+    expect(proxySwitch(controller.root)?.disabled).toBe(false);
   });
 
-  it('★★ 只是状态读不到（proxyEnabled=null，但账号可用）⇒ **不**整行淡', () => {
+  it('★★ 状态读不到（proxyEnabled=null，账号可用）⇒ 不淡，但**禁用**', () => {
     // `page` 身份 ⇒ isStreamingReady 为 true ⇒ proxyUsable=true
     controller = mountPanelBody(acts('page') as never);
     controller.setModel(modelWithProxy(false, null));
@@ -211,12 +221,12 @@ describe('★★ 整行淡只用于"本质不可用"（没账号），不用于"
     expect(proxySwitch(controller.root)?.disabled).toBe(true);
   });
 
-  it('★ 两者同时成立（没账号 + 读不到状态）⇒ 整行淡（没账号是更根本的原因）', () => {
+  it('★ 两者同时成立（没账号 + 读不到状态）⇒ 不淡，且仍禁用（读不到是真故障）', () => {
     controller = mountPanelBody(acts('extension') as never);
     controller.setModel(modelWithProxy(false, null));
     controller.showTab('quality');
 
-    expect(proxyRow(controller.root)?.classList.contains('dim')).toBe(true);
+    expect(proxyRow(controller.root)?.classList.contains('dim')).toBe(false);
     expect(proxySwitch(controller.root)?.disabled).toBe(true);
   });
 
@@ -227,5 +237,72 @@ describe('★★ 整行淡只用于"本质不可用"（没账号），不用于"
 
     expect(proxyRow(controller.root)?.classList.contains('dim')).toBe(false);
     expect(proxySwitch(controller.root)?.disabled).toBe(false);
+  });
+});
+
+/**
+ * ## 端到端：点一下 → 真的到了「账号」Tab，并且扫码入口被高亮（ADR 0046 §三 / §五）
+ *
+ * 这一段是"点了没反应"那一类缺陷的**唯一**有效防线：单测 `qualityTab()` 只能证明
+ * 回调被调用了，证明不了编排层真的切了 Tab、账号页真的收到了那个一次性焦点。
+ */
+describe('★★★ 没账号时点总开关 → 切到账号 Tab 并高亮扫码入口', () => {
+  it('★★★ 点击后当前 Tab 变成 `account`，且渲染出 `.acct-intro`', () => {
+    /**
+     * 反例：把 `gotoAccount` 的 `showTab('account')` 删掉（只置焦点不切 Tab）
+     * → 第一条断言必红。
+     */
+    controller = mountPanelBody(acts('extension') as never);
+    controller.setModel(modelWithProxy(false, true));
+    controller.showTab('quality');
+
+    const cb = proxySwitch(controller.root);
+    if (!cb) throw new Error('没找到总开关');
+    cb.checked = !cb.checked;
+    cb.dispatchEvent(new Event('change', { bubbles: true }));
+
+    expect(controller.currentTab(), '点了没有任何跳转').toBe('account');
+    expect(controller.root.querySelector('.acct-intro'), '账号页没给出引导卡').not.toBeNull();
+  });
+
+  it('★★★ 账号页收到一次性说明「扫码登录后即可开启自动接管取流」', () => {
+    /**
+     * 用户是被"传送"过来的，必须知道**为什么到了这里**。
+     *
+     * 反例：把 `accountFocus` 传给 `accountTab()` 的那一处删掉 → 本条必红。
+     */
+    controller = mountPanelBody(acts('extension') as never);
+    controller.setModel(modelWithProxy(false, true));
+    controller.showTab('quality');
+
+    const cb = proxySwitch(controller.root);
+    if (!cb) throw new Error('没找到总开关');
+    cb.checked = !cb.checked;
+    cb.dispatchEvent(new Event('change', { bubbles: true }));
+
+    expect(controller.root.textContent ?? '').toContain('扫码登录后即可开启自动接管取流');
+  });
+
+  it('★★ 切走再进账号 Tab → 一次性说明**不再出现**（它是动作残留，不是状态）', () => {
+    /**
+     * 反例：把 `showTab()` 里的 `if (t !== 'account') accountFocus = null;` 删掉
+     * → 本条必红（说明会一直挂在那里）。
+     */
+    controller = mountPanelBody(acts('extension') as never);
+    controller.setModel(modelWithProxy(false, true));
+    controller.showTab('quality');
+
+    const cb = proxySwitch(controller.root);
+    if (!cb) throw new Error('没找到总开关');
+    cb.checked = !cb.checked;
+    cb.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(controller.root.textContent ?? '').toContain('扫码登录后即可开启自动接管取流');
+
+    controller.showTab('clean');
+    controller.showTab('account');
+
+    expect(controller.root.textContent ?? '', '切走再回来还挂着那句一次性说明').not.toContain(
+      '扫码登录后即可开启自动接管取流',
+    );
   });
 });

@@ -57,7 +57,10 @@ export interface SnapshotInput {
     expireAt: number | null;
     healthy: boolean;
   } | null;
-  /** `describeUnlock()` 的结果。已包含"开关关着 → null"的判据 */
+  /**
+   * `describeUnlock()` 的结果。`null` 只剩"非播放页 / 通道断了"一种成因
+   * （"开关关着 → null"那条裁决已由 ADR 0046 推翻，改为「未接管」视图）。
+   */
   unlock: SnapshotUnlock | null;
   page: { kind: 'play' | 'other'; pageKey: string | null; p: number | null };
   proxy: { enabled: boolean; hasCredential: boolean; ruleCount: number };

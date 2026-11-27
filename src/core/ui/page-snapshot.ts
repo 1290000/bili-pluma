@@ -179,7 +179,13 @@ export function buildPageSnapshot(input: BuildPageSnapshotInput): PopupSnapshotR
   const primary: PrimaryCard = resolvePrimaryCard(cardPage, cached);
 
   /**
-   * 画质区：**判据与 popup 同一处**（`describeUnlock` 自己处理"开关关着 → null"）。
+   * 画质区：**判据与 popup 同一处**（`describeUnlock`）。
+   *
+   * ## 2026-11-27（ADR 0046）：它已经**不再**处理"开关关着 → null"
+   *
+   * 那条裁决被推翻：开关关着时它返回「未接管」视图（报本页事实），
+   * 因为双账号已降级成「扩展的功能之一」。本行只透传 `proxy.enabled`（`boolean`），
+   * 三态中的 `null` 由 `panel-data.ts` 的调用点传（那边拿得到"没读到"）。
    */
   const unlock = describeUnlock(pageView, proxy.enabled);
 

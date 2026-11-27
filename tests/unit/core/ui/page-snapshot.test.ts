@@ -126,16 +126,27 @@ describe('buildPageSnapshot —— 基本字段', () => {
   });
 });
 
-describe('buildPageSnapshot —— 开关关着（问题 5 的快照侧）', () => {
-  it('proxy.enabled=false → unlock 与 unlockLine 都是 null', () => {
+/**
+ * ## ⚠️ 本组口径**反转了**（2026-11-27，ADR 0046）
+ *
+ * 旧断言：「开关关着 → `unlock` 与 `unlockLine` 都是 `null`（整块不画）」。
+ * 那条裁决被推翻：开关关着时改为报**本页事实**（标题「未接管」），
+ * 因为双账号已降级成「扩展的功能之一」—— 不登录也必须看得到真实画质。
+ *
+ * 真正该守的**没有变**：不许残留「主账号基线未知」这种描述不存在对比的话。
+ */
+describe('buildPageSnapshot —— 开关关着时报"本页事实"', () => {
+  it('★★ proxy.enabled=false → unlock 非 null，标题「未接管」', () => {
     const s = buildPageSnapshot({
       pageView: pageView(),
       proxy: PROXY_OFF,
       account: ACCOUNT,
       cached: null,
     });
-    expect(s.unlock).toBeNull();
-    expect(s.texts.unlockLine).toBeNull();
+    expect(s.unlock?.title).toBe('未接管');
+    expect(s.unlock?.improved).toBe(false);
+    // `unlockLine` 的拼法不变（`标题 · 锚点`），只是内容换成了事实陈述
+    expect(s.texts.unlockLine).toBe('未接管 · 浏览器当前账号提供');
   });
 
   it('开关关着时不会残留「主账号基线未知」那句话', () => {

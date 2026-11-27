@@ -67,7 +67,15 @@ import {
   RECOVERY_HINT,
   type PanelModel,
 } from './panel-data';
-import { aboutTab, accountTab, cleanTab, displayTab, homeCleanPane, qualityTab } from './tabs';
+import {
+  aboutTab,
+  accountTab,
+  cleanTab,
+  displayTab,
+  homeCleanPane,
+  qualityTab,
+  type AccountFocusReason,
+} from './tabs';
 import { loadingDetailPane, type LoadingOutcome } from './loading-pane';
 import { isStreamingReady, type StreamingIdentity } from '@shared/constants/streaming-identity';
 import { isNewerThan } from '@core/update/state';
@@ -613,6 +621,24 @@ export function mountPanelBody(actions: PanelActions): PanelController {
    * 不会产生"点击"，用户连抱怨的入口都没有**。
    */
   let badgeReadFailed = false;
+
+  /**
+   * 「账号」Tab 的一次性高亮目标（2026-11-27，ADR 0046）。
+   *
+   * ## 它不是状态，是一次性的动作残留
+   *
+   * `gotoAccount('proxy')` 把用户从画质 Tab 送过来时置 `'login'`，
+   * 于是账号页会：① 给扫码按钮加 `acct-btn primary`；② 在引导卡下面补一句
+   * 「扫码登录后即可开启自动接管取流」；③ 渲染落地后把焦点放到那颗按钮上。
+   *
+   * 复位点只有一个：`showTab()` 里（与 `badgeReadFailed = false` 同一个位置）——
+   * **切走就清掉**，否则用户下次自己点进「账号」会看到一个莫名其妙的高亮。
+   *
+   * ⚠️ **不许写进 `PanelModel`**：它是界面的一次性焦点，不是数据。
+   * 写进模型会让"重取数据"顺手把它清掉（`setModel` → `render`），
+   * 而那正是用户刚被送过来、还没看清的那一刻。
+   */
+  let accountFocus: 'login' | null = null;
 
   /**
    * 是否已经有一次读取**在飞**。
@@ -2060,12 +2086,22 @@ export function mountPanelBody(actions: PanelActions): PanelController {
             toggleProxy: (n) => void toggleProxy(n),
             proxyUsable,
             /**
-             * 文案与「账号」Tab 的引导语**同一套说法**（「扫码登录取流账号」），
-             * 不制造第二套术语。也不出现"凭据"/"proxy"/"DNR" 这类实现词。
+             * ## 没有可用账号时**不再灰掉，而是把用户送过去**（2026-11-27，ADR 0046 §三）
+             *
+             * 旧实现在这里传一句 `proxyDisabledReason`（「还没有可用的取流账号 ——
+             * 到「账号」Tab 扫码登录取流账号后就能打开」）并让开关禁用。
+             * 用户实测的结论是：**那句话没人读，那个开关被当成"坏了"**。
+             *
+             * 现在开关可点（值不翻转），点击走这里 → 切到「账号」Tab 并高亮扫码入口。
+             * 判据（`proxyUsable`）一个字没改，改的是"做不了的时候给什么"。
+             *
+             * ⚠️ 与"状态读不到"（`proxyEnabled === null`）**不是同一件事**：
+             * 那种情况 `qualityTab()` 自己禁用开关，根本不会调到这里 ——
+             * 它是真故障，跳账号页没有任何东西能修好它。
              */
-            proxyDisabledReason: proxyUsable
-              ? null
-              : '还没有可用的取流账号 —— 到「账号」Tab 扫码登录取流账号后就能打开',
+            gotoAccount: (reason) => {
+              gotoAccount(reason);
+            },
             /**
              * 加载时间轴速览的「详情 ›」。
              *
@@ -2126,29 +2162,22 @@ export function mountPanelBody(actions: PanelActions): PanelController {
       case 'display': {
         ensureBadgeRead();
         /**
-         * ## 角标能不能出现（2026-11-16）
+         * ## ❌ 这里曾有 `badgeDisabledReason`（2026-11-27 删除，ADR 0046 §四）
          *
-         * `buildBadge()` 的第一条判据是「没在代理 → 不显示」——角标的语义是
-         * "我现在被接管了"。所以：
-         *   - `page` 身份 → 不装规则 → 角标恒不出现
-         *   - 没凭据 → 不装规则 → 同上
+         * 它按「`page` 身份 / 没凭据」给两句话，让角标开关**灰掉并解释**：
+         * 「当前用浏览器账号取流 —— 角标只在扩展接管生效时出现」与
+         * 「还没有可用的取流账号 —— 到「账号」Tab 扫码登录后，角标才会出现」。
          *
-         * 这两种状态下开关仍然可点就是 UI 的错：用户开了却什么也看不到。
-         * 判据与「自动接管取流」同源（`hasCredential` 是 `proxy/status` 的硬证据，
-         * 比身份更可靠），但**多一条 page 分支** —— 那个开关对 page 也算可用，
-         * 因为 page 模式下它另有含义，而角标在 page 下是真的没有。
+         * **整条判据连同两句话一起删掉**：角标已经从"接管标记"改成
+         * "**本页画质指示器**" —— 不接管时它也画（只要确实观测到高度），
+         * 所以"没账号 ⇒ 开关不可用"这个前提不存在了。
+         *
+         * ⚠️ 不要留着"以防万一"：这两句话正是本轮要删的常驻红字，
+         * 而它们描述的事（角标不出现）现在是**假话**。
          */
-        const badgeDisabledReason =
-          streamingIdentity === 'page'
-            ? '当前用浏览器账号取流 —— 角标只在扩展接管生效时出现'
-            : !(model?.account.hasCredential ?? false)
-              ? '还没有可用的取流账号 —— 到「账号」Tab 扫码登录后，角标才会出现'
-              : null;
         replaceChildren(content, [
           displayTab(badgeEnabled, {
             toggleBadge: (n) => void writeBadge(n),
-            badgeUsable: badgeDisabledReason === null,
-            badgeDisabledReason,
             /**
              * ⚠️ 推荐流开关传**自己的**本地镜像 `feedAccountEnabled`，
              * **不是** `streamingIdentity` —— 那是"两个功能独立"在调用点上的落地。
@@ -2166,30 +2195,53 @@ export function mountPanelBody(actions: PanelActions): PanelController {
         break;
       }
 
-      case 'account':
+      case 'account': {
         replaceChildren(content, [
-          accountTab(model.account, Date.now(), model.pageKind, {
-            login: actions.login,
-            logout: actions.logout,
-            /**
-             * ⚠️ 传**本地镜像**的 `streamingIdentity`，不是 `actions.streamingIdentity`。
-             *
-             * `actions` 那份是挂载时的初值，用户点过胶囊之后它就过期了。
-             * 用本地镜像才能让乐观更新生效（否则点了看不到变化）。
-             */
-            streamingIdentity,
-            toggleStreamingIdentity: (next) => void toggleStreamingIdentity(next),
-            /**
-             * 退出结果走 `showNotice()`（`root` 级，跨 `replaceChildren` 存活）。
-             *
-             * ⚠️ 这里**不能**写进 `content`（那个容器每次 `render()` 都被
-             * `replaceChildren`），也不能让账号 Tab 自己往 `box` 里塞 ——
-             * 那正是取证 A 节路径②的成因。
-             */
-            notifyResult: (text, ok) => showNotice(text, ok),
-          }),
+          accountTab(
+            model.account,
+            Date.now(),
+            model.pageKind,
+            {
+              login: actions.login,
+              logout: actions.logout,
+              /**
+               * ⚠️ 传**本地镜像**的 `streamingIdentity`，不是 `actions.streamingIdentity`。
+               *
+               * `actions` 那份是挂载时的初值，用户点过胶囊之后它就过期了。
+               * 用本地镜像才能让乐观更新生效（否则点了看不到变化）。
+               */
+              streamingIdentity,
+              toggleStreamingIdentity: (next) => void toggleStreamingIdentity(next),
+              /**
+               * 退出结果走 `showNotice()`（`root` 级，跨 `replaceChildren` 存活）。
+               *
+               * ⚠️ 这里**不能**写进 `content`（那个容器每次 `render()` 都被
+               * `replaceChildren`），也不能让账号 Tab 自己往 `box` 里塞 ——
+               * 那正是取证 A 节路径②的成因。
+               */
+              notifyResult: (text, ok) => showNotice(text, ok),
+            },
+            /** 被 `gotoAccount()` 送来时的一次性高亮（见 `accountFocus` 的注释） */
+            accountFocus,
+          ),
         ]);
+        /**
+         * ## 焦点必须在**挂上去之后**再给
+         *
+         * `accountTab()` 返回的是一棵**游离的** DOM 树（它不 append 到任何容器，
+         * 那是由本文件做的）。而 `HTMLElement.focus()` 对不在文档里的元素是**空操作** ——
+         * 在 `accountTab()` 内部调用它，键盘用户永远收不到焦点。
+         *
+         * 所以"加类"在 `tabs.ts`（那是渲染），"给焦点"在这里（那是挂载后的动作）。
+         *
+         * 选择器带 `.acct-intro` 限定：`.acct-btn.primary` 目前只在引导卡里出现，
+         * 但带上限定后，将来别处也用 `.primary` 时不会抢走这一次焦点。
+         */
+        if (accountFocus === 'login') {
+          content.querySelector<HTMLElement>('.acct-intro .acct-btn.primary')?.focus();
+        }
         break;
+      }
     }
   };
 
@@ -2231,7 +2283,45 @@ export function mountPanelBody(actions: PanelActions): PanelController {
      * 读不到就再置 true，**不会成风暴**。
      */
     if (t === 'about') updateReadFailed = false;
+    /**
+     * ## 「账号」Tab 的一次性高亮（2026-11-27，ADR 0046）
+     *
+     * `accountFocus` 是**动作残留**，不是状态：它只在"刚被 `gotoAccount()` 送过来"
+     * 的这一次渲染里有效。所以**切走就清**，否则用户下次自己点进「账号」
+     * 会看到一处莫名其妙的高亮 + 一句"你为什么会看到这个"的说明。
+     *
+     * ⚠️ `t === 'account'` 时**不清**：`gotoAccount()` 正是先置值、再调本函数。
+     * 若在这里无条件清掉，那条路永远走不到高亮 —— 一个静默失效的功能。
+     */
+    if (t !== 'account') accountFocus = null;
     render();
+  };
+
+  /**
+   * ## 「这里做不了，去账号页做」——**唯一的跳转出口**（2026-11-27，ADR 0046 §三）
+   *
+   * 现在唯一的调用点是画质 Tab 的「自动接管取流」开关（`tabs.ts` 的
+   * `navigateInstead`）：没有可用取流账号时，开关**可点**，点了不翻转值、
+   * 只调这里。
+   *
+   * ### 为什么不是「灰掉 + 一句红字」
+   *
+   * 那是旧实现。用户实测的反馈是那句话没人读、那个控件被当成坏了。
+   * 而"去扫码"本来就是他唯一能做的一步 —— 让控件直接把他送过去，
+   * 步骤从"读一句解释 + 找到账号 Tab + 找到扫码按钮"降到"点一下"。
+   *
+   * ### 这不违反「不许只灰不说」（ADR 0046 §三 要论证的那一条）
+   *
+   * 「不许只灰不说」约束的是**灰**：控件不可用时必须解释。它**不约束**可点控件 ——
+   * 一个控件的点击结果本身就是它最好的说明。这里连"灰"都不存在了，
+   * 所以那条约束的适用前提也随之消失。**必须说的那句**（「状态读取失败，
+   * 暂时无法切换」）仍然在真故障时保留，一个字没删。
+   *
+   * @param reason 为什么送去 —— 决定账号页高亮哪个入口
+   */
+  const gotoAccount = (reason: AccountFocusReason): void => {
+    if (reason === 'proxy') accountFocus = 'login';
+    showTab('account');
   };
 
   render();

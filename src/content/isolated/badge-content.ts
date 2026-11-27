@@ -35,8 +35,18 @@
  */
 /** 角标要显示的内容 */
 export interface BadgeContent {
-  /** 是否处于接管状态（false 时角标整体隐藏） */
+  /** 是否显示 */
   visible: boolean;
+  /**
+   * 是否处于**未接管**态（2026-11-27，[ADR 0046](../../../docs/decisions/0046-guest-mode-quality-card-and-badge.md)）。
+   *
+   * 只驱动一件事：`badge.ts` 给根元素加 `.idle`，圆点从强调色换成**中性色**。
+   * 语义是"这个数字不是扩展换来的" —— 用颜色区分，不新增文案、不新增图标。
+   *
+   * ⚠️ 它**不**表示"角标不可信"。未接管态报的仍然是**真实高度**，
+   * 只是详情前缀多一句「未接管 · 」把来源说清楚。
+   */
+  idle: boolean;
   /** 主文案，如 "4K" / "1080P" / "已接管" */
   label: string;
   /** 附加徽章，如 ["60fps", "Hi-Res"] */
@@ -228,18 +238,57 @@ export function audioChip(family: string): string | null {
 /**
  * 生成角标内容。
  *
- * ## 决策规则
+ * ## 决策规则（2026-11-27 改，ADR 0046 §四）
  *
- * 1. **没在代理 → 不显示**。角标的意义是"我现在被接管了"，
- *    没接管时挂个角标只是干扰。
- * 2. **还没开始播 → 只说"已接管"**，不猜画质。
- *    此时写"4K"是作弊——用户会以为已经拿到了。
- * 3. **在播 → 说实际高度**，附加能确认的音视频特性。
+ * | 输入 | 显示？ | 主文案 | 详情 |
+ * | --- | --- | --- | --- |
+ * | 接管中（`proxying === true`） | ✅（沿用旧规则：没开播说「已接管」） | 现状 | 现状 |
+ * | 未接管 + **确实观测到高度** | ✅ | **真实高度短语** | 「未接管 · 」+ 现状正文 |
+ * | 未接管 + 从未观测到高度 | ❌ | —— | —— |
+ *
+ * ## 为什么角标不再"没接管就不显示"
+ *
+ * 旧的第一条判据是「没在代理 → 不显示」，因为角标的语义是"**我现在被接管了**"。
+ * 双账号降级之后这个语义**换了**：它现在是「**本页画质指示器**」——
+ * 回答"我正在看的这一帧是多少 P"，而那件事**与谁在取流无关**。
+ *
+ * ### ⚠️ 但"不显示"的那一档必须留着
+ *
+ * 用户之所以会看到"开了角标却没角标"，除了解析/时序问题，还有一类**正常**情形：
+ * 页面还没开始播（`<video>.videoHeight === 0` 且从没读到过非 0 值）。
+ * 那时报任何数字都是编的。所以判据从"没接管"换成
+ * **"从没观测到高度"** —— 这才是真正决定"有没有东西可说"的那一维。
+ *
+ * ## 不许越界的两条（原样保留）
+ *
+ * 1. 不说「已解锁」：那是能力声明，而角标只说当前画面
+ * 2. 不把"本视频提供 DV 轨"说成"正在看 DV"（见下面的三条件判定）
  */
 export function buildBadge(input: BadgeInput): BadgeContent {
-  if (!input.proxying) {
-    return { visible: false, label: '', chips: [], detail: '' };
+  /**
+   * 「有没有可说的东西」= 本次读到高度 **或** 上次读到过。
+   *
+   * ⚠️ 用 `||` 而不是只看 `playingHeight`：切画质瞬间 `videoHeight` 会归 0，
+   * 那时上一次的值仍然是**事实**（见下面「高度为 0 时的处理」）。
+   */
+  const observedHeight = input.playingHeight > 0 || (input.lastKnownHeight ?? 0) > 0;
+
+  /**
+   * 未接管态（ADR 0046）。`idle` 只影响圆点颜色，见 `BadgeContent.idle`。
+   */
+  const idle = !input.proxying;
+
+  if (idle && !observedHeight) {
+    return { visible: false, idle, label: '', chips: [], detail: '' };
   }
+
+  /**
+   * 详情前缀：**未接管时必须说清来源**。
+   *
+   * 只在这里拼一次 —— 散在三个 return 里拼，就会出现"有的分支忘了加"
+   * 那种最典型的漏改（而它只影响悬停态，肉眼很难发现）。
+   */
+  const withIdlePrefix = (detail: string): string => (idle ? `未接管 · ${detail}` : detail);
 
   const chips: string[] = [];
   // 只有明显高于常规帧率时才单独出徽章。
@@ -271,16 +320,23 @@ export function buildBadge(input: BadgeInput): BadgeContent {
     if (lastKnown > 0) {
       return {
         visible: true,
+        idle,
         label: heightLabel(lastKnown),
         chips,
-        detail: `画面正在切换（上次 ${String(lastKnown)}p）`,
+        detail: withIdlePrefix(`画面正在切换（上次 ${String(lastKnown)}p）`),
       };
     }
+    /**
+     * 走到这里必然是**接管中** —— 未接管且从未观测到高度的那一支
+     * 在函数开头就早退了（`idle && !observedHeight`）。
+     * 所以「已接管」这句话只可能出现在真正接管的时候，一个字不用改。
+     */
     return {
       visible: true,
+      idle,
       label: '已接管',
       chips: [],
-      detail: '等待播放器开始加载视频…',
+      detail: withIdlePrefix('等待播放器开始加载视频…'),
     };
   }
 
@@ -358,8 +414,13 @@ export function buildBadge(input: BadgeInput): BadgeContent {
 
   return {
     visible: true,
+    idle,
     label,
     chips,
-    detail: detailParts.join(' ｜ ') + dolbyNote,
+    /**
+     * ⚠️ 前缀加在**整串最前面**：详情是「未接管 · 当前画面 1080p ｜ 60fps …」。
+     * 放在中间或末尾会让它读起来像某一段的属性，而它描述的是**整条信息**的来源。
+     */
+    detail: withIdlePrefix(detailParts.join(' ｜ ') + dolbyNote),
   };
 }

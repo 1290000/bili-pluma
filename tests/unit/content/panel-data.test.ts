@@ -386,12 +386,28 @@ describe('buildPanelModel：主账号用实时值压过缓存（2026-11-16 真�
   });
 });
 
-describe('buildPanelModel：总开关关着时不画锁画质卡', () => {
-  it('★ 开关关着 → unlock 为 null（即使有 pageView）', () => {
+/**
+ * ## 总开关关着时：画质卡**照常渲染**，但报的是"本页事实"（2026-11-27，ADR 0046）
+ *
+ * 旧口径（本组原先守的东西）是「开关关着 → `unlock` 为 `null`，整块不画」。
+ * 那条裁决的依据是：关掉开关后卡里仍写「主账号基线未知（本页没有 SSR 数据）」，
+ * 而那时根本没在代理 —— 一行描述不存在事物的噪音。
+ *
+ * **观察对、结论错**：噪音的来源是"拿对比结论去回答一个没有对比的页面"，
+ * 修法应该是换掉标题与锚点，而不是把整块删掉。双账号降级之后，
+ * 「不登录」是正常用法 —— 整块不画会让用户看不到本页真实画质。
+ *
+ * 所以本组现在守两件事：
+ * 1. 关着时**仍然有**画质卡（`title === '未接管'`，`improved === false`）
+ * 2. 状态**读不到**时标题是「状态未知」，**不许**被当成"已接管"
+ *    （旧实现传 `snapshot?.proxy.enabled !== false`，把 `null` 当成了 `true`）
+ */
+describe('buildPanelModel：总开关关着时画质卡报"本页事实"', () => {
+  it('★★ 开关关着 → unlock **非 null**，标题「未接管」、improved=false', () => {
     /**
-     * 这条判据在 `summary-view.ts` 有完整的现场记录：
-     * 关掉总开关后仍显示「主账号基线未知（本页没有 SSR 数据）」是在描述一件不存在的事。
-     * 反例：把 `snapshot?.proxy.enabled !== false` 改成 `true` → 本条必红。
+     * 反例：把 `panel-data.ts` 的调用改回 `describeUnlock(pageView, false)`
+     * 的老形状（`describeUnlock` 里 `if (!proxyEnabled) return null`）
+     * → 本条必红（unlock 变回 null）。
      */
     const model = buildPanelModel({
       snapshot: snapshot({ proxy: { enabled: false, hasCredential: true, ruleCount: 0 } }),
@@ -403,9 +419,34 @@ describe('buildPanelModel：总开关关着时不画锁画质卡', () => {
       accountKnown: true,
       pageStateKind: 'ok',
     });
-    expect(model.quality.unlock).toBeNull();
+    expect(model.quality.unlock).not.toBeNull();
+    expect(model.quality.unlock?.title).toBe('未接管');
+    expect(model.quality.unlock?.improved).toBe(false);
     expect(model.quality.proxyEnabled).toBe(false);
     expect(model.quality.pill).toBe('已停用');
+  });
+
+  it('★★ 开关状态读不到（`proxy.enabled === null`）→ 标题「状态未知」，不是"已接管"', () => {
+    /**
+     * 这是旧实现最实实在在的**谎报源**：`snapshot?.proxy.enabled !== false`
+     * 把 `null`（读不到）和 `true`（开着）混成一个值，于是"不知道有没有在代理"
+     * 会被画成「已解锁 / 等待取流…」—— 一条没有证据的能力声明。
+     *
+     * 反例：把调用改回 `snapshot?.proxy.enabled !== false` → 本条必红
+     * （拿到的是「已解锁」而不是「状态未知」）。
+     */
+    const model = buildPanelModel({
+      snapshot: snapshot({ proxy: { enabled: null as never, hasCredential: true, ruleCount: 0 } }),
+      pageView: pageView(),
+      primary: PRIMARY,
+      clean: null,
+      playInfo: VIDEO_PAGE,
+      pageKind: 'play',
+      accountKnown: true,
+      pageStateKind: 'ok',
+    });
+    expect(model.quality.unlock?.title).toBe('状态未知');
+    expect(model.quality.unlock?.title).not.toBe('已解锁');
   });
 
   it('开关开着 + 播放页 → unlock 非 null', () => {

@@ -460,8 +460,18 @@ export const PANEL_CSS = `
 
 /* 主操作按钮：只换填充，**高度/圆角/字号完全沿用 「.acct-btn」**。
    不复用 「.primary-btn」 —— 它字号是 body、还带 「margin-top:2px」，
-   与 「.acct-btn」 并排会不等高、基线错开。 */
-.acct-btn.accent {
+   与 「.acct-btn」 并排会不等高、基线错开。
+
+   ## 为什么有两个名字（2026-11-27，ADR 0046）
+   - 「.acct-btn.accent」 —— 历史名，用在「关于」Tab 的「立即更新」
+   - 「.acct-btn.primary」 —— 语义名，用在「账号」Tab 未登录引导卡的「扫码登录取流账号」
+
+   两者**是同一条规则的两个选择器**，不是两份样式：写两份必然漂移
+   （改一处另一处不变，两个主按钮就长得不一样）。
+   ⚠️ 不要把它们合成一个名字再"顺手"改掉某一处调用点 —— 那会让
+   「主操作」这个语义只在一个 Tab 里成立。 */
+.acct-btn.accent,
+.acct-btn.primary {
   border-color: var(--pluma-accent);
   background: var(--pluma-accent);
   color: var(--pluma-surface);
@@ -469,7 +479,8 @@ export const PANEL_CSS = `
 
 /* 实心按钮的 hover 不能再叠 「.acct-btn:hover」 那层浅底（会出现"半蓝半灰"），
    改用轻微提亮 */
-.acct-btn.accent:hover:not(:disabled) {
+.acct-btn.accent:hover:not(:disabled),
+.acct-btn.primary:hover:not(:disabled) {
   background: var(--pluma-accent);
   filter: brightness(1.06);
 }
@@ -946,6 +957,45 @@ export const PANEL_CSS = `
 .sub-title {
   font-size: var(--pluma-font-body);
   font-weight: 600;
+}
+
+/* ── 未登录引导卡（2026-11-27，ADR 0046 §五）──
+   它取代了原来那句「还没有配置取流账号」的 pane-note。位置在账号卡**之上**：
+   用户还没登录时，「你能干什么 / 登录多什么」比"我有哪几个号"更该先知道。
+
+   ⚠️ 卡内按钮复用 「.acct-actions」（等宽两列），不新造一套并排规则 ——
+   面板里已经有一处相同的并排写法（账号卡 / 关于 Tab），第二份必然漂移。
+
+   ⚠️ 宽度基准是 **272**（.sheet 的 300 − 左右 padding 28），与 .sheet / .acct-actions
+   两处注释同一个数。这张卡左右各 10px 内边距，于是按钮区 252，两格各约 123（gap 6）；
+   .acct-btn 左右 padding 各 6，每格文案可用约 111 —— 最长那个按钮 9 字（11px ≈ 99），
+   余量约 12px。**不要**往这些文案里加字（加字会先挤断账号昵称，见 .acct-pill-row 的实测）。
+   2026-11-27 校正：这里原写"295（311 − 16）"，311 是 .acct-pill-row 那条真机实测记录的上下文，
+   不是本卡的基准。
+
+   ⚠️ 在本段里**不许写反引号**：它在一个模板字符串内部，Markdown 风格的类名反引号
+   会把 PANEL_CSS 提前闭合（本项目踩过四次）。类名直接写（.sheet / .acct-btn）。 */
+.acct-intro {
+  padding: 8px 10px;
+  border: 0.5px solid var(--pluma-line);
+  border-radius: var(--pluma-radius-card);
+  background: var(--pluma-card);
+}
+
+.acct-intro-title {
+  margin: 0 0 2px;
+  color: var(--pluma-text);
+  font-size: var(--pluma-font-body);
+  font-weight: var(--pluma-font-weight-strong);
+}
+
+/* 说明文字用 muted + caption：它是**条件说明**，不是标题 ——
+   与卡片副标题同一档，避免它比账号昵称还抢眼。 */
+.acct-intro-text {
+  margin: 0 0 6px;
+  color: var(--pluma-text-muted);
+  font-size: var(--pluma-font-caption);
+  line-height: var(--pluma-line-height-meta);
 }
 
 /* ── 账号卡（2026-11-16 改版：A 平 / B 浮，不再用"灰底 vs 蓝底"）──

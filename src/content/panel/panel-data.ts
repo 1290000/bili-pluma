@@ -140,8 +140,11 @@ export interface QualityView {
   /**
    * 解锁画质卡。**`null` 时整块不渲染**。
    *
-   * 三种 `null` 来源：非播放页 / 总开关关着 / 取流数据还没到
-   * （后者由 `describeUnlock()` 返回「等待取流…」而不是 null，所以实际只有前两种）。
+   * `null` 现在**只有一种来源**：非播放页（或 `view` 为 null，见下面的占位）。
+   *
+   * ⚠️ 2026-11-27（ADR 0046）：曾有两种，第二种是"总开关关着"。**已废除** ——
+   * 开关关着时 `describeUnlock()` 改为返回「未接管」视图（报本页事实）。
+   * 判据仍然只在 `summary-view.ts` 一处，本字段只是透传。
    */
   unlock: UnlockSummary | null;
   /** 总开关开着吗。`null` = 读不到 `proxy/status`（此时开关显示为不可操作） */
@@ -524,12 +527,21 @@ export function buildQualityView(input: {
    * 那是"通道不通"，摆一个"等待中"等于骗用户继续等。
    *
    * ⚠️ 占位的标题/锚点都取自 `describeUnlock` 已有的语义，**不新造文案**。
+   *
+   * ## ⚠️ 2026-11-27（ADR 0046）：这个占位**只在通道断了时**出现
+   *
+   * `unlock === null` 现在只有一种成因（`view === null`）。总开关关着已经
+   * **不再**产出 `null` —— 那时 `describeUnlock()` 返回「未接管」，
+   * 它自己就会画出卡片，于是根本走不到这里。
+   *
+   * **不要**在这里补一条"开关关着就不摆占位"的判据：那等于把
+   * `describeUnlock()` 的判据复制到第二个地方（ADR 0046 §五 明令禁止）。
    */
   const unlockForPage =
     unlock ??
     (pageStateKind === 'not-ready'
       ? {
-          // 与 describeUnlock 的 `!playback` 分支同一句话（02-ui-spec §2.3 六种标题之一）
+          // 与 describeUnlock 的 `!playback` 分支同一句话（02-ui-spec §2.3 的标题表之一）
           title: '等待取流…',
           badges: [],
           anchor: '主账号基线未知',
@@ -696,14 +708,22 @@ export function buildPanelModel(input: {
   const view = snapshot ? describePopup(snapshot) : null;
 
   /**
-   * ⚠️ `describeUnlock()` 的第二个参数是"开关是否开着"，**默认 `true`**。
+   * ⚠️ `describeUnlock()` 的第二个参数是**三态**（`true` / `false` / `null`），
+   * 缺省 `true`。判据全部在 `summary-view.ts` 那一处（ADR 0046），本文件只透传。
    *
-   * 这里必须显式传 `snapshot?.proxy.enabled !== false`：
-   * 不传的话，用户关掉总开关后画质卡仍然会渲染
-   * 「主账号基线未知（本页没有 SSR 数据）」—— 而那时根本没在代理，
-   * 那行字描述的是一个不存在的东西。这条在 `summary-view.ts` 里有完整的现场记录。
+   * ## 这里曾经传 `snapshot?.proxy.enabled !== false`（2026-11-27 修）
+   *
+   * `!== false` 把 `proxyEnabled === null`（状态读不到）**当成了"已接管"** ——
+   * 于是一个读不到状态的快照会画出「已解锁 / 等待取流…」这种**能力声明**，
+   * 而那时到底有没有在代理根本不知道。这是一条**谎报源**，不只是不精确：
+   * 用户看到的"已解锁"可能是"其实没接管"。
+   *
+   * 现在原样透传三态：`snapshot ? snapshot.proxy.enabled : null`。
+   * `snapshot === null`（连 `proxy/status` 都没拿到）也落 `null` → 「状态未知」。
+   *
+   * 详版理由见 `summary-view.ts` 的 `describeUnlock()` 与 ADR 0046。
    */
-  const unlock = describeUnlock(pageView, snapshot?.proxy.enabled !== false);
+  const unlock = describeUnlock(pageView, snapshot ? snapshot.proxy.enabled : null);
 
   /**
    * BV 四态。**只在这一处调用** `buildBvState()` —— 判据集中在那个纯函数里，

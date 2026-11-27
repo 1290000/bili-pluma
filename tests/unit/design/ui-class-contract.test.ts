@@ -127,6 +127,16 @@ const CONTRACT: Record<string, readonly string[]> = {
     'acct-actions',
     'acct-btn',
     'acct-result',
+    /**
+     * 2026-11-27（ADR 0046 §五）：未登录引导卡。
+     *
+     * 它取代了原来那句「还没有配置取流账号」 —— 三个类都是当轮新加的，
+     * 登记在这里让"改 DOM 漏 CSS"或"改 CSS 漏 DOM"在 CI 当场红。
+     * 卡内按钮**没有新类**：复用 `.acct-actions` / `.acct-btn`（等宽两列已有规则）。
+     */
+    'acct-intro',
+    'acct-intro-title',
+    'acct-intro-text',
   ],
   关于: [
     'about-meta',
@@ -280,6 +290,15 @@ const COMPOUND = [
   '.switch.busy',
   '.row.dim',
   '.acct-btn.accent',
+  /**
+   * 2026-11-27（ADR 0046 §五）：未登录引导卡的主按钮。
+   *
+   * 它与 `.acct-btn.accent` **共用一条规则**（两个选择器、一份声明）：
+   * 一个是历史名（关于 Tab 的「立即更新」），一个是语义名（账号 Tab 的扫码）。
+   * 登记在这里是为了让"把两个选择器拆开、只改其中一个"当场红 ——
+   * 那会让两个 Tab 的主按钮长得不一样。
+   */
+  '.acct-btn.primary',
   '.acct-btn.danger',
   /**
    * 2026-11-20（UI 审计）：次要按钮的视觉降级。

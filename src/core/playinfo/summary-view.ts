@@ -341,44 +341,123 @@ function anchorText(view: PageTracksView): string {
 }
 
 /**
+ * ## 未接管态的四个常量（2026-11-27，[ADR 0046](../../../docs/decisions/0046-guest-mode-quality-card-and-badge.md)）
+ *
+ * 这一段替换掉 2026-10-29 那条「开关关着就整块不画」的裁决。新裁决的依据是：
+ * **双账号已降级成「扩展的功能之一」**，不登录扩展账号的用户也必须看到
+ * 本页的真实画质 —— 画质卡从此报**本页事实**，而不是报"代理成果"。
+ *
+ * | 输入 | 标题 | 锚点 |
+ * | --- | --- | --- |
+ * | `proxyEnabled === true` | 完全保持现状（已解锁 / 已取得 / 等待取流…） | 现状 |
+ * | `proxyEnabled === false` | 「未接管」 | 「浏览器当前账号提供」 |
+ * | `proxyEnabled === null` | 「状态未知」 | 同上 |
+ *
+ * ⚠️ **未接管态一个「已解锁 / 已取得」都不许出现** —— 那是能力声明，
+ * 没有代理就没有"因为这个插件才有"的证据。
+ */
+export const GUEST_TITLE_NOT_PROXIED = '未接管';
+
+/** 总开关状态读不到（`proxyEnabled === null`）。**与"未接管"性质不同**，不许合并 */
+export const GUEST_TITLE_UNKNOWN = '状态未知';
+
+/**
+ * 未接管态的锚点：**只写来源**，与 `PGC_ANCHOR` 同一手法（不解释、不劝登录）。
+ *
+ * 用户此刻看到的画面确实是浏览器当前账号给的，这就是全部事实。
+ */
+export const GUEST_ANCHOR = '浏览器当前账号提供';
+
+/**
+ * 本页**完全没有画质数据**时的锚点。
+ *
+ * ## 为什么不是「等待本页取流数据」
+ *
+ * 活动页（`/festival/`）不装 XHR / fetch 响应观察钩子
+ * （`main-world.js:1575` 那段注释写明了：只有活动页自己的 `createPlayer` 探针），
+ * 所以 `capturePlayurlJson()` 在活动页**从不执行** → `pageState.playback` 恒 null。
+ *
+ * 也就是说"没有数据"在活动页上是**结构性必然**，不是"还没到"。
+ * 写「等待…」会让用户等一个永远不会来的东西 —— 而卡片本身照常渲染（见 ADR 0046 §四）。
+ */
+export const GUEST_NO_DATA_ANCHOR = '本页画质未知';
+
+/**
+ * 未接管态（`proxyEnabled !== true`）的视图。
+ *
+ * ## 判据只有一处：本函数由 `describeUnlock()` 独家调用
+ *
+ * 调用点**不许**另写"开关关着就不画"或"没登录就说未配置"之类的判据 ——
+ * 那正是 2026-11-12 那批「界面自相矛盾」缺陷的成因（一处判据两处实现）。
+ *
+ * ## 徽章照实报，但 PGC 过滤**同样适用**
+ *
+ * 未接管时徽章来自**页面自己那次 playurl**（没有任何东西被替换）。
+ * 番剧页仍然要滤掉试看就能看的档位：那个判据描述的是"这条流有没有额外价值"，
+ * 与"谁在取流"无关（见 `PGC_HIDDEN_BADGES`）。
+ *
+ * @param view 当前页数据（**已保证非 null**）
+ * @param proxyEnabled `false` = 用户关了开关；`null` = 状态读不到
+ */
+function guestSummary(view: PageTracksView, proxyEnabled: boolean | null): UnlockSummary {
+  const playback = view.playback?.capability ?? null;
+  const observed = unlockedBadges(playback);
+  const badges = isVideoPage(view.pageKey)
+    ? observed
+    : observed.filter((b) => !PGC_HIDDEN_BADGES.has(b));
+
+  return {
+    title: proxyEnabled === false ? GUEST_TITLE_NOT_PROXIED : GUEST_TITLE_UNKNOWN,
+    badges,
+    /**
+     * ⚠️ **没有画面数据时不能写「浏览器当前账号提供」** ——
+     * 那是一句归因，而此刻我们连"谁提供的"都没观测到。
+     * 活动页正是这种情况（见 `GUEST_NO_DATA_ANCHOR`）。
+     */
+    anchor: playback ? GUEST_ANCHOR : GUEST_NO_DATA_ANCHOR,
+    improved: false,
+  };
+}
+
+/**
  * 生成 §2.3 的视图。
  *
  * @param view content 报来的当前页数据；`null` 表示不是视频页 / 还没报到
- * @param proxyEnabled 总开关是否开着。**`false` 时返回 `null`，整块画质区不渲染**
- *   （2026-10-29 用户要求，见下面那段注释）
- * @returns `null` 时 popup 不渲染画质卡
+ * @param proxyEnabled 总开关状态。**三态**：`true` 接管中 / `false` 未接管 /
+ *   `null` 状态读不到（[ADR 0046](../../../docs/decisions/0046-guest-mode-quality-card-and-badge.md)）
+ * @returns `null` 只在 `view === null`（通道断了 / 非播放页）时返回
  */
 export function describeUnlock(
   view: PageTracksView | null,
-  proxyEnabled = true,
+  proxyEnabled: boolean | null = true,
 ): UnlockSummary | null {
   if (!view) return null;
 
   /**
-   * ## 关掉总开关后，这条整块不显示（2026-10-29 用户要求）
+   * ## 2026-11-27：**推翻** 2026-10-29 的「开关关着一律返回 null」
    *
-   * 原来的问题是：开关关了以后 popup 仍然显示
-   * 「主账号基线未知（本页没有 SSR 数据）· 1080P」——
-   * 而那时**根本没有在代理**，这行字描述的是一个不存在的东西。
-   * 它既不是画质对比，也不是错误，纯粹是噪音。
+   * 旧裁决（原文在旧版 `describeUnlock()` 的函数体里，现已删除）的理由是：
+   * 开关关了以后画质区仍显示
+   * 「主账号基线未知 · 1080P」，而那行字描述的是一个不存在的对比 —— 一条噪音。
    *
-   * 用户的原话是要求"直接去掉，不要显示画质对比区"。
+   * 那个观察**是对的**，结论**是错的**：噪音的来源是「拿"对比结论"去回答
+   * 一个没有对比的页面」，不是"这张卡不该存在"。所以修法应该是
+   * **换掉标题与锚点**（报本页事实），而不是把整块删掉。
    *
-   * ## ⚠️ 为什么返回 `null` 而不是调一个新的"空视图"
+   * ### 为什么必须改（双账号降级之后）
    *
-   * `null` 在本函数里原来只表示"不是播放页"。现在多一个含义"开关关着"。
-   * **两者在 UI 上的处理相同**（都不渲染画质卡），所以不需要区分 ——
-   * popup 只需要知道"画这张卡吗"。
+   * `docs/decisions/0034-dual-account-demoted-from-headline.md` 之后，
+   * 不登录扩展账号是**正常用法**，不是"没配置好"。整块不画会带来两个后果：
    *
-   * 但**它们不该共用一句话**。原来非播放页会显示「打开任意视频页查看效果」，
-   * 那是给"你在首页"用的提示。开关关着时**什么都不能显示**：
-   * 用户刚亲手关的开关，再弹一句"去视频页看看"是在装傻。
-   * 所以调用方（`popup/main.tsx`）**不再根据 `null` 反推文案**，
-   * 而是：非播放页根本进不到这里（它先判 `page.kind`）→ 什么都不渲染。
+   * 1. 用户看不出本页到底在播多少 P —— 而那正是这个扩展最先要回答的问题；
+   * 2. 面板因此显得"没登录就什么都不能用"，与「其余功能照常好用」直接冲突。
    *
-   * 判据传参而不是在这里读存储：`core/` 不许碰 `chrome.*`（AGENTS §5.2）。
+   * ### `null` 的语义现在**只剩一种**
+   *
+   * "不是播放页 / 通道断了"。`popup` 与面板都不再需要根据 `null` 反推文案 ——
+   * 那种"用同一个返回值表达两件事"的写法，正是旧裁决留下的债。
    */
-  if (!proxyEnabled) return null;
+  if (proxyEnabled !== true) return guestSummary(view, proxyEnabled);
 
   const playback = view.playback?.capability ?? null;
   const anchor = anchorText(view);

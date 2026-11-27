@@ -774,26 +774,28 @@ describe('topQualityIds 扩容后的徽章数量', () => {
 });
 
 /**
- * 问题 5：关掉总开关后，画质区整块不显示。
+ * ## 未接管 / 状态未知（2026-11-27，[ADR 0046](../../../../docs/decisions/0046-guest-mode-quality-card-and-badge.md)）
  *
- * ## 原来的症状
+ * ### 这一组**推翻了** 2026-10-29 的「开关关着一律返回 null」
  *
- * 关掉开关 → popup 仍显示「主账号基线未知（本页没有 SSR 数据）· 1080P」。
- * 那时**根本没在代理**，这行字描述的是一个不存在的东西 ——
- * 既不是对比、也不是错误，纯粹是噪音。用户要求"直接去掉"。
+ * 旧症状是真的：关掉开关后画质区仍写「主账号基线未知（本页没有 SSR 数据）」，
+ * 而那时根本没在代理 —— 一行描述不存在事物的噪音。
  *
- * ## 为什么用 `null` 而不是新加一个"空视图"类型
+ * 但旧的结论（整块不画）**过头了**。双账号降级之后"不登录扩展账号"是正常用法，
+ * 整块不画会让用户看不到本页真实画质 —— 而那是这个扩展最先要回答的问题。
  *
- * `null` 原来只表示"不是播放页"。现在多一个含义"开关关着"。
- * 两者在 UI 上的处理**相同**（都不渲染画质卡），所以不需要区分 ——
- * popup 只需要知道"画这张卡吗"。
+ * 正确修法是**换掉标题与锚点**（报本页事实）：
  *
- * 但**不能共用同一句提示文案**：非播放页是「打开视频页可见」（那句在这里成立），
- * 开关关着是**什么都不显示**（用户刚亲手关的，再说"去视频页看看"是装傻）。
- * 所以 `popup/main.tsx` 不再根据 `null` 反推文案，而是两层判断分开写。
+ * | 输入 | 标题 | 徽章 | 锚点 | improved |
+ * | --- | --- | --- | --- | --- |
+ * | `true` | 完全保持现状 | 现状 | 现状 | 现状 |
+ * | `false` | 未接管 | `unlockedBadges(playback)`，无则 `[]` | 浏览器当前账号提供 | `false` |
+ * | `null` | 状态未知 | 同上 | 同上 | `false` |
+ *
+ * ⚠️ **未接管态一个「已解锁 / 已取得」都不许出现**（能力声明需要代理证据）。
  */
-describe('describeUnlock：总开关关着时不产出视图（问题 5）', () => {
-  /** 一份完整的视频页数据，用来证明"数据齐了也不显示" */
+describe('describeUnlock：未接管 / 状态未知（ADR 0046）', () => {
+  /** 一份完整的视频页数据：两侧能比、且播放账号更强 */
   const PLAY_VIEW = view({
     pageKey: 'BV1jt421t7XH',
     primary: {
@@ -815,26 +817,173 @@ describe('describeUnlock：总开关关着时不产出视图（问题 5）', () 
     },
   });
 
-  it('proxyEnabled=false → 返回 null（数据齐全也不显示）', () => {
-    expect(describeUnlock(PLAY_VIEW, false)).toBeNull();
+  /** PGC 页：无主账号基线、diff 恒 null，徽章要过滤试看就能看的档位 */
+  const PGC_VIEW: PageTracksView = {
+    pageKey: 'ep:341208',
+    p: 1,
+    updatedAt: 0,
+    primary: {
+      usable: false,
+      reason: 'client-written',
+      capability: null,
+      user: null,
+      mid: null,
+      loggedIn: 'yes',
+    },
+    playback: {
+      capability: cap({
+        maxHeight: 1080,
+        maxFrameRateAtTopHeight: 24,
+        hasHiRes: false,
+        topQualityIds: [125, 112, 80, 64, 32, 16],
+      }),
+    },
+    diff: null,
+  };
+
+  describe('视频页', () => {
+    it('★ false → 标题「未接管」、徽章照实报、锚点写来源、improved=false', () => {
+      const r = describeUnlock(PLAY_VIEW, false);
+      expect(r).not.toBeNull();
+      expect(r?.title).toBe('未接管');
+      expect(r?.badges).toEqual(['4K', '60fps', 'Hi-Res']);
+      expect(r?.anchor).toBe('浏览器当前账号提供');
+      expect(r?.improved).toBe(false);
+    });
+
+    it('★ null → 标题「状态未知」（与"未接管"**不同**：那是读不到，不是关着）', () => {
+      const r = describeUnlock(PLAY_VIEW, null);
+      expect(r?.title).toBe('状态未知');
+      expect(r?.anchor).toBe('浏览器当前账号提供');
+      expect(r?.improved).toBe(false);
+    });
+
+    it('★ 三态标题两两不同（不许把 null 混进 true 或 false）', () => {
+      const t = (v: boolean | null) => describeUnlock(PLAY_VIEW, v)?.title;
+      expect(new Set([t(true), t(false), t(null)]).size).toBe(3);
+    });
+
+    it('★★★ 未接管态**绝不出现**「已解锁 / 已取得」（不许谎报）', () => {
+      /**
+       * 反例：把 guest 分支的 `title` 写回 `已解锁`（或让它落到旧的 diff 分支）
+       * → 本条必红。
+       *
+       * ⚠️ 断言两态（false / null）、且把**整份输出**拼起来查 ——
+       * 只查 `title` 会漏掉"锚点或徽章里冒出来的已取得"。
+       */
+      for (const enabled of [false, null] as const) {
+        const r = describeUnlock(PLAY_VIEW, enabled);
+        /**
+         * ⚠️ **必须先断言非 null**：`r` 为 null 时下面那个拼接串是 `'||'`，
+         * 它当然不含「已解锁」—— 断言会**空过**。
+         * （第一版就是这样，做反例时把 guest 分支改成 `return null` 之后
+         * 这一条**没红**，因为它测的是"一个不存在的对象上没有那句话"。）
+         */
+        expect(r, `proxyEnabled=${String(enabled)} 时不该返回 null（卡片要照常画）`).not.toBeNull();
+        const all = `${r?.title ?? ''}|${r?.anchor ?? ''}|${(r?.badges ?? []).join(',')}`;
+        expect(all, `proxyEnabled=${String(enabled)} 时出现了能力声明`).not.toContain('已解锁');
+        expect(all).not.toContain('已取得');
+      }
+    });
+
+    it('true → 完全保持现状（对照组，证明上面三条不是恒真）', () => {
+      const r = describeUnlock(PLAY_VIEW, true);
+      expect(r?.title).toBe('已解锁');
+      expect(r?.improved).toBe(true);
+      expect(r?.anchor).toBe('主账号最高 1080P');
+    });
   });
 
-  it('proxyEnabled=true → 正常出视图（对照，证明不是永久 null）', () => {
-    const r = describeUnlock(PLAY_VIEW, true);
-    expect(r).not.toBeNull();
-    expect(r?.improved).toBe(true);
+  describe('PGC 页（番剧 / 国创 / 电影）', () => {
+    it('★ false → 标题「未接管」，徽章照实报', () => {
+      const r = describeUnlock(PGC_VIEW, false);
+      expect(r?.title).toBe('未接管');
+      expect(r?.badges).toEqual(['HDR', '1080P+']);
+      expect(r?.anchor).toBe('浏览器当前账号提供');
+    });
+
+    /**
+     * ## ⚠️ 上面那条**测不到** PGC 过滤（2026-11-27 反例验证发现）
+     *
+     * 第一版只用 `[125,112,80,64,32,16]` 当徽章来源。可是 `80`(1080P) 早在
+     * 2026-10-29 就从 `BADGE_QUALITY_NAMES` 删掉了 —— `unlockedBadges()` **本来就不会**
+     * 产出 `1080P`。于是"加不加 `PGC_HIDDEN_BADGES` 过滤"在这一组上结果完全相同：
+     * 把过滤整段删掉，这条用例照样绿。
+     *
+     * 这正是 ADR 0045 §3.3 记的那类事故：**对照组没覆盖被测条件能命中的那一维**。
+     *
+     * ### 过滤真正会命中的路径：**退回高度标签**
+     *
+     * `qualityLabels()` 在"一个可用 qid 都没有"时退回 `heightLabel(maxHeight)`，
+     * 而它产出的正是 `1080P / 720P / …` —— 也就是 `PGC_HIDDEN_BADGES` 里的那几档。
+     * 那是**真实存在**的形态：老数据、解析失败的响应、只有低档的限免集。
+     */
+    const PGC_HEIGHT_FALLBACK: PageTracksView = {
+      ...PGC_VIEW,
+      playback: {
+        capability: cap({
+          maxHeight: 1080,
+          maxFrameRateAtTopHeight: 24,
+          hasHiRes: false,
+          /** 空 id 清单 = 只能按高度猜（`qualityLabels` 的兜底分支） */
+          topQualityIds: [],
+        }),
+      },
+    };
+
+    it('★★★ false → PGC 的**高度兜底**徽章同样被过滤掉（这条才承重）', () => {
+      /**
+       * `unlockedBadges()` 会给出 `['1080P']`，而番剧页试看本来就能看 1080P，
+       * 所以未接管态必须把它滤掉。
+       *
+       * 反例：把 guest 分支里的 `filter((b) => !PGC_HIDDEN_BADGES.has(b))` 删掉
+       * （直接 `badges: observed`）→ 本条必红（得到 `['1080P']`）。
+       */
+      const r = describeUnlock(PGC_HEIGHT_FALLBACK, false);
+      expect(r?.badges).toEqual([]);
+    });
+
+    it('★★★ 对照：同一份数据在**视频页**不过滤（证明上面那条不是恒真）', () => {
+      /**
+       * 对照组必须覆盖"过滤条件能命中的那一维" —— 视频页与番剧页的唯一差别
+       * 就是 `pageKey`，而 `1080P` 在视频页是有意义的对比锚点。
+       */
+      const r = describeUnlock({ ...PGC_HEIGHT_FALLBACK, pageKey: 'BV1jt421t7XH' }, false);
+      expect(r?.badges).toEqual(['1080P']);
+    });
+
+    it('★ null → 标题「状态未知」，徽章同样过滤', () => {
+      const r = describeUnlock(PGC_VIEW, null);
+      expect(r?.title).toBe('状态未知');
+      expect(r?.badges).not.toContain('1080P');
+    });
+
+    it('★★★ 未接管态绝不说「已取得 X」（PGC 的那套话术也不许用）', () => {
+      for (const enabled of [false, null] as const) {
+        const r = describeUnlock(PGC_VIEW, enabled);
+        expect(r?.title).not.toContain('已取得');
+      }
+    });
+
+    it('true → 仍是「已取得 HDR」（对照组）', () => {
+      expect(describeUnlock(PGC_VIEW, true)?.title).toBe('已取得 HDR');
+    });
   });
 
-  it('不传第二个参数时默认 true（向后兼容，老调用点行为不变）', () => {
-    expect(describeUnlock(PLAY_VIEW)).toEqual(describeUnlock(PLAY_VIEW, true));
-  });
-
-  it('proxyEnabled=false 时，连「主账号基线未知」那句也不产出（问题 5 的原症状）', () => {
-    /** 构造"没有 SSR 数据"的情形 —— 正是用户报的那一条 */
-    const noSsr = view({
-      // 必须是**视频页**：PGC 页的锚点固定是「播放账号提供」，
-      // 「主账号基线未知」那句只在视频页出现（见 anchorText 的 isVideoPage 分支）
+  /**
+   * ## 活动页例外（实测结论，**不是疏漏**）
+   *
+   * `main-world.js:1575` 写明活动页不装 XHR/fetch 响应观察钩子 →
+   * `capturePlayurlJson()` 从不执行 → 活动页未接管时 `playback` 恒 null。
+   *
+   * 所以"没有数据"在活动页上是**结构性必然**，不是"还没到"。
+   * 锚点必须写「本页画质未知」，**不许**写「等待本页取流数据」。
+   */
+  describe('未接管 + 本页没有画质数据（活动页的结构性必然）', () => {
+    const NO_DATA: PageTracksView = {
       pageKey: 'BV1jt421t7XH',
+      p: 1,
+      updatedAt: 0,
       primary: {
         usable: false,
         reason: 'absent',
@@ -845,11 +994,38 @@ describe('describeUnlock：总开关关着时不产出视图（问题 5）', () 
       },
       playback: null,
       diff: null,
+    };
+
+    it('★★ false + 无数据 → 锚点「本页画质未知」，徽章为空，卡片照常返回', () => {
+      const r = describeUnlock(NO_DATA, false);
+      expect(r, '卡片本身必须照常渲染').not.toBeNull();
+      expect(r?.anchor).toBe('本页画质未知');
+      expect(r?.badges).toEqual([]);
+      expect(r?.title).toBe('未接管');
     });
-    // 开关开着时锚点直说"这页不提供对比"，不提 SSR 实现细节（活动页基线不可补，见 REPORT-baseline.md）
-    expect(describeUnlock(noSsr, true)?.anchor).toContain('本页不提供主账号画质对比');
-    // 关着时整块不产出
-    expect(describeUnlock(noSsr, false)).toBeNull();
+
+    it('★★ 不许写「等待本页取流数据」那种"等一个不会来的东西"的说法', () => {
+      const r = describeUnlock(NO_DATA, false);
+      expect(r?.anchor).not.toContain('等待');
+      // 「等待取流…」是"通道在、数据还没到"的占位，未接管 + 无数据时语义完全不同
+      expect(r?.title).not.toBe('等待取流…');
+    });
+
+    it('★ null + 无数据 → 也是「本页画质未知」（不编一个来源归因）', () => {
+      const r = describeUnlock(NO_DATA, null);
+      expect(r?.anchor).toBe('本页画质未知');
+      expect(r?.title).toBe('状态未知');
+    });
+  });
+
+  it('★ `view === null` 时仍返回 null（通道断了，不画）—— 三态都一样', () => {
+    for (const enabled of [true, false, null] as const) {
+      expect(describeUnlock(null, enabled), `proxyEnabled=${String(enabled)}`).toBeNull();
+    }
+  });
+
+  it('不传第二个参数时默认 true（向后兼容，老调用点行为不变）', () => {
+    expect(describeUnlock(PLAY_VIEW)).toEqual(describeUnlock(PLAY_VIEW, true));
   });
 });
 

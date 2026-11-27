@@ -122,7 +122,21 @@ export async function handleProxySet(enabled: boolean): Promise<ResponseMsg> {
     // 开启需要凭据。没有就明确报错，不要假装成功
     const credential = await readPersistedCredential();
     if (!credential) {
-      return { type: 'proxy/set:err', detail: '还没有配置取流账号' };
+      /**
+       * ## 措辞 2026-11-27 改（ADR 0046 §三）
+       *
+       * 旧文案是「还没有配置取流账号」—— 它属于用户要求消灭的那套"催登录"措辞：
+       * 只陈述"你没有"，既不说下一步在哪，也没说明"不登录其实也能用"。
+       *
+       * 现在这句话**明确给出落点**（「账号」Tab 的扫码入口），与面板那条
+       * `gotoAccount('proxy')` 的跳转是同一个目的地 —— 两条路说同一件事、指同一个地方。
+       *
+       * ⚠️ 它仍然只在这一条路径上说：`enabled === false`（关闭）永远不需要凭据。
+       */
+      return {
+        type: 'proxy/set:err',
+        detail: '尚未配置取流账号，请在「账号」Tab 扫码登录后再试',
+      };
     }
 
     const cookie = serializeCookie({

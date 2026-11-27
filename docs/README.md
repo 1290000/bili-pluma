@@ -109,6 +109,7 @@
 | [0043](./decisions/0043-diagnostics-redesign-and-log-export-v2.md) | **诊断页改为概览卡 + 分组 + 二级日志页，导出升级 v2**：三态 fail-closed、日志 500 条按实例分 key 合并、schema=2 白名单导出与统一时间线；写入点扩充与 PII 脱敏一并收口；明确不处理页面侧 `postMessage('*')` 既有暴露面 |
 | [0044](./decisions/0044-pgc-early-not-truncated-filter.md) | **PGC 换集「未截断」出口补上 PCDN 过滤（条件重建）**：该出口此前结构性漏过滤（真机 8/8 次 `闸门=通 过滤=没跑`）。只补 `filterDashOf()` 是死代码（`vi` 是 `JSON.parse(t)` 的副本，返回 `null` 时调用方用原文），所以**真改了候选才重序列化**，`changed === false` 时输出与输入逐字节相同。不新增授权，补的是 ADR 0038「生效点」表缺的一行 |
 | [0045](./decisions/0045-diagnostic-overview-pgc-accounting.md) | **诊断概览在番剧页的两个假信号**：① 主账号基线在 `pgc`/`festival` 上「拿不到」是**整类**结构性现象（`absent` / `unparsable` / `client-written` 三种，后两种由 2026-11-27 真机 `ss:28747` 修正），此前只认活动页 `absent`，番剧页凭空多「异常」（ADR 0024 明文「不做」）；② 净化格观测的其实是**没启动的功能** —— `content-home.content.ts:93` 的 `kind === 'other'` 早退让 `applyAdClean()` / `installAdObserver()` 都没跑，`candidates: 0` 不是「本页没广告位」。中性行改标 `informational`，否则它会以「未知」形式换个位置出现。不新增授权，`adCleanBucket()` 一字未改 |
+| [0046](./decisions/0046-guest-mode-quality-card-and-badge.md) | **不登录扩展账号时照样能用（推翻 2026-10-29「开关关着不显示画质对比区」）**：① 画质卡常驻，`describeUnlock()` 的 `proxyEnabled` 扩成三态 —— 关着说「未接管」、读不到说「状态未知」，徽章报本页真实档位（PGC 过滤照旧），锚点「浏览器当前账号提供」（活动页无数据时「本页画质未知」），未接管态**绝不出现**「已解锁 / 已取得」；② 删掉三句常驻红字，「自动接管取流」开关在没有账号时**可点、值不翻转、跳「账号」Tab**（真故障「状态读取失败」仍禁用 + 说明）；③ 角标从「接管标记」改成「本页画质指示器」—— 没接管也画（只要确实观测到高度），圆点转中性色、详情前缀「未接管 · 」；④ 未登录账号页给引导卡（`page` 身份与 `unknown` 都不渲染）。不新增授权，不碰取流 / DNR / 白名单 |
 
 > ⚠️ **这张表必须与实际 `docs/decisions/` 对账** —— 2026-10-30 发现它漏了 0029/0030
 > （新增 ADR 时忘了登记）。现在由 `check-adr-index` 自动断言，漏登记会红。
@@ -192,9 +193,7 @@ Release 说明的措辞与结构看 [guides/release-notes-template.md](./guides/
 node scripts/check-docs.mjs
 ```
 
-死链 + 4 份主文档的章节连号（含重复编号检测）。
-
-**改了文档跑 `node scripts/verify.mjs --fast` 就够** —— 文档检查已在那条链里，不用单独跑。
+死链 + 4 份主文档的章节连号（含重复编号检测）。**改了文档跑 `node scripts/verify.mjs --fast` 就够** —— 文档检查已在那条链里，不用单独跑。
 
 **任何一项输出异常，先修完再交付。**
 
