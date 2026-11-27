@@ -11,6 +11,7 @@ import {
   isVideoInfoTruncated,
   maxVideoHeight,
   readCidFromSsr,
+  readBvidFromSsr,
   shouldPersistPgcCache,
   shouldWritePgcCache,
 } from '../../../src/content/isolated/pgc-cache-inject';
@@ -61,6 +62,68 @@ describe('readCidFromSsr', () => {
     expect(readCidFromSsr({ result: { arc: { cid: -1 } } })).toBeNull();
     expect(readCidFromSsr({ result: { arc: { cid: NaN } } })).toBeNull();
     expect(readCidFromSsr({ result: { arc: { cid: 'abc' } } })).toBeNull();
+  });
+});
+
+describe('readBvidFromSsr（2026-11-23，PLAN §3-D）', () => {
+  const SSR_WITH_BVID = {
+    code: 0,
+    result: {
+      arc: { cid: 281989571, bvid: 'BV1Xy4y1v7Mj' },
+      video_info: { timelength: 1440083 },
+    },
+  };
+
+  it('从 result.arc.bvid 取（首屏口径：__playinfo__ 本身）', () => {
+    expect(readBvidFromSsr(SSR_WITH_BVID)).toBe('BV1Xy4y1v7Mj');
+  });
+
+  it('外面包了一层 data 也认 —— 与 readCidFromSsr 同一个双形状容错', () => {
+    /**
+     * 这一点必须与 `readCidFromSsr()` **完全一致**：两个字段在同一个 `arc` 里，
+     * 两个函数各写一份容错，早晚在某次改动后分裂（那时 cid 读得到、bvid 读不到，
+     * 或者反过来）。这条断言就是钉那个一致性的。
+     */
+    expect(readBvidFromSsr({ data: SSR_WITH_BVID })).toBe('BV1Xy4y1v7Mj');
+  });
+
+  it('两种外壳对同一份数据给出**相同**的结果（与 readCidFromSsr 逐条对齐）', () => {
+    for (const shape of [SSR_WITH_BVID, { data: SSR_WITH_BVID }]) {
+      expect(readBvidFromSsr(shape)).toBe('BV1Xy4y1v7Mj');
+      expect(readCidFromSsr(shape)).toBe('281989571');
+    }
+  });
+
+  it('没有 bvid → null（不是空串 —— "没读到" ≠ "确定是空"）', () => {
+    expect(readBvidFromSsr({ result: { arc: { cid: 1 } } })).toBeNull();
+    expect(readBvidFromSsr({ result: {} })).toBeNull();
+    expect(readBvidFromSsr({ result: { arc: { bvid: '' } } })).toBeNull();
+  });
+
+  it('形状不对 → null', () => {
+    expect(readBvidFromSsr(null)).toBeNull();
+    expect(readBvidFromSsr('x')).toBeNull();
+    expect(readBvidFromSsr(123)).toBeNull();
+    expect(readBvidFromSsr({ result: null })).toBeNull();
+  });
+
+  it.each([
+    ['av 号', 'av12345'],
+    ['小写前缀', 'bv1Xy4y1v7Mj'],
+    ['带后缀空格', 'BV1Xy4y1v7Mj '],
+    ['前缀对但中间有非法字符', 'BV1Xy-4y1v7Mj'],
+    ['注入串', "BV1xx'><script>"],
+    ['空串', ''],
+  ])('非法 bvid（%s）→ null（全串校验，不用 startsWith）', (_label, bad) => {
+    /**
+     * 返回值会被**复制进剪贴板**（PLAN 1.3），所以边界必须全串匹配。
+     * `startsWith('BV')` 这类判断会放过 `BV1xx'><script>`。
+     */
+    expect(readBvidFromSsr({ result: { arc: { bvid: bad } } })).toBeNull();
+  });
+
+  it('bvid 不是字符串 → null（服务端不会给数字，但别信任形状）', () => {
+    expect(readBvidFromSsr({ result: { arc: { bvid: 123 } } })).toBeNull();
   });
 });
 

@@ -298,6 +298,7 @@ describe('★★★ 端到端：走完整面板（消息形状进、DOM 出）',
       pageKind: 'play',
       pageStateKind: 'ok',
       pageView: null,
+      bv: { kind: 'not-play-page' },
     };
   }
 

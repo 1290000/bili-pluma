@@ -30,6 +30,7 @@ import type {
   LogsMeta,
   TimelineEvent,
 } from '@shared/types/diagnostics';
+import type { PlayPageInfo } from '@shared/utils/video-page';
 
 import { isLogLevel, normalizeLogLevel, sourceGroupOf } from './log-level';
 import { computeOverview, summarizeLogs } from './overview';
@@ -173,6 +174,15 @@ export interface LogExportInput {
   now: number | Date;
   loading: LoadingExportLite;
   adClean?: AdCleanView | null;
+  /**
+   * 当前播放页类型（**只**来自 `parsePlayPage()`）。
+   *
+   * ⚠️ 必须与面板侧同源传参（`panel.ts` 的 `writeLogExport`）：净化档位
+   * （`adCleanBucket()`）在 `pgc` / `video` 页会把 `dead` 降成中性，
+   * 不传这个参数就会出现「面板概览说 0 个需处理、导出 summary 说 1 个」的漂移 ——
+   * 而导出文件是排查时**唯一能带走**的证据，它比面板更该准。
+   */
+  playPageKind?: PlayPageInfo['kind'] | null;
   trace: DiagTraceView | null;
   echo: string | null;
   /** 覆盖默认导出范围（二级日志页用；当前 v1 只导出全量） */
@@ -287,6 +297,11 @@ export function buildLogExport(src: LogExportInput): ExportLogV2 {
     src.logsMeta,
     { kind: loadingStatus },
     adClean === null ? undefined : adClean,
+    /**
+     * ⚠️ 必须同源传：不传的话播放页的 `dead` 会按旧口径记 warn，
+     * 于是「面板说 0 个需处理、导出说 1 个」—— 导出文件是排查时唯一能带走的证据。
+     */
+    src.playPageKind ?? null,
   );
   const counts: LogCounts = summarizeLogs(entries);
   const summary: ExportSummary = {

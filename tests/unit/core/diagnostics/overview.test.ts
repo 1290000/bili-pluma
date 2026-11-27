@@ -253,3 +253,205 @@ describe('★ 纯信息项不计入概览四档', () => {
     expect(old.unknown, '旧实现把 5 条纯信息算成未知').toBe(infoRows.length);
   });
 });
+
+/**
+ * 2026-11-23：净化卡在**播放页**误报「需处理」（用户截图「需处理 1」）。
+ *
+ * ## 症状与证据
+ *
+ * 真机日志（`pluma-log-20261121-043952.json`）里：
+ *
+ * ```
+ * configuration.adClean = { candidates:0, marked:0, containerMissing:false, verdict:"dead" }
+ * summary.factCounts    = { good:13, warn:1, bad:1, unknown:1 }
+ * ```
+ *
+ * 那个唯一的 `warn` 就是净化卡的 `dead`。而番剧播放页**本来就没有信息流广告位** ——
+ * 结构性必然被记成「需处理」，长期效果是教用户忽略这个颜色。
+ *
+ * 用户裁决（verbatim）：「改成不报警（中性）」。
+ *
+ * ## 三条纪律
+ *
+ * | # | 纪律 | 违反的后果 |
+ * | --- | --- | --- |
+ * | 1 | 只对 `pgc` / `video` 降级，非播放页维持 warn | 判据可能真的挂了的地方（首页信息流）被静默放过 |
+ * | 2 | 降成**中性（unknown）**，不是 `ok: true` | 「页面本来没广告位」被说成「净化正常工作」= 谎报，且与"选择器全挂"长得一样 |
+ * | 3 | `playPageKind` 只来自 `parsePlayPage()` | 从 pageKey 前缀猜 —— 活动页的 pageKey 也是 bvid，与视频页完全同形（`collect.ts:239` 记过） |
+ */
+describe('★★ 净化档位：播放页 dead 降为中性（用户裁决 2026-11-23）', () => {
+  /** 真机那条观测，逐字段照抄（避免"fixture 与现场不同"的假绿） */
+  const DEAD = { candidates: 0, marked: 0, containerMissing: false, verdict: 'dead' } as const;
+
+  it('★★ pgc / festival 页：净化器没启动 → 整格不计数（2026-11-23 用户第三轮裁决）', () => {
+    /**
+     * ## 为什么这两页**一格都不计**
+     *
+     * `entrypoints/content-home.content.ts` 的 `detectPage()` 只认 `home` / `video`，
+     * 番剧 `/bangumi/play/*` 与活动 `/festival/*` 都返回 `'other'`，而 `main()`
+     * 在 `kind === 'other'` 处**直接 return** —— `ensureAdStyle()` / `applyAdClean()` /
+     * `installAdObserver()` 一个都没跑。
+     *
+     * 所以那两页上的 `candidates: 0, marked: 0` 不是「本页没有广告位」，
+     * 而是「压根没观测」。上一轮把它们降成 `unknown` 仍然是在替一个没运行的功能
+     * 表态 —— 用户裁决：**整格不计数**，与 `adClean === undefined` 同一语义。
+     *
+     * 三态纪律不变：`unknown` 不是 `good`。这里"不计数"的意思是**不产指标**，
+     * 而不是把它算成正常。
+     */
+    for (const kind of ['pgc', 'festival'] as const) {
+      const out = computeOverview([], meta(true), { kind: 'ok' }, DEAD, kind);
+      expect(out.warn, `${kind} 页不该挂「需处理」`).toBe(0);
+      expect(out.unknown, `${kind} 页整格不计数（净化器没启动 ≠ 判不出）`).toBe(0);
+      // 「不计数」≠「正常」：good 里只有 logsMeta + loading，净化一格都没进
+      expect(out.good, '「没观测」不许被算成 good').toBe(2);
+      expect(out.severity).toBe('good');
+    }
+  });
+
+  it('★★ video 页：净化器**真启动了** → dead 仍落 unknown（与上面形成对照）', () => {
+    /**
+     * ## 这条是上面那条的对照组，也是"不要放宽过头"的护栏
+     *
+     * `/video/*` 是 `detectPage()` 认识的 `kind === 'video'` ——
+     * `applyAdClean()` 与 `installAdObserver()` 都真的执行了。
+     * 所以它的 `dead` 是**真观测到的结论**（33 个选择器一个都没命中），
+     * 只是"本页没有广告位"仍然不算故障 → 落 `unknown`，**照常计数**。
+     *
+     * 反向验证：把 `adsNotRun` 的 kind 判据里加上 `'video'` → 本条必红。
+     */
+    const out = computeOverview([], meta(true), { kind: 'ok' }, DEAD, 'video');
+    expect(out.warn, 'video 页不该挂「需处理」').toBe(0);
+    expect(out.unknown, 'video 页的 dead 仍要计数').toBe(1);
+    expect(out.good).toBe(2);
+    expect(out.severity).toBe('unknown');
+  });
+
+  it('★★ 类型未知（kind 不传 / null）→ 维持 warn（判据可能真挂了）', () => {
+    /**
+     * 真正该留 warn 的是**非播放页**（首页信息流那种）：`dead` 说明 33 个选择器
+     * 一个都没命中，那是"B 站改版了"的强信号。
+     *
+     * 而 `undefined` / `null` 是**判不出类型**（不传第 5 参的老调用点、
+     * 手工构造的测试数据），按 fail-closed 不猜，仍落 warn。
+     */
+    const cases: Array<[string, null | undefined]> = [
+      ['不传 kind（类型未知）', undefined],
+      ['kind === null（还没解析出页面类型）', null],
+    ];
+    for (const [label, kind] of cases) {
+      const out = computeOverview([], meta(true), { kind: 'ok' }, DEAD, kind);
+      expect(out.warn, `${label} 必须维持 warn`).toBe(1);
+      expect(out.unknown).toBe(0);
+    }
+  });
+
+  it('★ containerMissing 与 kind 无关，任何时候都是 warn', () => {
+    /**
+     * `containerMissing` 是**时间维度**的证据（15 秒内一个已知内容容器都没出现），
+     * 与"这页本来有没有广告位"是两条独立的轴 —— 播放页也该报。
+     *
+     * 反例：把它一起并进"播放页降级" → 本条必红，而真机上"页面结构不对"
+     * 这件事就彻底没人看了。
+     */
+    for (const kind of ['pgc', 'video', 'festival', null] as const) {
+      const out = computeOverview(
+        [],
+        meta(true),
+        { kind: 'ok' },
+        { candidates: 0, marked: 0, containerMissing: true, verdict: 'dead' },
+        kind,
+      );
+      expect(out.warn, 'containerMissing 仍要 warn').toBe(1);
+    }
+  });
+
+  it('★★ pgc 页 containerMissing + dead → warn 仍计 1（不许被「整格不计数」连带吞掉）', () => {
+    /**
+     * ## 这是 `adsNotRun` 那条排除逻辑的**关键护栏**
+     *
+     * 净 化器没启动的页（`pgc` / `festival`）要整格不计数 —— 但那只针对
+     * `unknown` 档。`containerMissing === true` 在 `adCleanBucket()` 里排在
+     * 所有 `dead` 判断**之前**，返回的是 `'warn'`，必须照常计数。
+     *
+     * 如果排除条件写成"`pgc` / `festival` 一律 `add` 不进去"（不看 bucket），
+     * 这条会红 —— 而它被吞掉的正是「页面结构与预期不符」这个真证据。
+     *
+     * ⚠️ 注意这里 `candidates: 0 / marked: 0` 与上一条完全一样，唯一区别是
+     * `containerMissing: true`。两条并存才说明判据是看 `containerMissing`
+     * 而不是看命中数。
+     *
+     * ⚠️ 关于真机可达性：`pgc` 页当前 `kind === 'other'` 早退，`containerMissing`
+     * **恒 false**（已实测）。这条用例守的是**判据的层次**（warn 优先级高于
+     * unknown 排除），不是守"pgc 页会出现这个信号"。将来若把 observer 装到
+     * PGC 页，这条就是现成的护栏。
+     */
+    for (const kind of ['pgc', 'festival'] as const) {
+      const out = computeOverview(
+        [],
+        meta(true),
+        { kind: 'ok' },
+        { candidates: 0, marked: 0, containerMissing: true, verdict: 'dead' },
+        kind,
+      );
+      expect(out.warn, `${kind} 页的 containerMissing 不许被吞`).toBe(1);
+      expect(out.unknown, '它落在 warn 档，不该再进 unknown').toBe(0);
+    }
+  });
+
+  it('★ working 仍是 good（真隐藏了广告位是可证据）—— 播放页也一样', () => {
+    /**
+     * `working` 的判据与 kind 无关：`adCleanBucket()` 里它排在最前（`containerMissing`
+     * 之后）。播放页降级的只有 `dead` —— 真藏了 9 处广告位这件事在任何页面都是
+     * 可证据，不该因为"这页本来广告少"就被降级。
+     */
+    for (const kind of ['pgc', 'video', undefined] as const) {
+      const out = computeOverview(
+        [],
+        meta(true),
+        { kind: 'ok' },
+        { candidates: 29, marked: 9, containerMissing: false, verdict: 'working' },
+        kind,
+      );
+      // logsMeta + loading + adClean 三条 good
+      expect(out.good, `${String(kind)} 页的 working 仍是 good`).toBe(3);
+      expect(out.warn).toBe(0);
+    }
+  });
+
+  it('★★ 反向验证：不传 playPageKind 时 dead 仍记 warn（旧口径没被静默改掉）', () => {
+    /**
+     * 这条钉住的是**向后兼容**：`computeOverview` 的第 5 参是可选的，
+     * 老调用点（4 参）必须保持旧行为 —— 否则"忘记传 kind"会静默变成
+     * "首页的 dead 也不再报警"，那正好是纪律 1 要防的事。
+     *
+     * 反向验证：把 `adCleanBucket()` 里 `playPageKind === 'pgc' || 'video'` 的
+     * 判据改成"只要 kind 不是 undefined 就降级"→ 本条第二段必红。
+     */
+    const legacy = computeOverview([], meta(true), { kind: 'ok' }, DEAD);
+    expect(legacy.warn, '4 参老调用点的行为一个字节都没变').toBe(1);
+
+    const withKind = computeOverview([], meta(true), { kind: 'ok' }, DEAD, 'pgc');
+    expect(withKind.warn).toBe(0);
+    expect(legacy.warn).not.toBe(withKind.warn);
+  });
+
+  it('★ 判据只有一处：overview.ts 里不许再出现手写的 verdict 比较', () => {
+    /**
+     * 结构断言。同一个判断曾经散在五处，2026-11-20 因为「三处口径不一致」
+     * 让活动页凭空多一个"异常"，本轮是同一类病的第二次发作。
+     *
+     * 判据收敛到 `adCleanBucket()` 之后，`computeOverview()` 里除了
+     * "有没有观测"那一层，**不该**再出现 `verdict ===` 或 `containerMissing ===`。
+     */
+    const from = OVERVIEW_SRC.indexOf('export function computeOverview(');
+    expect(from).toBeGreaterThan(-1);
+    const body = OVERVIEW_SRC.slice(from);
+    expect(body, 'computeOverview 里又出现了手写的净化判据').not.toMatch(/verdict\s*===/);
+    expect(body, 'computeOverview 里又出现了手写的 containerMissing 判据').not.toMatch(
+      /containerMissing\s*===/,
+    );
+    // 正向证据：确实转调了那个唯一判据
+    expect(body).toContain('adCleanBucket(');
+  });
+});

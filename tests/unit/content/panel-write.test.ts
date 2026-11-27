@@ -130,6 +130,7 @@ function model(overrides: Partial<PanelModel> = {}): PanelModel {
     pageKind: 'other',
     pageStateKind: 'ok',
     pageView: null,
+    bv: { kind: 'not-play-page' },
     ...overrides,
   };
 }

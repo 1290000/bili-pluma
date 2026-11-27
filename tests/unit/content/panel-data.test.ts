@@ -35,6 +35,7 @@ import {
 } from '../../../src/content/site-clean/clean-options';
 import type { PopupAccount, PopupSnapshot } from '../../../src/core/ui/popup-state';
 import type { PrimaryCard } from '../../../src/shared/utils/primary-card';
+import type { PlayPageInfo } from '../../../src/shared/utils/video-page';
 
 /** 一个"已接管"的最小快照 */
 function snapshot(overrides: Partial<PopupSnapshot> = {}): PopupSnapshot {
@@ -57,6 +58,17 @@ function snapshot(overrides: Partial<PopupSnapshot> = {}): PopupSnapshot {
 }
 
 const PRIMARY: PrimaryCard = { uname: '主', level: 6, loggedIn: 'yes', source: 'live' };
+
+/**
+ * 一个"当前页确实是个视频页"的 `PlayPageInfo`（2026-11-23，PLAN §3-D）。
+ *
+ * `buildPanelModel()` 新增了必传的 `playInfo` —— 它是 BV 四态判据的操作数
+ * （`buildBvState()` 要从里面现派生 UGC / 活动页的 bvid、比 PGC 的 epId）。
+ * 本文件所有 `pageKind: 'play'` 的用例都该配一份它，否则
+ * `pageKind: 'play'` + `playInfo: null` 会是一个生产环境不存在、只存在于
+ * 测试 fixture 里的组合。
+ */
+const VIDEO_PAGE: PlayPageInfo = { kind: 'video', bvid: 'BV1xx411c7mD', p: 1 };
 
 /** 一个最小的 `PageTracksView`（只要 `pageKey` 与 `loggedIn` 就能走到 `describeUnlock`） */
 function pageView(): Parameters<typeof buildPanelModel>[0]['pageView'] {
@@ -138,6 +150,65 @@ describe('buildQualityView：非播放页不许编数据', () => {
     expect(v.pill).toBe('未知');
     expect(v.tone).toBe('neutral');
     expect(v.proxyEnabled).toBeNull();
+  });
+
+  /**
+   * ## BV 与非播放页的两条"一刀切"（2026-11-23）
+   *
+   * 这条与上面 `unlock === null` 是**同一个纪律**：非播放页没有"当前这一集"
+   * 这回事，所以 `bv` 必须被**强制覆盖**成 `not-play-page`，即使调用方
+   * 明确传了 `ready`。
+   *
+   * ## ⚠️ 这两条曾经是零覆盖（实测）
+   *
+   * `panel-data.ts:511` 改成 `bv: input.bv ?? { kind: 'not-play-page' }`
+   * 的变异跑 `panel-data.test.ts` + `panel/` + `design/` 共 **276 tests 全绿**
+   * —— 没有任何测试碰到"非播放页 + 传了 ready"这个组合。
+   *
+   * 后果：从 PGC 跳到非播放页后，面板的画质 Tab 会继续显示上一页的 BV 号，
+   * 用户点它复制，拿到的是一个**不属于当前页**的号。
+   */
+  it('★ 非播放页即使传了 ready 的 BV 也必须丢弃（一刀切成 not-play-page）', () => {
+    const v = buildQualityView({
+      view: { pill: '未生效', tone: 'neutral' },
+      unlock: null,
+      proxyEnabled: true,
+      pageKind: 'other',
+      pageStateKind: 'ok',
+      /** 故意传一个"看起来有值"的 BV —— 正是要被覆盖掉的那个 */
+      bv: { kind: 'ready', bvid: 'BV1xx411c7mD' },
+    });
+
+    expect(v.bv, '非播放页不许显示上一页的 BV —— 用户会复制到一个不属于当前页的号').toEqual({
+      kind: 'not-play-page',
+    });
+  });
+
+  it('★ 非播放页的 loading 也一刀切成 absent（与 BV 同一条纪律）', () => {
+    /**
+     * `loading` 的兄弟分支（`panel-data.ts:506`）。与上面 BV 那条**必须成对存在** ——
+     * 只测 BV 不测 loading 的话，将来有人只把 BV 那条修好、loading 那条漏掉，
+     * 测试会绿。（这两条共用"非播放页不编数据"这个理由，不该只守一半。）
+     *
+     * ⚠️ `LoadingOutcome` 没有 `'loading'` 这个 kind —— 它有
+     * `ok` / `absent` / `unanswered`（见 `loading-pane.ts:73`）。
+     * 这里用 `unanswered` 是因为它是**唯一能让非播放页画出东西**的那一档
+     * （`unanswered` 会画一个红环 + "读不到"，`absent` 才什么都不画）。
+     * 拿 `absent` 去测"有没有被一刀切"是没有意义的 —— 传进去和切出来一样。
+     */
+    const v = buildQualityView({
+      view: { pill: '未生效', tone: 'neutral' },
+      unlock: null,
+      proxyEnabled: true,
+      pageKind: 'other',
+      pageStateKind: 'ok',
+      loading: { kind: 'unanswered' },
+    });
+
+    expect(
+      v.loading,
+      '非播放页没有"读不到线路"这回事 —— 画一个红环等于让用户去查一条不存在的通道',
+    ).toEqual({ kind: 'absent' });
   });
 });
 
@@ -289,6 +360,7 @@ describe('buildPanelModel：主账号用实时值压过缓存（2026-11-16 真�
       pageView: withLiveUser('主号昵称', 6),
       primary: READING,
       clean: null,
+      playInfo: VIDEO_PAGE,
       pageKind: 'play',
       accountKnown: true,
       pageStateKind: 'ok',
@@ -305,6 +377,7 @@ describe('buildPanelModel：主账号用实时值压过缓存（2026-11-16 真�
       pageView: withLiveUser('主号昵称', 6),
       primary: READING,
       clean: null,
+      playInfo: null,
       pageKind: 'other',
       accountKnown: true,
       pageStateKind: 'ok',
@@ -325,6 +398,7 @@ describe('buildPanelModel：总开关关着时不画锁画质卡', () => {
       pageView: pageView(),
       primary: PRIMARY,
       clean: null,
+      playInfo: VIDEO_PAGE,
       pageKind: 'play',
       accountKnown: true,
       pageStateKind: 'ok',
@@ -340,6 +414,7 @@ describe('buildPanelModel：总开关关着时不画锁画质卡', () => {
       pageView: pageView(),
       primary: PRIMARY,
       clean: null,
+      playInfo: VIDEO_PAGE,
       pageKind: 'play',
       accountKnown: true,
       pageStateKind: 'ok',
@@ -353,6 +428,7 @@ describe('buildPanelModel：总开关关着时不画锁画质卡', () => {
       pageView: null,
       primary: { uname: null, level: null, loggedIn: 'unknown', source: 'none' },
       clean: null,
+      playInfo: null,
       pageKind: 'other',
       accountKnown: true,
       pageStateKind: 'ok',
@@ -367,6 +443,7 @@ describe('buildPanelModel：总开关关着时不画锁画质卡', () => {
       pageView: null,
       primary: PRIMARY,
       clean: null,
+      playInfo: null,
       pageKind: 'other',
       accountKnown: false,
       pageStateKind: 'ok',
@@ -380,6 +457,7 @@ describe('buildPanelModel：总开关关着时不画锁画质卡', () => {
       pageView: null,
       primary: PRIMARY,
       clean: null,
+      playInfo: null,
       pageKind: 'other',
       accountKnown: true,
       pageStateKind: 'ok',
@@ -393,6 +471,7 @@ describe('buildPanelModel：总开关关着时不画锁画质卡', () => {
       pageView: null,
       primary: PRIMARY,
       clean: null,
+      playInfo: VIDEO_PAGE,
       pageKind: 'play',
       accountKnown: false,
       pageStateKind: 'ok',

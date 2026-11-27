@@ -68,6 +68,7 @@ function modelWithPlayback(): PanelModel {
     pageKind: 'play',
     pageStateKind: 'ok',
     pageView: null,
+    bv: { kind: 'not-play-page' },
   };
 }
 

@@ -51,6 +51,7 @@ function modelWith(hasCredential: boolean): PanelModel {
     pageKind: 'play',
     pageStateKind: 'ok',
     pageView: null,
+    bv: { kind: 'not-play-page' },
   };
 }
 

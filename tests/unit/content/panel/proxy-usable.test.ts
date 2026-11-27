@@ -47,6 +47,21 @@ function acts(overrides: Record<string, unknown> = {}) {
     toggleProxy: () => undefined,
     proxyUsable: true,
     proxyDisabledReason: null as string | null,
+    /**
+     * 屏蔽 PCDN（2026-11-21 从「显示」Tab 迁到「画质」Tab，入口重排 C-1）。
+     *
+     * 本文件测的是**总开关**的可点性，与 PCDN 无关 —— 所以给"已读到、关着"，
+     * 让那个开关渲染成一个可点控件（「还没读到」态有专门的用例，在
+     * `panel-tabs.test.ts` 的画质 Tab 那一组）。
+     *
+     * ⚠️ 这三个字段是 `qualityTab` 的**必填**参数（不是可选）：漏了就是 TS 报错，
+     * 这正是我们要的 —— 加参数时所有调用点都必须被编译器点一遍。
+     */
+    pcdnFilterEnabled: false as boolean | null,
+    pcdnFilterReadFailed: false,
+    togglePcdnFilter: () => undefined,
+    /** 第 4 步（2026-11-23）：`copyBv` 必填，本组测总开关可点性，与复制无关 */
+    copyBv: () => undefined,
     ...overrides,
   };
 }

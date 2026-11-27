@@ -80,7 +80,7 @@ function App() {
           <span class="row-label">
             显示悬浮入口
             <span class="row-hint">
-              在 B站 页面左侧显示贴边入口，鼠标移入展开面板（画质 / 净化 / 账号）。
+              在 B站 页面左侧显示贴边入口，鼠标移入展开面板（画质 / 净化 / 显示 / 账号）。
             </span>
           </span>
           <span class={`switch ${enabled === true ? 'on' : ''} ${busy ? 'busy' : ''}`}>

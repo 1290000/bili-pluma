@@ -143,6 +143,7 @@ function model(): PanelModel {
     pageKind: 'other',
     pageStateKind: 'ok',
     pageView: null,
+    bv: { kind: 'not-play-page' },
   };
 }
 
@@ -313,10 +314,15 @@ describe('★ 日志页组件：空态三选一与就地展开', () => {
 });
 
 describe('★ 返回栈与 scope 透传（接线）', () => {
+  /**
+   * ⚠️ 2026-11-21（入口重排 C-2）：第一步原来是在「显示」Tab 里找 `.sub-entry` 诊断入口。
+   *
+   * 诊断入口现在在 `sheet-head` 的全局图标按钮上（**不在 `controller.root` 里**），
+   * 所以这里改用 `c.openDiagnostics()` —— 那就是那颗按钮 `click` 回调的全部内容。
+   * 第二步（「查看完整日志」）不变：它仍在诊断浮层内部。
+   */
   async function enterLogViewer(c: ReturnType<typeof mountPanelBody>): Promise<void> {
-    [...c.root.querySelectorAll('.sub-entry')]
-      .find((e) => e.textContent?.includes('诊断'))
-      ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    c.openDiagnostics();
     await flush();
     [...c.root.querySelectorAll('button')]
       .find((e) => e.textContent?.includes('查看完整日志'))

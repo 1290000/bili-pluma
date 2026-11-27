@@ -254,6 +254,49 @@ describe('check-patch-scope：候选过滤（ADR 0038）的七条判据', () => 
     expect(out).toContain('PGC 切集换流（pgcSwapPlayviewBody 没接）');
   });
 
+  it('⛔ ADR 0044 之后：只删 `early-not-truncated` 那一处 → 仍然要红（判据不能被自己的能力削弱）', () => {
+    /**
+     * ## 这条是「守卫自身退化」的反例，来自一次真实的自我削弱
+     *
+     * 第 ⑥ 类判据原本只查 `body.masked.includes('filterDashOf(')` ——
+     * **只判包含、不判次数**。ADR 0044 在 `pgcSwapPlayviewBody` 的
+     * `early-not-truncated` 出口又加了一处过滤调用，于是这个函数里有了两处：
+     *
+     * ```
+     * ① 换流成功：  var playviewFilterStats = filterDashOf(full);   ← 上面那条用例删的就是它
+     * ② 未截断原样：earlyFilterStats = filterDashOf(vi);             ← 本条删的是它
+     * ```
+     *
+     * 结果：上面那条用例（整块删 ①）**当场变红** —— 因为删掉 ① 之后
+     * ② 的 `filterDashOf(` 还在函数体里，`includes()` 照样为真，判据全绿。
+     *
+     * 那不是"测试太严"，是**判据变松了**：加一处调用点反而让"删掉另一处"
+     * 变得检测不到。所以判据改成按**处数**（`minFilterCalls`）断言，
+     * 并由本条钉住"只删一处也红"。
+     *
+     * 反例：把 `callSites` 里 `pgcSwapPlayviewBody` 的第三个元素从 `2` 改回 `1`
+     * （或退回"只判包含"的写法）→ 本条必红。
+     */
+    const dir = sandbox((src) => {
+      /**
+       * ⚠️ 锚点必须是 ② 独有的那行形状（`earlyFilterStats = filterDashOf(vi);`），
+       * 用 ① 的 `playviewFilterStats` 会连带命中上面那条用例的夹具。
+       */
+      const EARLY_CALL = 'earlyFilterStats = filterDashOf(vi);';
+      if (!src.includes(EARLY_CALL)) {
+        throw new Error('夹具失效：找不到 early-not-truncated 出口的过滤调用（判据会假绿）');
+      }
+      return src.replace(EARLY_CALL, '/* 变异：只删未截断那一处过滤 */');
+    });
+    const { status, out } = runIn(dir);
+
+    expect(status, '少一处过滤调用就必须红 —— 另一处还在不能当没事').toBe(1);
+    expect(out).toContain('有取流点没接候选过滤');
+    expect(out).toContain('PGC 切集换流（pgcSwapPlayviewBody 没接）');
+    // 处数也点出来，方便下一个排查的人知道差在哪
+    expect(out).toContain('应有 2 处 filterDashOf()，实有 1 处');
+  });
+
   it('⛔ 删掉 playurl 那一处的过滤闸门 → 红（"只接了两处"同样漏）', () => {
     /**
      * 三处里 playurl 是最容易被接上的那一处，所以它反而最该有一条反例：

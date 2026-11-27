@@ -18,7 +18,13 @@
 import type { CleanOptionKey, CleanPreferences } from '@/src/content/site-clean/clean-options';
 import { CLEAN_OPTION_META } from '@/src/content/site-clean/clean-options';
 import { OBSERVED_CATEGORIES } from '@/src/content/site-clean/home-selectors';
-import { describeAdDebugCaveat, type AccountView, type QualityView } from './panel-data';
+import {
+  describeAdDebugCaveat,
+  RECOVERY_HINT,
+  type AccountView,
+  type BvState,
+  type QualityView,
+} from './panel-data';
 import { el, iconChevron, iconSwap, pill, switchRow } from './dom';
 import { buildLoadingQuick, loadingQuickRow } from './loading-pane';
 import { describeExpiry, describeHealth } from '@core/ui/popup-state';
@@ -39,12 +45,83 @@ const VIP_TAG: Record<'none' | 'monthly' | 'annual', string> = {
 // ─────────────────────────── 画质 Tab ───────────────────────────
 
 /**
- * 画质 Tab：状态胶囊 + 解锁画质卡 + 总开关。
+ * BV 号 chip。
+ *
+ * ## 四态 × 三结局的文案（**不编**）
+ *
+ * | `BvState` | 静止态文字 | 可点 |
+ * | --- | --- | --- |
+ * | `ready` | BV 原文（等宽字体） | ✅ |
+ * | `loading` | `BV 读取中…` | ❌ |
+ * | `absent` | `本页无 BV` | ❌ |
+ * | `not-play-page` | **整块不渲染**（返回 `null`） | —— |
+ *
+ * ⚠️ `loading` 与 `absent` **必须分开**（硬约定 22）：前者是"还没到"，
+ * 后者是"确定没有"。合并成一句"无 BV"会让每个刚打开的番剧页先闪一下假结论
+ * —— 正是 `loggedIn` 那个 bug 的形状。
+ *
+ * ## 为什么 surface 用 `span` 而不是 `button`
+ *
+ * `role="button"` 已经给出了"可点"的语义给辅助技术，而 `<button>` 会带来
+ * 一整套 UA 默认样式（内边距、字体、`border`）和 `:active` 的按压态，
+ * 与旁边那颗 `.pill` 的视觉语言打架。这里用 `span` + `role` + `tabIndex`
+ * 是 ARIA 里"自定义控件"的标准做法，键盘事件在下面显式处理。
+ */
+function bvChip(
+  bv: BvState,
+  copyBv: (chip: HTMLElement, bvid: string) => void,
+): HTMLElement | null {
+  if (bv.kind === 'not-play-page') return null;
+
+  if (bv.kind === 'ready') {
+    const chip = el('span', 'bv-chip', bv.bvid);
+    /** 等宽 + 可点：静止态不加底色（C-3 裁决），hover 才浮现 */
+    chip.setAttribute('role', 'button');
+    chip.tabIndex = 0;
+    chip.setAttribute('aria-label', `复制 BV 号 ${bv.bvid}`);
+    chip.title = '点击复制 BV 号';
+    /**
+     * ⚠️ 原文存进 `dataset`：复制反馈期间 `textContent` 会变成「已复制 ✓」，
+     * 还原时不能靠读它。`data-*` 是标准用法，且不与 `textContent` 抢真相源。
+     */
+    chip.dataset.bvid = bv.bvid;
+
+    const fire = () => {
+      copyBv(chip, bv.bvid);
+    };
+    chip.addEventListener('click', (ev) => {
+      /**
+       * **必须阻断冒泡**：面板浮在 B站 页面之上，不阻断会触发播放器
+       * 在 document 级的暂停监听（`dom.ts` 的 `onClick` 同一条理由）。
+       * 这里不用 `onClick()` 是因为它还会 `preventDefault()`，
+       * 而 chip 不是链接/按钮，preventDefault 没有必要且会干扰焦点行为。
+       */
+      ev.stopPropagation();
+      fire();
+    });
+    chip.addEventListener('keydown', (ev) => {
+      /** Enter / Space —— `role="button"` 的标准激活键（Space 要防默认滚动） */
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        fire();
+      }
+    });
+    return chip;
+  }
+
+  /** `loading` / `absent`：**不可点**，所以不给 role / tabindex / cursor */
+  const text = bv.kind === 'loading' ? 'BV 读取中…' : '本页无 BV';
+  return el('span', 'bv-chip bv-chip-muted', text);
+}
+
+/**
+ * 画质 Tab：状态胶囊 + BV 号 + 线路速览 + 解锁画质卡 + 屏蔽 PCDN + 总开关。
  *
  * ## 结构（自上而下）
  *
  * ```text
- * [已接管]                          ← 胶囊
+ * [已接管]              BV1xx411c7mD   ← 胶囊 + BV chip（非播放页不渲染后者）
  * 线路                      详情 ›   ← 加载速览（非播放页不渲染，T5）
  * ● B站官方线路（自建 CDN）
  *   开局 3.3s · 3 条线路
@@ -52,6 +129,7 @@ const VIP_TAG: Record<'none' | 'monthly' | 'annual', string> = {
  * │ 已解锁        主账号最高 1080P │  ← 解锁卡（非播放页/开关关着时不渲染）
  * │ [4K] [60fps] [Hi-Res]        │
  * └─────────────────────────────┘
+ * 屏蔽 PCDN 线路            [开关]   ← 2026-11-21 从「显示」Tab 迁来
  * 自动接管取流              [开关]
  * ```
  */
@@ -104,12 +182,51 @@ export function qualityTab(
      * （handoff §2.3 第 9 条：死控件比没有控件更糟）。
      */
     openLoading?: (() => void) | undefined;
+    /**
+     * ── 屏蔽 PCDN（ADR 0038，2026-11-17 接线）──
+     *
+     * `null` = 还没读出来 → 禁用，**不画成"关"**（与角标同一纪律）。
+     * 读失败单独走 `pcdnFilterReadFailed`，理由同 `badgeReadFailed`。
+     *
+     * ## ⚠️ 2026-11-21 从「显示」Tab 迁到这里（入口重排 C-1）
+     *
+     * 它原来在 `displayTab()` 里。**位置本身就是错的**：
+     * 屏蔽 PCDN 改的是**取流线路**（把 PCDN 候选的 authority 换成官方镜像），
+     * 是"这条流怎么取"，而「显示」Tab 回答的是"页面上显示什么"。
+     * 两个问题毫无关系 —— 与当初把诊断从「净化」搬出去是同一类错位。
+     *
+     * 判据一个字没改（仍然只判"读没读到"），只是**画的 Tab 变了**。
+     */
+    pcdnFilterEnabled: boolean | null;
+    pcdnFilterReadFailed: boolean;
+    togglePcdnFilter: (next: boolean) => void;
+    /**
+     * 复制 BV 号。**第一个参数是要就地改视觉态的那颗 chip 元素**。
+     *
+     * ## 为什么把元素传出去，而不是在本函数里 await + setTimeout
+     *
+     * 复制反馈要挂 1.2s / 2.5s 两个定时器，而 `tabs.ts` **没有 dispose 通道**
+     * （依赖方向决定了它不能有：`panel.ts` import 本文件，反过来就成环）。
+     * 定时器不在这里排，泄漏才有人管 —— `panel.ts` 的 `dispose()` 是既有的唯一清点。
+     *
+     * 本函数只负责"画"和"把用户动作连同这颗元素的句柄抛出去"，符合文件头
+     * 那句"不取数、不写存储"。
+     */
+    copyBv: (chip: HTMLElement, bvid: string) => void;
   },
 ): HTMLElement {
   const box = el('div', 'tab-pane');
 
   const head = el('div', 'pane-head');
   head.appendChild(pill(q.pill, q.tone));
+  /**
+   * BV 号 chip：胶囊之后、靠右（`margin-left: auto`）。
+   *
+   * `not-play-page` 时**整块不渲染** —— 与 `unlock: null`、`loading: absent`
+   * 同一条纪律：非播放页没有 BV 这回事，摆一个"无 BV"是替用户下错结论。
+   */
+  const bv = bvChip(q.bv ?? { kind: 'not-play-page' }, actions.copyBv);
+  if (bv !== null) head.appendChild(bv);
   box.appendChild(head);
 
   if (q.line) box.appendChild(el('p', 'pane-line', q.line));
@@ -153,6 +270,61 @@ export function qualityTab(
     }
 
     box.appendChild(card);
+  }
+
+  /**
+   * ## 屏蔽 PCDN：为什么放在**解锁卡之后、总开关之前**（2026-11-21，入口重排 C-1）
+   *
+   * 它原来在「显示」Tab 里 —— 位置错在两个层面：
+   *
+   * 1. **语义**：屏蔽 PCDN 是「取流质量」（把 PCDN 候选的 authority 换成官方镜像），
+   *    「显示」Tab 回答的是"页面上显示什么"（角标 / 推荐流）。两件事毫无关系。
+   * 2. **阅读顺序**：它和解锁卡是**同一类事** —— 卡在说"这条流拿到了什么"
+   *    （已解锁 / 4K / 60fps），开关在说"要不要换一条线路去取"。
+   *    紧挨着读，才是一句完整的话：**先看拿到什么 → 再决定换不换线路 → 再决定要不要扩展接管**。
+   *
+   * ⚠️ 放速览行**之前**会把"看数据"和"改配置"混在相邻两行里，
+   * 把"这条流怎么样"的三段读成一堆并列项 —— 所以不选那个位置。
+   *
+   * ### hint 为什么只讲"能干什么"，不再讲"代价"
+   *
+   * ADR 0039 把"删除 PCDN 候选"升级为"把候选的 authority 换成官方镜像"，
+   * **候选条数不变**（4K 验证 33/33 = 206，`REPORT-rewrite-4k.md`）。
+   * 所以旧文案"剔除后只剩一条线路、弱网更容易卡"**不再成立** —— 那是删时代的代价。
+   *
+   * 之后曾写"部分起播会变慢"（代价是少数 `mcdn` + `/v1/resource/upgcxcode/` 的候选
+   * 必须经官方代理包装）。**这句 2026-11-19 撤掉**，依据是三轮实测（ADR 0039
+   * 「proxy 代价的结案」）：
+   *
+   * - TTFB 是两档波动值（同一批候选测出 949 / 220 / 297 ms），**不是稳定属性**，
+   *   写"变慢"既可能夸大也可能低估；
+   * - 吞吐才是可靠口径：36 对配对（各下 2 MiB、交替 × 3 轮）proxy 中位 7.78 MB/s
+   *   vs 直连 5.27 MB/s，**stall 0/36**，36/36 满足轨码率 1.5 倍余量；
+   * - 16 MiB 长窗口（2 MiB 只够 23 Mbps 的轨播 0.7 s，会漏掉限速拐点）8 对：
+   *   proxy **8/8 全程不掉速**（末/首 1.68–6.25）。直连侧 `mirrorbd` 2 条呈断崖后平稳，
+   *   但按轨码率算**稳态余量仍 2.0×/4.6×，可播**；全 16 行里唯一绝对不够播的是
+   *   `mirrorcoso1` 上某轨的**首桶**（0.29×，慢启动所致）—— 风险性质是起播慢，不是卡顿。
+   *
+   * 用户要的是一眼看懂能干什么。代理包装属于诊断面板该说的事，不是开关描述。
+   * 不写收益数字的纪律不变 —— ADR 0038「价值判断」节。
+   *
+   * ### 可点性
+   *
+   * 只判"读没读到"（`null` → 禁用）。它与账号、身份都无关 ——
+   * 过滤发生在取流数据上，没登录扩展账号时这个开关没有意义，但也不会因此变灰：
+   * 判据越多，越容易写出"用户不知道为什么点不动"的开关。
+   */
+  box.appendChild(
+    switchRow({
+      label: '屏蔽 PCDN 线路',
+      hint: '把 PCDN 线路换成官方线路',
+      checked: actions.pcdnFilterEnabled === true,
+      disabled: actions.pcdnFilterEnabled === null,
+      onToggle: actions.togglePcdnFilter,
+    }),
+  );
+  if (actions.pcdnFilterReadFailed) {
+    box.appendChild(el('p', 'pane-note', `读不到这个开关的当前设置 —— ${RECOVERY_HINT}`));
   }
 
   /**
@@ -308,8 +480,28 @@ export function cleanTab(
   sub.type = 'button';
   const count = prefs?.hideCategories.length ?? 0;
   sub.appendChild(el('span', undefined, '首页净化'));
+  /**
+   * ## hint 要说清「点进去有什么」（2026-11-20 UI 审计）
+   *
+   * 旧文案在没隐藏过任何分类时只写「9 个分类」—— 用户在一级页看到这四个字，
+   * 不知道它是"9 个开关"还是"9 个已隐藏的东西"，也不知道二级页里还有
+   * 「隐藏顶部大图」那一项（它只存在于二级页，见 `homeCleanPane`）。
+   *
+   * 现在：没隐藏过 → 说明二级页里**有什么**（分类 + 顶图）；
+   * 隐藏过 → 报**已经生效的数量**（这时数量是用户更关心的信息）。
+   *
+   * ⚠️ 分类数走 `OBSERVED_CATEGORIES.length`，**不写死 9** ——
+   * 那 9 项是 2026-10-31 实测出来的（`home-selectors.ts:24-35`），
+   * B站 加一个分类时写死的数字就会撒谎。
+   */
   sub.appendChild(
-    el('span', 'sub-entry-hint', count > 0 ? `已隐藏 ${String(count)} 类` : '9 个分类'),
+    el(
+      'span',
+      'sub-entry-hint',
+      count > 0
+        ? `已隐藏 ${String(count)} 类`
+        : `${String(OBSERVED_CATEGORIES.length)} 个分类 · 顶部大图`,
+    ),
   );
   sub.appendChild(entryChevron());
   sub.addEventListener('click', (ev) => {
@@ -351,11 +543,17 @@ export function cleanTab(
  *
  * 面板里重犯了同一个错，所以单开。
  *
- * ## 为什么两项能放一个 Tab
+ * ## 现在这个 Tab 只剩**两个开关**（2026-11-21，入口重排）
  *
- * options 时期它们分属「显示」与「诊断」两个分区，那是因为全屏页面有空间。
- * 面板只有 300px，而这两项都是"低频率、看一眼就走"的界面配置 ——
- * 合成一个 Tab 既省空间，又符合"显示什么"这个共同语义。
+ * 两件事都从它搬走了，理由都是"位置本身就是错的"：
+ *
+ * | 项 | 搬到哪 | 为什么 |
+ * | --- | --- | --- |
+ * | 屏蔽 PCDN | **画质** Tab | 它改的是**取流线路**（取流质量），不是"页面上显示什么" |
+ * | 诊断 | **`sheet-head` 全局图标** | 它回答"这个扩展此刻健不健康"，与正在看哪一页无关 |
+ *
+ * 所以本 Tab 现在的语义终于单一了：**页面上要不要显示我的东西**
+ * （页内角标 / 首页推荐流用谁的凭据）。
  *
  * ⚠️ 角标开关写完**不需要**面板做什么：`entrypoints/content.ts` 监听
  * `BADGE_ENABLED_KEY` 的 `storage.onChanged` 并立刻重画角标。
@@ -368,7 +566,18 @@ export function displayTab(
   badgeEnabled: boolean | null,
   actions: {
     toggleBadge: (next: boolean) => void;
-    openDiag: () => void;
+    /**
+     * ## ❌ 这里曾有 `openDiag`（2026-11-21 删除，入口重排 C-2）
+     *
+     * 诊断入口从「显示」Tab 提到了 `sheet-head` 的全局图标按钮
+     * （`sidebar.ts` 的 `.diag-open`），任何 Tab 都能进 ——
+     * 因为"排查工具"本来就不属于任何一个 Tab 的内容，它回答的是
+     * "这个扩展此刻健不健康"，与当前看的是哪一页无关。
+     *
+     * 所以这个回调参数**整个删掉**：本 Tab 不再有任何通往诊断的路。
+     * ⚠️ **不要为了"以防万一"把它加回来** —— 一个没有调用点的可选参数
+     * 只会让下一个人以为这里还有入口。
+     */
     /**
      * ── 角标此刻有没有可能出现（2026-11-16）──
      *
@@ -418,15 +627,6 @@ export function displayTab(
      * （那正是 task-5 卡里提醒的"很容易写成永远为真的断言"）。
      */
     badgeReadFailed: boolean;
-    /**
-     * ── 屏蔽 PCDN（ADR 0038，2026-11-17 接线）──
-     *
-     * `null` = 还没读出来 → 禁用，**不画成"关"**（与角标同一纪律）。
-     * 读失败单独走 `pcdnFilterReadFailed`，理由同 `badgeReadFailed`。
-     */
-    pcdnFilterEnabled: boolean | null;
-    pcdnFilterReadFailed: boolean;
-    togglePcdnFilter: (next: boolean) => void;
   },
 ): HTMLElement {
   const box = el('div', 'tab-pane');
@@ -465,7 +665,11 @@ export function displayTab(
    * 先说"去扫码"会让用户白折腾一次。
    */
   if (actions.badgeReadFailed) {
-    box.appendChild(el('p', 'pane-note', '读不到角标开关的当前设置 —— 收起重开面板可重试'));
+    /**
+     * 前半句说"这一处坏在哪"（角标开关的设置读不到），后半句统一走 `RECOVERY_HINT`。
+     * 见 `panel-data.ts` 里那个常量的注释（2026-11-20 UI 审计）。
+     */
+    box.appendChild(el('p', 'pane-note', `读不到角标开关的当前设置 —— ${RECOVERY_HINT}`));
   } else if (!actions.badgeUsable && actions.badgeDisabledReason) {
     box.appendChild(el('p', 'pane-note', actions.badgeDisabledReason));
   }
@@ -541,79 +745,13 @@ export function displayTab(
   );
 
   /**
-   * ## 播放线路：屏蔽 PCDN（ADR 0038 授权 → ADR 0039 换 authority）
+   * ## ⚠️ 屏蔽 PCDN 开关**已从这里移走**（2026-11-21，入口重排 C-1）
    *
-   * ### hint 为什么现在只讲"能干什么"，不再讲"代价"
+   * 它搬去了「画质」Tab，紧跟在解锁卡之后、总开关之前。
+   * 理由：屏蔽 PCDN 改的是**取流线路**（取流质量），而这个 Tab 回答的是
+   * "页面上显示什么"。两件事没有任何关系 —— 与当初把诊断搬出去是同一类错位。
    *
-   * ADR 0039 把"删除 PCDN 候选"升级为"把候选的 authority 换成官方镜像"，
-   * **候选条数不变**（4K 验证 33/33 = 206，`REPORT-rewrite-4k.md`）。
-   * 所以旧文案"剔除后只剩一条线路、弱网更容易卡"**不再成立** —— 那是删时代的代价。
-   *
-   * 之后曾写"部分起播会变慢"（代价是少数 `mcdn` + `/v1/resource/upgcxcode/` 的候选
-   * 必须经官方代理包装）。**这句 2026-11-19 撤掉**，依据是三轮实测（ADR 0039
-   * 「proxy 代价的结案」）：
-   *
-   * - TTFB 是两档波动值（同一批候选测出 949 / 220 / 297 ms），**不是稳定属性**，
-   *   写"变慢"既可能夸大也可能低估；
-   * - 吞吐才是可靠口径：36 对配对（各下 2 MiB、交替 × 3 轮）proxy 中位 7.78 MB/s
-   *   vs 直连 5.27 MB/s，**stall 0/36**，36/36 满足轨码率 1.5 倍余量；
-   * - 16 MiB 长窗口（2 MiB 只够 23 Mbps 的轨播 0.7 s，会漏掉限速拐点）8 对：
-   *   proxy **8/8 全程不掉速**（末/首 1.68–6.25）。直连侧 `mirrorbd` 2 条呈断崖后平稳，
-   *   但按轨码率算**稳态余量仍 2.0×/4.6×，可播**；全 16 行里唯一绝对不够播的是
-   *   `mirrorcoso1` 上某轨的**首桶**（0.29×，慢启动所致）—— 风险性质是起播慢，不是卡顿。
-   *
-   * 用户要的是一眼看懂能干什么。代理包装属于诊断面板该说的事，不是开关描述。
-   * 不写收益数字的纪律不变 —— ADR 0038「价值判断」节。
-   *
-   * ### 可点性
-   *
-   * 只判"读没读到"（`null` → 禁用）。它与账号、身份都无关 ——
-   * 过滤发生在取流数据上，没登录扩展账号时这个开关没有意义，但也不会因此变灰：
-   * 判据越多，越容易写出"用户不知道为什么点不动"的开关。
-   */
-  box.appendChild(el('p', 'diag-section', '播放线路'));
-  box.appendChild(
-    switchRow({
-      label: '屏蔽 PCDN 线路',
-      hint: '把 PCDN 线路换成官方线路',
-      checked: actions.pcdnFilterEnabled === true,
-      disabled: actions.pcdnFilterEnabled === null,
-      onToggle: actions.togglePcdnFilter,
-    }),
-  );
-  if (actions.pcdnFilterReadFailed) {
-    box.appendChild(el('p', 'pane-note', '读不到这个开关的当前设置 —— 收起重开面板可重试'));
-  }
-
-  /**
-   * 诊断入口。
-   *
-   * ⚠️ **不能丢**：诊断分区是排查 InPrivate 权限的**唯一入口**
-   * （`wxt.config.ts` 的注释原话）。阶段 4 删掉 options 后，这里是用户唯一能看到它。
-   */
-  box.appendChild(el('p', 'diag-section', '排查'));
-  const diag = el('button', 'sub-entry');
-  diag.type = 'button';
-  diag.appendChild(el('span', undefined, '诊断'));
-  diag.appendChild(el('span', 'sub-entry-hint', '自检信息 · 日志 · 导出'));
-  diag.appendChild(entryChevron());
-  diag.addEventListener('click', (ev) => {
-    ev.stopPropagation();
-    ev.preventDefault();
-    actions.openDiag();
-  });
-  box.appendChild(diag);
-
-  /**
-   * ⚠️ 这里**曾经有一句**：「诊断里有 InPrivate 权限、DNR 规则与诊断日志 ——
-   * 出问题时先看那里。」（2026-11-12，task-11 按用户要求删除）
-   *
-   * 用户原话：
-   * > 「"诊断里有 InPrivate权限、DNR规则与诊断日志 -- 出问题 时先看那里。"
-   * > 这些字都可以删掉」
-   *
-   * ⚠️ **删的是那句解释，不是入口**。上面那个 `diag` 按钮必须保留 ——
-   * 它是排查 InPrivate 权限的**唯一入口**（`wxt.config.ts` 的注释原话）。
+   * 见 `qualityTab()` 里那段注释（写清了新位置的选择理由与 hint 的来龙去脉）。
    */
 
   return box;
@@ -622,8 +760,13 @@ export function displayTab(
 /**
  * 二级入口右侧的「›」。
  *
- * 抽成一行是因为它有两处调用（首页净化 / 诊断），而"两个地方各拼一次"就是
+ * 抽成一行是因为它原本有两处调用（首页净化 / 诊断），而"两个地方各拼一次"就是
  * 下次其中一处改样的起点 —— 与 `.acct-actions` 那条纪律同一个道理。
+ *
+ * ⚠️ 2026-11-21 后只剩**一处**调用（「首页净化」）：诊断入口搬去了 `sheet-head`
+ * 的全局图标按钮，那里不放箭头（它不在"进入二级的列表行"里）。
+ * 保留这个函数而不是就地内联：类名 `.sub-entry-chevron` 是类名契约的一部分
+ * （`ui-class-contract.test.ts`），合成一处也不会让它更容易改错。
  */
 function entryChevron(): HTMLElement {
   const box = el('span', 'sub-entry-chevron');
@@ -980,9 +1123,41 @@ export function accountTab(
      * | `health` 为 `null`（读不到） | **整行不渲染** |
      * | `healthy: true` | 「刚刚校验」/「N 分钟前校验」 |
      * | `healthy: false` | 「凭据异常：<reason>」—— 这个**必须**说，因为它影响可用性 |
+     *
+     * ## ⚠️ 判据写 `=== false`，但**它其实是第二道闸，不是唯一一道**（2026-11-21 QA 实测）
+     *
+     * `describeHealth()` 内部对 `healthy` 用的也是 `=== false`（`popup-state.ts:759`），
+     * 理由在它的注释里记过一整段真机事故：`!healthy` 会把 `undefined` 当成异常，
+     * 造成**没有原因的假警报**。
+     *
+     * 这里给 `.acct-health.bad` 上色是同一个判断的**视觉侧**，所以判据也必须
+     * 同样是 `=== false` —— 不能用 `!pb.healthy`，否则"字段缺失"会被染成红色。
+     * 那比"不上色"更糟：红色在 D2 里专指**凭据失效**这件事实。
+     *
+     * ### ⚠️ 但这一行**改坏了测试也抓不到** —— 别把它的安全性记在新测试头上
+     *
+     * QA 实测：把本行改成 `!pb?.healthy`，`panel-tabs.test.ts` **72 passed 全绿**。
+     * 原因是**上游已经挡掉了**：`describeHealth()` 对 `healthy !== true` 且非
+     * `false` 的形状直接返回空串（见 `popup-state.ts:768`），于是下面的
+     * `if (healthText)` 根本不进来 —— 这一行永远只在 `healthy` 明确为
+     * `true` / `false` 时才被求值，两种写法结果相同。**理论上它是等价变异。**
+     *
+     * 那它为什么还写 `=== false`？**为了不依赖上游**。哪天有人给
+     * `describeHealth()` 加一个"未知也要说一句"的分支，这行就会立刻变成
+     * "把未知染成红"——那时它自己得是对的。保留严格判据是**冗余安全**，不是没意义。
+     *
+     * ⇒ 真正的守卫在上游：`tests/unit/core/describe-health.test.ts` 有一条
+     * 「healthy 缺失时不该有任何健康行（连灰的都不该有）」，变异
+     * `popup-state.ts:759` 的 `=== false` → `!` 时它会红。**改这一行不会有测试红**，
+     * 改上游才有 —— 想知道"这条防线在哪"的时候别看这里。
      */
     const healthText = describeHealth(pb, now);
-    if (healthText) bMain.appendChild(el('span', 'acct-sub acct-health', healthText));
+    if (healthText) {
+      const bad = pb?.healthy === false;
+      bMain.appendChild(
+        el('span', bad ? 'acct-sub acct-health bad' : 'acct-sub acct-health', healthText),
+      );
+    }
     playbackRow.appendChild(bMain);
     playbackRow.appendChild(el('span', 'acct-tag accent', pb ? VIP_TAG[pb.vipLabel] : '已配置'));
 
@@ -1099,7 +1274,12 @@ export function accountTab(
          *
          * `title` 说明"为什么不能点"，而不是让用户点一下没反应（那更糟）。
          */
-        const note = '还没读到取流身份设置。收起重开面板会重新读取。';
+        /**
+         * ⚠️ 后半句统一走 `RECOVERY_HINT`（2026-11-20 UI 审计）。原来是
+         * 「收起重开面板会重新读取」—— 与另外三处的说法不一致，而它们说的是同一件事。
+         * 它在这条上是 `title`（悬停才可见），所以改措辞不影响任何布局。
+         */
+        const note = `还没读到取流身份设置。${RECOVERY_HINT}。`;
         button.title = note;
         button.setAttribute('aria-label', note);
         button.disabled = true;
@@ -1541,9 +1721,7 @@ export function aboutTab(
 
   if (!view) {
     box.appendChild(el('p', 'diag-section', '更新'));
-    box.appendChild(
-      el('p', 'pane-note', '读不到更新状态 —— 关掉面板再打开试试（后台可能还没醒来）'),
-    );
+    box.appendChild(el('p', 'pane-note', `读不到更新状态 —— ${RECOVERY_HINT}（后台可能还没醒来）`));
     return box;
   }
 

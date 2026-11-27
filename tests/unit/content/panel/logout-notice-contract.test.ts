@@ -76,6 +76,7 @@ function model(): PanelModel {
     pageKind: 'other',
     pageStateKind: 'ok',
     pageView: null,
+    bv: { kind: 'not-play-page' },
   };
 }
 

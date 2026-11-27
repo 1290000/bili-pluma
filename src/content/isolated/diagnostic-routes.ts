@@ -22,6 +22,7 @@ import {
   describeCodec,
   describeFestivalStage,
   describePatch,
+  describePcdnProbe,
   describePgcStage,
   describeRequest,
   describeSourceBuffer,
@@ -58,6 +59,29 @@ export const DIAGNOSTIC_ROUTES: Readonly<Record<string, DiagnosticRoute>> = {
   },
   pgc: {
     describe: (m) => describePgcStage(m as { stage?: string; detail?: string }),
+  },
+  /**
+   * PGC 换流出口的过滤实况（2026-11-23 取证埋点，PLAN §3-G）。
+   *
+   * **纯诊断**：主世界那条消息不写 storage、不发请求、不改响应，
+   * 这里也只是拼一行文案。所以可以进这张表 —— 而它恰恰是
+   * 「为什么还有 P2P」唯一能分开三种病因的地方（见 `describePcdnProbe()`）。
+   */
+  'pcdn-probe': {
+    describe: (m) =>
+      describePcdnProbe(
+        m as {
+          stage?: string;
+          ready?: boolean | null;
+          ran?: boolean;
+          rewritten?: number;
+          proxied?: number;
+          fallbackKept?: number;
+          leftDash?: number;
+          leftDurl?: number;
+          leftDurls?: number;
+        },
+      ),
   },
   /**
    * 活动页（festival）取流链路：无状态消费，自然落到 `content.ts` 末尾的统一路由。

@@ -72,11 +72,54 @@ import { diag } from '@platform/storage/diag-store';
 import type { StatBucket } from '@shared/types/stats';
 import type { UpdateCheckOutcome, UpdateStatusView } from '@shared/types/update';
 import type { PageTracksView } from '@shared/types/playinfo';
+import type { PlayPageInfo } from '@shared/utils/video-page';
 import { withLivePrimaryUser, type PrimaryCard } from '@shared/utils/primary-card';
 import { isStreamingReady, type StreamingIdentity } from '@shared/constants/streaming-identity';
 import type { LoadingOutcome } from './loading-pane';
 
 // ─────────────────────────── 渲染模型 ───────────────────────────
+
+/**
+ * ── 恢复动作的**唯一说法**（2026-11-20，UI 审计）──
+ *
+ * ## 为什么放在这里，而不是 `panel.ts`
+ *
+ * 同一个动作（"把面板收起再展开"）在四处被写成了三种说法：
+ *
+ * | 位置 | 旧文案 |
+ * | --- | --- |
+ * | `tabs.ts` 角标读失败 | 「读不到角标开关的当前设置 —— **收起重开面板可重试**」 |
+ * | `tabs.ts` PCDN 读失败 | 「读不到这个开关的当前设置 —— **收起重开面板可重试**」 |
+ * | `tabs.ts` 关于页读失败 | 「读不到更新状态 —— **关掉面板再打开试试**（后台可能还没醒来）」 |
+ * | `tabs.ts` 取流身份未知 | 「还没读到取流身份设置。**收起重开面板会重新读取**。」 |
+ *
+ * 四种措辞说的是同一件事。用户在不同 Tab 上看到不同句子，会以为它们是不同的机制
+ * （"关掉再打开" vs "收起" vs "重新读取"），于是不知道该信哪个。
+ *
+ * ⚠️ **放在 `panel-data.ts` 是因为 `tabs.ts` 不许 import 编排层**（`panel.ts` 的注释：
+ * "tabs.ts 是纯 DOM 层"）。而 `panel-data.ts` 是两边共同的**唯一**依赖方向：
+ * `tabs.ts` 已经 import 它的类型与 `describeAdDebugCaveat`，`panel.ts` 也 import 它。
+ * 放到 `panel.ts` 再让 `tabs.ts` 反向 import 会造出一个环。
+ *
+ * ## ⚠️ 只统一**后半句**，前半句各留各的
+ *
+ * 前半句说的是**这一处坏在哪**（角标开关 / 这个开关 / 更新状态 / 取流身份），
+ * 那是各处真正的信息，不能合并成一句泛泛的"读不到"。
+ * 统一的只是「用户该做什么」—— 这部分必须只有一个说法。
+ *
+ * ## 措辞取舍
+ *
+ * 选「收起重开面板可重试」而不是「关掉面板再打开试试」：
+ *   - 「收起」是本产品里**唯一的**收起方式（`sidebar.ts` 的 × 与鼠标离开），
+ *     而"关掉面板"听起来像关浏览器标签页；
+ *   - 「可重试」说明了**重开之后会重新读**，而不是"重开也许有一天会好"。
+ *
+ * ⚠️ **`NOTICE_LOGOUT_REFRESH_FAILED` 不并入这里**：它说的是"界面刷新失败"，
+ * 重开后看到的是**刷新后的正确状态**（不是"再试一次"），所以那个「可刷新」是对的。
+ * 而且它有 `toBe()` 精确断言（`logout-notice-contract.test.ts:116`）——
+ * 那不是随手写的，是裁决文件定下的原话，**不许为了"看起来统一"去改**。
+ */
+export const RECOVERY_HINT = '收起重开面板可重试';
 
 /** 当前页是不是受支持的播放页。判据由调用方用 `parsePlayPage()` 算好传进来 */
 export type PanelPageKind = 'play' | 'other';
@@ -121,6 +164,21 @@ export interface QualityView {
    * 明确值。
    */
   loading?: LoadingOutcome | undefined;
+  /**
+   * BV 号（2026-11-23，第 4 步）。
+   *
+   * ## 为什么可选、缺省 = `not-play-page`
+   *
+   * 与上面 `loading?:` 同一条先例：既有 16 个测试文件直接构造 `QualityView`，
+   * 加必填字段会让它们全部报错，而那些报错与"BV 该画什么"毫无关系。
+   *
+   * 缺省取 `not-play-page`（**整块不渲染**）而不是别的值 —— 这是四态里
+   * 唯一"什么都不说"的一态，不会谎报。生产路径由 `buildQualityView` **总是**写明确值。
+   *
+   * ⚠️ 渲染层只许用本字段，不许回头去读 `pageView.bvid`（那会漏 stale，
+   * 见 `PanelModel.bv` 的注释）。
+   */
+  bv?: BvState | undefined;
 }
 
 /** 账号 Tab 的双卡 */
@@ -198,6 +256,24 @@ export interface PanelModel {
    */
   pageView: PageTracksView | null;
   /**
+   * 当前这一集的 BV 号（四态）。2026-11-23，PLAN §2 / §3-B。
+   *
+   * ## ⚠️ 它是**渲染模型**，不是事实
+   *
+   * 与 `pageView.bvid`（事实，PLAN §3-D 明确不许把 `BvState` 塞进
+   * `PageTracksView`）是两层不同的东西：
+   *
+   * | | `pageView.bvid` | 本字段 |
+   * | --- | --- | --- |
+   * | 是什么 | 页面数据里读到的那一集的 BV | "这一页该画什么" |
+   * | 谁算 | `pageState`（ISOLATED 侧，事实落盘的一次） | `buildBvState()`（纯函数） |
+   * | 能否回答 stale | **不能** —— 它不知道 URL 现在停在哪一集 | 能（比 `pageInfo.epId` 与 `pageKey`） |
+   *
+   * 面板画 BV 块**只许**用本字段。拿 `pageView.bvid` 直接画会漏掉 stale
+   * （PGC 换集后 `pageState` 里可能还是上一集的 BV，而 URL 已经是新集）。
+   */
+  bv: BvState;
+  /**
    * 加载时间轴通道的**原始结局**（不只是速览行要的那几个字段）。
    *
    * ## 为什么模型留原始结局，而不是留 `QualityView.loading` 的产物
@@ -211,6 +287,171 @@ export interface PanelModel {
    * `undefined` 与 `{kind:'absent'}` 同义（见 `QualityView.loading`）。
    */
   loading?: LoadingOutcome | undefined;
+}
+
+// ─────────────────────────── BV 号（四态） ───────────────────────────
+
+/**
+ * BV 号的**四态渲染模型**（2026-11-23，PLAN §3-B / §2）。
+ *
+ * ## 为什么是四态，而不是 `string | null`
+ *
+ * 与硬约定 22 的三态纪律同构。`null` 会把三种完全不同的情况压成一个值：
+ *
+ * | 真相 | 该做什么 |
+ * | --- | --- |
+ * | 还没读到（数据在路上） | **等一下** |
+ * | 确定没有（这一页确实没有 BV） | 说「没有」 |
+ * | 非播放页（首页 / 直播） | **整块不渲染** |
+ *
+ * 把它们画成同一个 `—` 是这类界面最常见的一种**谎报**：
+ * 用户会以为"这个视频没有 BV 号"，而真相是"还没读到"。
+ *
+ * ## ⚠️ **不许**加 `source: 'url' | 'ssr' | 'playview'` 字段
+ *
+ * 初稿有它，架构评审 Q3 否掉了：
+ *   - 没有任何 UI 会消费它（`ready` 的三种来源渲染完全相同）
+ *   - 留着它会被下一个人拿去做判断依据（"这个值来自 URL，所以不可信"），
+ *     于是长出**第二个判据源** —— 而"这个值可不可信"只能由 `kind` 回答
+ *
+ * 与 `PageTracksView.bvid` 不放 `BvState` 是同一条纪律的两面：
+ * **事实**归事实契约，**怎么画**归渲染模型。
+ */
+export type BvState =
+  /** 读到了，且确定是当前这一集的 */
+  | { kind: 'ready'; bvid: string }
+  /**
+   * 播放页，但 BV 还没到 —— **含 PGC 换集后的 stale 窗口**。
+   *
+   * ⚠️ 这是本类型里最容易写错的一态：stale 时**必须**落在这里，
+   * 不许"沿用上一集的值但打个标记"。见 `buildBvState()` 的表格。
+   */
+  | { kind: 'loading' }
+  /** 确定没有（当前实测不存在这种页面，但分支必须留 —— 判据是"确定的空"） */
+  | { kind: 'absent' }
+  /** 非播放页 → 整块不渲染 */
+  | { kind: 'not-play-page' };
+
+/** 合法 BV 串的唯一判据，与 `video-page.ts:173` 的活动页同一条 */
+const BV_PATTERN = /^BV[0-9A-Za-z]+$/;
+
+/**
+ * 把三份事实算成 BV 号的四态 —— **stale 判据的唯一位置**（PLAN §3-B）。
+ *
+ * ## 输入里为什么既有 `playInfo` 又有 `pageView`
+ *
+ * 两者回答的是不同的问题，**不能互相替代**：
+ *
+ * | 输入 | 来源 | 回答 |
+ * | --- | --- | --- |
+ * | `playInfo` | `parsePlayPage(location.href)`，**调用方每次取数现算** | URL 现在说是哪一集 |
+ * | `pageView.pageKey` | `pageState`（ISOLATED 侧内存） | 我手里这份数据是哪一集的 |
+ * | `pageView.bvid` | `pageState`（只有 PGC 页会填） | 那一集的 BV |
+ *
+ * ## 判据表（逐条对应 PLAN §3-B 的操作数 A / B）
+ *
+ * | 输入 | 输出 |
+ * | --- | --- |
+ * | `pageKind !== 'play'` 或 `playInfo === null` | `not-play-page` |
+ * | `playInfo.kind === 'video'` | `ready`，bvid = `playInfo.bvid`（URL 现派生） |
+ * | `playInfo.kind === 'festival'` | 同上 |
+ * | `playInfo.kind === 'pgc'` 且 `epId !== null`，`pageKey !== 'ep:'+epId` | **`loading`（stale）** |
+ * | 同上但相等 → 看 `pageView.bvid` | 合成串 → `ready`；`''` → `absent`；`undefined` → `loading` |
+ * | `playInfo.kind === 'pgc'` 且 `epId === null`（`ss` 形态）→ 直接看 `pageView.bvid` | 同上 |
+ *
+ * ## ⚠️ 三条必须写清的注释
+ *
+ * ### ① `ss` 形态的 `ready` 依据是"此刻尚未发生换集"，**不是**"epId 相等"
+ *
+ * `ss` 页 URL 里没有 epId（`/bangumi/play/ss28747`），所以上面的比对**没有操作数**。
+ * 但那时**根本还没发生换集** —— 首屏 `arc.bvid` 必然就是当前集，`ready` 天然成立。
+ * 这不是"漏判 stale"：一旦用户点了选集，实测 URL **立刻**变成 `/bangumi/play/ep…`
+ * （EVIDENCE §A-3-b ③），下一个取数周期操作数就回来了。
+ * **不为 `ss` 单独做退化分支。**
+ *
+ * ### ② `ss` 首屏的 bvid **不许按 URL 缓存**
+ *
+ * 实测同一个 `ss28747` 两次打开给出**不同的 BV**（`BV17BaA6dERY` → `BV1DxYP62EF3`，
+ * 页面按续播进度自动选集，EVIDENCE §A-3-b ②）。所以任何"URL → bvid"的缓存
+ * 都是错的 —— 这里**每次**现读 `pageView.bvid`，不落任何缓存、不做记忆。
+ *
+ * ### ③ 三条禁令（PLAN §3-A）
+ *
+ * - **禁止**读 `pageView.pageKey` 当 BV：UGC 换片后它是**旧值**
+ *   （`pageKey` 只在 `report()` 与 playview / ep-identity 两处写，SPA 换片不重跑 `report()`）
+ * - **禁止**复用 `main-world.js:1069-1080` 的 `festivalCurrentBvid()`：
+ *   它的 query 分支**没有全串校验**，垃圾串会原样返回
+ * - **禁止**跨类型 fallback：那会把"没读到"掩盖成"读到一个错的"
+ *
+ * @param pageKind  `parsePlayPage(location.href)` 是否为 null（调用方算，本文件不读 URL）
+ * @param playInfo  `parsePlayPage(location.href)` 的返回值 —— **每次取数现算的那一份**
+ * @param pageView  `pageState.view()`（`null` = 本页没有 / 没拿到）
+ */
+export function buildBvState(input: {
+  pageKind: PanelPageKind;
+  playInfo: PlayPageInfo | null;
+  pageView: PageTracksView | null;
+}): BvState {
+  const { pageKind, playInfo, pageView } = input;
+
+  /**
+   * ⚠️ 两个条件都要：`pageKind === 'play'` 来自入口的既有判据（它决定画质区画不画），
+   * `playInfo !== null` 是本函数**自己**要用的操作数。
+   * 只看其中一个的话，`pageKind === 'play'` + `playInfo === null` 会往下走到
+   * `switch` 的 `default`，那是个不存在的状态 —— 与其猜，不如按"非播放页"处理。
+   */
+  if (pageKind !== 'play' || playInfo === null) return { kind: 'not-play-page' };
+
+  /**
+   * 普通视频页：BV 在路径里，**现派生**。
+   *
+   * 不读 `pageView`，也不读 `pageView.pageKey` —— 后者的理由是 ③ 里那条：
+   * `report()` 一生只跑两次，UGC 换片后 `pageKey` 是**上一片**的。
+   * 而 `playInfo` 是本次取数时从 `location.href` 解析的，永远对得上当前 URL。
+   */
+  if (playInfo.kind === 'video') return { kind: 'ready', bvid: playInfo.bvid };
+
+  /**
+   * 活动页：`parseFestivalPage()` 已经做过 `^BV[0-9A-Za-z]+$` 全串校验
+   * （`video-page.ts:173`），所以这里的值可以直接用，不必再判一次。
+   */
+  if (playInfo.kind === 'festival') return { kind: 'ready', bvid: playInfo.bvid };
+
+  /**
+   * PGC：URL 里只有 `ep…`/`ss…`，BV 只可能来自 `pageView.bvid`。
+   *
+   * `epId !== null` 时才判 stale —— `ss` 形态没有操作数（注释 ①）。
+   */
+  if (playInfo.epId !== null && pageView !== null) {
+    const expectedKey = `ep:${playInfo.epId}`;
+    if (pageView.pageKey !== expectedKey) return { kind: 'loading' };
+  }
+
+  /**
+   * 到这里只剩两种可能：`ep` 形态且 key 相等，或 `ss` 首屏（没有操作数）。
+   * 两种都"此刻没有发生换集"，直接看 bvid 的三态。
+   */
+  const bvid = pageView?.bvid;
+
+  /** 读到合法串 → 真值 */
+  if (typeof bvid === 'string' && BV_PATTERN.test(bvid)) return { kind: 'ready', bvid };
+
+  /**
+   * ⚠️ **`''` 与 `undefined` 在这里必须分开**（硬约定 22）。
+   *
+   * `''` = 读到了、确定为空 → `absent`；
+   * `undefined` = 还没读到 → `loading`。
+   *
+   * 合并成 `if (!bvid) return {kind:'absent'}` 是本函数最可能的写法，
+   * 而它会让每个刚打开的番剧页**先闪一下**「这个页面没有 BV 号」再变成真值 ——
+   * 正是 `loggedIn` 那个 bug 的形状。
+   *
+   * 非法串（比如被伪造进来的垃圾）也落 `loading`：那是"本侧没拿到可信值"，
+   * 不是"这一页确定没有"。边界校验已经把它挡在 `pageState` 之外，
+   * 走到这里说明有人绕过了边界 —— 宁可显示读取中，也不要显示一个假的"没有"。
+   */
+  if (bvid === '') return { kind: 'absent' };
+  return { kind: 'loading' };
 }
 
 // ─────────────────────────── 纯函数 ───────────────────────────
@@ -227,6 +468,8 @@ export function buildQualityView(input: {
   pageStateKind: PageStateOutcome['kind'];
   /** 加载时间轴通道的结局，见 `QualityView.loading`。缺省 = `absent` */
   loading?: LoadingOutcome | undefined;
+  /** BV 号的四态。缺省 = `not-play-page`（与 `QualityView.bv` 同一条先例） */
+  bv?: BvState | undefined;
 }): QualityView {
   const { view, unlock, proxyEnabled, pageKind, pageStateKind } = input;
 
@@ -261,6 +504,11 @@ export function buildQualityView(input: {
        * 渲染层就不用再判一次页面类型（两处判据必然漂移）。
        */
       loading: { kind: 'absent' },
+      /**
+       * BV 同一条纪律：非播放页**一刀切成 `not-play-page`**，
+       * 即使调用方传了 `ready` 也覆盖 —— 非播放页没有"当前这一集"这回事。
+       */
+      bv: { kind: 'not-play-page' },
     };
   }
 
@@ -297,6 +545,7 @@ export function buildQualityView(input: {
     proxyEnabled,
     pageKind,
     loading,
+    bv: input.bv ?? { kind: 'not-play-page' },
   };
 }
 
@@ -417,6 +666,21 @@ export function buildPanelModel(input: {
   primary: PrimaryCard;
   clean: CleanPreferences | null;
   pageKind: PanelPageKind;
+  /**
+   * `parsePlayPage(location.href)` 的结果 —— **调用方每次取数现算的那一份**。
+   *
+   * ## ⚠️ 为什么必须由调用方传，本文件不许自己读 `location.href`
+   *
+   * 本文件顶部已经声明"面板自己不判 URL，那样会在 `check-page-gate` 里多出一份
+   * 手写判据"。而 BV 的 stale 判据**需要** URL 里的 epId（与 `pageKey` 比）。
+   * 所以这个矛盾只能这样解：**由入口解析、以参数传进来**。
+   *
+   * ## ⚠️ 传 `null` 不是错误
+   *
+   * `null` = 非播放页，或调用方没解析出来。两种都落到 `not-play-page`
+   * （`buildBvState` 的表格第一行）—— 那时整块不渲染，比猜一个 BV 好。
+   */
+  playInfo: PlayPageInfo | null;
   /** `account/summary` 的应答是否拿到了（区分"没配置"与"没读到"） */
   accountKnown: boolean;
   /** 取流通道的结局（区分"等数据"与"通道断了"） */
@@ -425,6 +689,7 @@ export function buildPanelModel(input: {
   loading?: LoadingOutcome | undefined;
 }): PanelModel {
   const { snapshot, pageView, primary, clean, pageKind, accountKnown, pageStateKind } = input;
+  const { playInfo } = input;
 
   const loading: LoadingOutcome = input.loading ?? { kind: 'absent' };
 
@@ -440,6 +705,12 @@ export function buildPanelModel(input: {
    */
   const unlock = describeUnlock(pageView, snapshot?.proxy.enabled !== false);
 
+  /**
+   * BV 四态。**只在这一处调用** `buildBvState()` —— 判据集中在那个纯函数里，
+   * 这里只做"把三份输入递过去"。
+   */
+  const bv = buildBvState({ pageKind, playInfo, pageView });
+
   const quality = buildQualityView({
     view,
     unlock,
@@ -447,6 +718,14 @@ export function buildPanelModel(input: {
     pageKind,
     pageStateKind,
     loading,
+    /**
+     * BV 四态从外面递进来。
+     *
+     * ⚠️ **不在 `buildQualityView` 内部调 `buildBvState`** —— 那会让那个只认识
+     * `PanelPageKind` 粗粒度类型的函数突然要认识 `PlayPageInfo` / `PageTracksView`
+     * 两个形状，职责边界变宽。判据仍然只在 `buildBvState` 一处。
+     */
+    bv,
   });
 
   return {
@@ -479,6 +758,8 @@ export function buildPanelModel(input: {
     pageKind,
     pageStateKind,
     pageView,
+    /** ⚠️ 必须原样透传（面板画 BV 块只读它，不读 `pageView.bvid`） */
+    bv,
     loading,
   };
 }
@@ -923,6 +1204,20 @@ export async function fetchPanelReplies(): Promise<{
  */
 export async function loadPanelModel(input: {
   pageKind: PanelPageKind;
+  /**
+   * `parsePlayPage(location.href)` 的结果 —— 2026-11-23（PLAN §3-F 的修正）。
+   *
+   * ## ⚠️ 必须**每次取数重新解析**，不许缓存
+   *
+   * `entrypoints/content-panel.content.ts` 曾在 `main()` 里算一次
+   * `const pageKind = detectPageKind();`，`loadOnce()` 闭包捕获它 ——
+   * 从 PGC 点相关推荐跳到 UGC（或反之）后，面板仍把当前页当成原来那类，
+   * BV 块会拿**上一类页面**的判据渲染，可能显示一个完全无关的 BV。
+   *
+   * 所以这个参数（以及 `playInfo`）都由调用方在**每次取数时**重新算。
+   * 传 `null` 不是错误：非播放页就是这个值（→ `not-play-page`）。
+   */
+  playInfo: PlayPageInfo | null;
   primary: PrimaryCard;
   /**
    * 用户选的取流身份（2026-11-11，Bug B 修复）。
@@ -947,7 +1242,7 @@ export async function loadPanelModel(input: {
    */
   streamingIdentity?: StreamingIdentity | null;
 }): Promise<PanelModel> {
-  const { pageKind, primary, streamingIdentity } = input;
+  const { pageKind, playInfo, primary, streamingIdentity } = input;
 
   const [replies, rawClean, loading] = await Promise.all([
     fetchPanelReplies(),
@@ -987,6 +1282,11 @@ export async function loadPanelModel(input: {
     primary,
     clean,
     pageKind,
+    /**
+     * ⚠️ **原样透传**，不在这里重算：本函数拿不到 `location.href` 的解析权
+     * （见 `loadPanelModel` 顶部注释与 `buildBvState` 的参数说明）。
+     */
+    playInfo,
     accountKnown: replies.account !== null,
     /** ⚠️ 结局**原样**传下去（`unanswered` 与 `absent` 表现必须不同） */
     loading,

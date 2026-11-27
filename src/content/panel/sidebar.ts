@@ -33,7 +33,7 @@
  * `stopPropagation()`，与 `badge.ts` 的做法一致。
  */
 
-import { iconClose } from './dom';
+import { iconClose, iconDiagnostics } from './dom';
 
 /** 面板自己的样式。**全部用 `tokens.css` 的变量，不许硬编码颜色**（`02-ui-spec.md` §6） */
 export const PANEL_CSS = `
@@ -263,6 +263,65 @@ export const PANEL_CSS = `
 .close:hover {
   background: var(--pluma-accent-bg);
   color: var(--pluma-text);
+}
+
+/* ── 头部右侧的按钮组（2026-11-21，入口重排 C-2）──
+   诊断图标与 × 并排，两者都是 24×24 的图标按钮，用 gap 2px 贴住：
+   图标本身的墨迹比命中区小一圈，2px 的间隙在视觉上已经是"分开的两个控件"，
+   更大的 gap 会让整组从标题右侧"飘"出来。 */
+.sheet-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* ── 全局诊断入口（2026-11-21，入口重排 C-2）──
+   ## 为什么提到 sheet-head 而不是留在某个 Tab 里
+   诊断回答的是"这个扩展此刻健不健康"，与用户正在看哪一页毫无关系。
+   留在「显示」Tab 时，用户在「画质」页发现画质不对，得先切到「显示」才找得到
+   排查入口 —— 而那时他已经忘了要查什么。
+
+   ## 与 .close 共用同一套尺寸口径
+   24×24 命中区 / --pluma-radius-control / 120ms 只动颜色。
+   ⚠️ **强调色只给"当前 / 可执行"（D2）**：静止态是 --pluma-text-muted，
+   hover 才升到 --pluma-text。这里**不用蓝色** —— 蓝意味着"这是当前页 / 现在该点它"，
+   而诊断是一个常驻的次要入口，抢注意力会误导。
+
+   ⚠️ 千万不要把这两个规则合成一条 「.close, .diag-open」 选择器：.close 的注释
+   已经在解释它自己的尺寸来源，合写会让"改一个控件顺手改了另一个"。
+
+   ⚠️ 本段属于 PANEL_CSS 的模板字符串，注释里**不许出现反引号**（会提前终止模板），
+   所以选择器一律用 「」 包，不写成 markdown 行内代码。 */
+.diag-open {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--pluma-radius-control);
+  background: transparent;
+  color: var(--pluma-text-muted);
+  font-family: inherit;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color var(--pluma-duration) var(--pluma-ease),
+    color var(--pluma-duration) var(--pluma-ease);
+}
+
+.diag-open:hover {
+  background: var(--pluma-accent-bg);
+  color: var(--pluma-text);
+}
+
+/* 键盘用户也要看得见焦点 —— 图标按钮没有文字，失焦时"我在哪"完全靠这一圈 */
+.diag-open:focus-visible {
+  outline: 2px solid var(--pluma-accent);
+  outline-offset: 1px;
 }
 
 .skeleton {
@@ -524,6 +583,8 @@ export const PANEL_CSS = `
 .pane-head {
   display: flex;
   align-items: center;
+  /* 2026-11-23（第 4 步）：胶囊右侧多了 BV chip，需要一个固定间距 */
+  gap: 8px;
 }
 
 /* 胶囊 18px 高（2026-11-16 度量）：原来靠 padding + line-height 撑出约 19.4px，
@@ -558,6 +619,93 @@ export const PANEL_CSS = `
 }
 
 .pill-bad {
+  background: color-mix(in srgb, var(--pluma-danger) 16%, transparent);
+  color: var(--pluma-danger);
+}
+
+/* ── BV 号 chip（2026-11-23，第 4 步；C-3 裁决）──
+   ## 静止态为什么**没有**底色和边框
+   它紧挨着状态胶囊。胶囊已经有底色（按 tone 分四色），chip 再上底色就是
+   两个色块并排抢注意力 —— 而 BV 是一个"你要用的时候才拿走"的值，
+   不是状态。所以静止态只有等宽文字。
+
+   ## hover 为什么浮 6px 圆角浅蓝底
+   浅蓝（--pluma-accent-bg）在 D2 裁决里的语义是「可交互」，
+   正好回答"这行字能点吗" —— 不需要额外的下划线或图标。
+   6px 圆角小于 --pluma-radius-control（8px）是刻意的：chip 只有 18px 高，
+   用 8px 会显得像个药丸，反而与旁边的胶囊撞型。
+
+   ## 用 color-mix 而不是新令牌
+   bv-copied / bv-failed 用的是 --pluma-ok / --pluma-danger 的 16% 混色，
+   与 .pill-good / .pill-bad 同一套配方（那里也是 16%）—— 不新造令牌，
+   明暗两套主题自动一致。
+
+   ⚠️ 本段在 PANEL_CSS 模板字符串内部，注释里**不许出现反引号**（会提前终止模板）。
+   选择器一律直接写，不写成 markdown 行内代码。 */
+.bv-chip {
+  flex: 0 0 auto;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--pluma-font-caption);
+  line-height: 1;
+  letter-spacing: 0.02em;
+  color: var(--pluma-text-muted);
+  cursor: pointer;
+  transition:
+    background-color var(--pluma-duration) var(--pluma-ease),
+    color var(--pluma-duration) var(--pluma-ease);
+}
+
+/* 只在真能复制时才给 hover 底。不可点的两种态是 .bv-chip-muted，见下 */
+.bv-chip:hover {
+  background: var(--pluma-accent-bg);
+  color: var(--pluma-text);
+}
+
+/* 按下时的反馈比 hover 深一档（18% vs accent-bg 的固定浅蓝）——
+   没有这个的话，点击到复制完成之间那几十毫秒完全没有"按下去了"的证据 */
+.bv-chip:active {
+  background: color-mix(in srgb, var(--pluma-accent) 18%, transparent);
+}
+
+/* 键盘用户：与 .diag-open:focus-visible 同一套焦点口径 */
+.bv-chip:focus-visible {
+  outline: 2px solid var(--pluma-accent);
+  outline-offset: 1px;
+}
+
+/* ── 不可点态：读取中 / 本页无 BV ──
+   ## 为什么不要 cursor: pointer
+   这两个态**点了没有反应**（没有绑 click）。给手型就是骗人点。
+
+   ## 为什么不上等宽字体
+   这里的文字是**句子**（「BV 读取中…」），不是标识符。
+   等宽会让它读起来像一串代码，与旁边那句人话的语感不一致。
+   覆盖掉 .bv-chip 的 font-family 与 cursor。 */
+.bv-chip-muted {
+  font-family: inherit;
+  letter-spacing: 0;
+  color: var(--pluma-text-muted);
+  cursor: default;
+}
+
+/* ── 复制成功：就地变「已复制 ✓」，1.2s 后由 panel.ts 摘掉本类 ──
+   绿色而非蓝：与 .pill-good 同一条语义（事实：正常），
+   也与 D2 裁决一致 —— 蓝只表示"可交互"，复制完成是一个事实。 */
+.bv-chip.bv-copied {
+  background: color-mix(in srgb, var(--pluma-ok) 16%, transparent);
+  color: var(--pluma-ok);
+}
+
+/* ── 复制失败：2.5s 后摘掉 ——
+   比成功久一倍：失败要读，而且用户往往需要重试一次。
+   用 danger 不是为了吓人，是让"没成"和"成了"在余光里就能分辨。 */
+.bv-chip.bv-failed {
   background: color-mix(in srgb, var(--pluma-danger) 16%, transparent);
   color: var(--pluma-danger);
 }
@@ -935,6 +1083,51 @@ export const PANEL_CSS = `
   white-space: nowrap;
 }
 
+/**
+ * ── 凭据健康行（2026-11-20，UI 审计）──
+ *
+ * ## 这个类也**从来没有样式**
+ *
+ * tabs.ts:985 是 el('span', 'acct-sub acct-health', healthText) ——
+ * acct-sub 生效、acct-health 空转。于是「凭据异常：…」与
+ * 「仅取流 · 6 个月后到期」**视觉完全同级**（同色同字号同字重）。
+ *
+ * 但按 tabs.ts:972-1000 那张宽高表，healthy === false 是**影响可用性**的信息 ——
+ * 它必须比"多久后到期"更醒目，否则用户会漏掉"这个号现在就用不了"。
+ *
+ * ## 只加"异常"那一档，正常态**保持与副标题同级**
+ *
+ * 正常态（「刚刚校验」/「N 分钟前校验」）是**卫生信息**，§2.4 的原话是
+ * 「过期是内部卫生，不该变成 UI 上的疑虑」。给它加粗/加色等于把例行检查
+ * 变成需要关注的事，那是反向噪音。
+ *
+ * ⚠️ **字号不在这里改**：acct-sub 已经是 --pluma-font-caption（11px），
+ * 再叠一条同值规则只是重复；这里只负责**颜色**与**不被省略号吃掉**。
+ *
+ * ⚠️ overflow:hidden 继承自 .acct-sub —— 凭据异常的原因可能较长，
+ * 但截断比换行好：.acct-main 是纵向 flex，多一行会把 B 卡撑高，
+ * 而那正是那段"副标题被挤断"的记录里同类的老问题。
+ * 完整原因**目前无处可看** —— 诊断页只有「本次加载 / 页内净化 / 环境自检 / 诊断日志」
+ * 四个分区，没有任何凭据健康字段（2026-11-20 QA 核实：在 diagnostics.ts 里
+ * grep health|reason 零命中）。所以这条截断**不能**靠"去诊断页看完整版"来兜。
+ *
+ * 目前不会截断：.acct-main 宽 229px，而 reason 最长是
+ * 「网络不可达，未能校验凭据」（account-info.ts），加前缀共 16 字 ≈ 176px。
+ * 若将来 reason 变长，要么扩 .acct-main，要么把完整原因加进诊断页 ——
+ * **不要**在这里放宽 nowrap（会把 B 卡撑高，见上）。
+ *
+ * ⚠️ 本段在 PANEL_CSS 模板字符串内部，注释里**不许出现反引号**（会提前终止模板，
+ * 整份 CSS 变成非法 TS），所以代码标识符一律不加 markdown 行内代码。
+ */
+.acct-health {
+  color: var(--pluma-text-muted);
+}
+
+/* 凭据异常：这是**事实异常**（绿/琥珀/红的语义里，凭据失效=红），不是"当前可执行" */
+.acct-health.bad {
+  color: var(--pluma-danger);
+}
+
 .acct-tag {
   flex: 0 0 auto;
   color: var(--pluma-text-muted);
@@ -980,11 +1173,129 @@ export const PANEL_CSS = `
   cursor: default;
 }
 
-/* 「确认退出」—— 危险色，让第二次点击**明显不同于第一次** */
+/**
+ * ⚠️ 本节**当前放在 .acct-btn.danger 之前，但顺序已不再是承重结构**
+ * （2026-11-20 QA 验收 P0 的第一轮修法；第二轮复位规则见下方
+ * 「acct-btn.ghost.danger」那段）。
+ *
+ * 留这段注释是当**历史记录**：它解释了 P0 是怎么发生的，
+ * 但**不要**据此以为挪动顺序会改变结果 —— 现在真正承重的是复位规则
+ * （静止 (0,3,0) / 悬停 (0,5,0)，两种状态都是硬胜）。
+ *
+ * ## 当时的现场
+ *
+ * .acct-btn.ghost 与 .acct-btn.danger 的特异性都是 (0,2,0) —— 同分时
+ * **源码靠后的那条胜**。而「退出取流账号」按钮运行时会被 classList.add('danger')
+ * 变成 acct-btn ghost danger（tabs.ts 的 removeBtn，点第一下确认时才加）。
+ * 若本节在 danger 之后，ghost 的 color: var(--pluma-text-muted) 会盖掉红色的
+ * --pluma-danger —— 实测（jsdom 注入真实 PANEL_CSS 算 computed style）：
+ *
+ *   改动前（.ghost 无 CSS）  acct-btn ghost danger → color: --pluma-danger   ✅ 红
+ *   改动后（.ghost 在 danger 后）→ color: --pluma-text-muted                ❌ 灰
+ *
+ * 也就是说那条"第二次点击明显不同于第一次"的视觉警示**被这一轮修复吃掉了**。
+ *
+ * ⚠️ 顺序只救得了**静止态**。悬停态 ghost:hover:not(:disabled) 是 (0,4,0)，
+ * 比 danger 的 (0,2,0) 高两档 —— 光靠顺序挪动无论如何都救不回来。
+ * 那个残留面由下面的复位规则解决，**这才是现在的承重结构**。
+ *
+ * ## 这个类原本**从来没有样式**（2026-11-20 UI 审计）
+ *
+ * tabs.ts 有四处 el('button', 'acct-btn ghost', …)：
+ *   - 重新登录 / 扫码登录取流账号
+ *   - 取消
+ *   - 退出取流账号（点第一下会加 danger）
+ *   - 检查更新
+ *
+ * 而 sidebar.ts 里搜不到 .ghost —— 于是它们全都退回 .acct-btn 的样子：
+ * 描边 + 透明底，与主按钮**只差一个填充色**。用户看到的是"一排长得差不多的框"，
+ * 分不出哪个是主操作。「立即更新」是实心蓝（.accent），「检查更新」与它并排 ——
+ * 那个对比本来应该在，实际不在。
+ *
+ * ## 修法：不要边框、不抢注意力，hover 才浮出来
+ *
+ * D2「强调色只给当前和可执行」的反面：**非主操作要能被认出来是次要的**。
+ * 去掉边框是最直接的手段（D1 也说"能用留白就不用线，能用线就不用框"）——
+ * 一个没有框的文字按钮，读起来就是"另一个选择"，而不是"另一个同等重要的操作"。
+ *
+ * ⚠️ **不改 .acct-btn 基类**：重新登录/取消/退出取流账号 之外还有
+ * 「立即更新」（.accent）、「确认退出」（.danger）依赖基类的框与 flex: 1 1 0。
+ * 动的只有 .ghost 这一档。
+ */
+.acct-btn.ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--pluma-text-muted);
+}
+
+/* hover 才给它"可点"的证据 —— 底色与全项目其它可点区域同一个（.row:hover） */
+.acct-btn.ghost:hover:not(:disabled) {
+  background: var(--pluma-accent-soft);
+  color: var(--pluma-text);
+}
+
+/* 「确认退出」—— 危险色，让第二次点击**明显不同于第一次**
+   源码位置已不重要（复位规则硬胜），与 .ghost 谁先谁后都一样。
+   当年靠顺序取胜的那段历史记在 .acct-btn.ghost 上方的注释里。*/
 .acct-btn.danger {
   border-color: var(--pluma-danger);
   color: var(--pluma-danger);
   font-weight: 600;
+}
+
+/**
+ * ⚠️ **「确认退出」悬停时也必须是红的**（2026-11-20 QA 验收 P0 的残留面）。
+ *
+ * 上一轮"把 .ghost 挪到 .danger 之前"只解决了**静止态** —— 两者特异性都是 (0,2,0)，
+ * 同分靠源码顺序，所以 ghost 在前、danger 在后就赢。
+ *
+ * 但**悬停态不是同分**：
+ *
+ * | 选择器 | 特异性 | 命中条件 |
+ * | --- | --- | --- |
+ * | .acct-btn.danger | (0,2,0) | 静止 / 悬停都命中 |
+ * | .acct-btn.ghost:hover:not(:disabled) | **(0,4,0)** | 只有悬停命中 |
+ *
+ * :not(:disabled) 会把它自己那一个类名算进特异性 —— 于是 ghost 的 hover
+ * 比 danger 高出整整两档。**顺序救不了特异性差距**，把 ghost 挪到多前面都没用。
+ *
+ * 后果：classList.add('danger') 之后用户把鼠标停在「确认退出」上，
+ * 颜色会跳回 --pluma-text（ghost:hover 定的是 var(--pluma-text)）。
+ * 也就是说"第二次点击明显不同于第一次"这个警示**在用户真正准备点它的时候失效**。
+ *
+ * ## 为什么单独写一条而不是给 .ghost 加 :not(.danger)
+ *
+ * 加 :not() 会把静止态的 .ghost 从 (0,2,0) 抬到 (0,3,0)，**与
+ * .acct-btn:hover:not(:disabled) 的 (0,3,0) 同分** —— 那就变成靠源码顺序决定
+ * hover 底色，.ghost 在后面会把它盖成 transparent（hover 没有反馈了）。
+ * 那是拿一个 bug 换另一个 bug。
+ *
+ * 这里选**纯增量**：两条既有规则一个字不动，只补一条特异性足够高的"复位"规则。
+ * 静止态 (0,3,0) 压过 danger 的 (0,2,0)，悬停态 (0,5,0) 压过 ghost 的 (0,4,0)
+ * —— 都是硬胜，不依赖顺序。
+ *
+ * ## ⚠️ 顺序与复位规则是**两层独立防线**，不是主从关系（2026-11-21 QA 实测）
+ *
+ * 上面那句「两条既有规则一个字不动」容易被读成"顺序仍然是承重结构，复位规则只是补丁"。
+ * **实测不是**。QA 做了三个叠加变异，跑 acct-danger-cascade.test.ts：
+ *
+ * | 变异 | 结果 | 含义 |
+ * | --- | --- | --- |
+ * | 只把 .ghost 挪到 .danger 之后（复位规则保留） | 🟢 2 passed | 有复位规则时顺序无所谓 |
+ * | 只删复位规则（顺序不动） | 🔴 1 failed | 复位规则是承重的 |
+ * | 删复位规则 **+** 挪顺序（= 原始 bug 态） | 🔴 2 failed | 两者同时坏才回到原始 bug |
+ *
+ * 所以这是**纵深防御**：谁单独失效都不致回归。别因为它俩互为备份就把复位规则删掉，
+ * 也别因为顺序现在不承重就随意挪动 —— 挪了不红不代表挪得对，只是还有另一层接着。
+ *
+ * ⚠️ 本段在 PANEL_CSS 模板字符串内部，注释里**不许出现反引号**（会提前终止模板）。
+ * 选择器一律直接写，不加 markdown 行内代码。
+ */
+
+.acct-btn.ghost.danger,
+.acct-btn.ghost.danger:hover:not(:disabled) {
+  border-color: var(--pluma-danger);
+  color: var(--pluma-danger);
 }
 
 /* 登录 / 退出的结果提示 */
@@ -1333,6 +1644,41 @@ export const PANEL_CSS = `
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: var(--pluma-font-caption);
   word-break: break-all;
+}
+
+/**
+ * ── 日志正文的切块（2026-11-20，UI 审计）──
+ *
+ * ## 这个类也**从来没有样式**
+ *
+ * log-viewer.ts:275 把 messageChunks() 的每一块塞进一个
+ * el('span', 'diag-log-chunk', chunk)，而 sidebar.ts 里搜不到 .diag-log-chunk。
+ *
+ * messageChunks() 的注释（log-viewer.ts:83）写着它的目的：
+ * 「长文本按行、再按 200 字分块：**一整条大文本节点在排查时无法选中/复制局部**」。
+ *
+ * 也就是说：切块是为了**让用户能只选中其中一行/一段**。
+ * 但这条类名从来没定义 —— span 默认是 inline，相邻块会连成一段连续文本，
+ * 切块边界对用户体验毫无影响。**那 30 行切分逻辑近乎白做。**
+ *
+ * ## 修法：只补两个缺口
+ *
+ * ⚠️ 不用 display:block —— .diag-log-full 已经是 display:flex;
+ * flex-direction: column（上半条规则），它的子元素**本来就是 flex item**、
+ * 已经各占一行。所以真正的缺口不是"分段"，而是：
+ *
+ *   - **空的 chunk**（messageChunks 对空行 push('')）在 flex column 里
+ *     会塌成 0 高度 —— 空行是原文的一部分，必须留一行的高度；
+ *   - **每块要能被单独选中**，否则跨块拖选时浏览器按渲染行合并处理。
+ *
+ * 所以这条规则只做两件事：**空块留高度**、**每块可被单独选中**。
+ * 断行不用管：父级的 break-all 已经覆盖，子元素继承即可。
+ */
+.diag-log-chunk {
+  /* flex item 默认 min-height:auto，空文本会是 0 —— 补一行高度，保留原文的空行 */
+  min-height: 1.5em;
+  /* 每块独立可选中：跨块拖选时按块边界走，而不是按渲染行 */
+  user-select: text;
 }
 
 .diag-log-tech {
@@ -1845,6 +2191,47 @@ export const PANEL_CSS = `
 .ld-tone-accent {
   color: var(--pluma-accent);
 }
+
+/* ── 减少动态效果（2026-11-20，UI 审计）──
+
+   ## 为什么必须有这一节
+
+   docs/02-ui-spec.md §6.3 明写：「动效 120ms ease-out，只动颜色与 transform；
+   **prefers-reduced-motion 归零**」。
+
+   而 2026-11-20 审计发现**全项目零命中** —— 在 src/ 与 entrypoints/
+   的所有 .ts / .css 里一条都没有（只有 prefers-reduced-transparency，
+   那是另一件事，在 .sheet 那段）。
+
+   后果：Tab 下划线、开关旋钮、hover 底色、速览行在用户开了
+   "减少动态效果"之后**照旧在动**。这不是审美问题 ——
+   前庭功能障碍的用户会因为界面持续位移而眩晕，那是一个无障碍缺陷。
+
+   ## 为什么是 * 而不是逐条 transition:none
+
+   这条 CSS 在**面板自己的 shadow root** 里（host.ts:112-117 用
+   document.createElement('style') + textContent 追加进 shadow），
+   * 只命中面板内部的元素，**碰不到宿主页面**。
+   （反例：若这条写在注入页面的全局样式里，* 会改掉 B站 的动画 —— 那是越界。）
+
+   逐条写 transition:none 要维护一份"所有会动的元素"清单，
+   而那正是会漏的东西 —— 本次审计的三条空转类就是"清单漏了"的产物。
+
+   ## ⚠️ !important 在这里是**必要**的
+
+   项目里几乎不用 !important。这里用的理由是：要压掉的是**各自写的**
+   transition 简写（.row / .switch / .tab / .acct-btn / .ld-quick 各一套），
+   它们的特异性都是 (0,1,0)，而 * 是 (0,0,0) —— 不加 !important 一条都压不住。
+   这是"全局归零规则"这一类唯一被允许的用法。
+
+   ⚠️ 放在 PANEL_CSS **最末尾**：* 与单类选择器的顺序无关（有 !important），
+   但保持在末尾能让"最后一段是全局兜底"这件事一眼看得出来。 */
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
 `;
 
 /** 面板从静息切到展开 / 收回时要做的动作，由 `mountSidebar` 返回 */
@@ -1902,6 +2289,24 @@ export interface SidebarOptions {
    */
   onOpen?: (() => void) | undefined;
   /**
+   * 打开诊断浮层（2026-11-21，入口重排 C-2）。
+   *
+   * ## 为什么要一个回调，而不是 sidebar 自己去做
+   *
+   * 「诊断」是一个**二级浮层**，它的状态（`diagData` / 返回栈 / 采集动作）
+   * 全在 `panel.ts` 的编排层里。`sidebar.ts` 只搭壳，**不认识诊断页**
+   * —— 也不该认识（依赖方向：`panel.ts` 已经 import 本文件的 `PANEL_CSS`，
+   * 反过来 import 就成环了）。
+   *
+   * 所以这里只表达"用户点了头部那个图标"，真正的动作由入口接线到
+   * `PanelController.openDiagnostics()`（见 `entrypoints/content-panel.content.ts`）。
+   *
+   * ⚠️ **不传就不渲染那颗按钮**：渲染一个点了没反应的图标，比没有更糟
+   * （handoff §2.3 第 9 条）。单测里 `mountSidebar(shadow)` 不传这一项，
+   * 那时头部只有标题与 ×，行为与改造前完全一致。
+   */
+  onOpenDiagnostics?: (() => void) | undefined;
+  /**
    * **每次从展开变为收起时**回调一次（2026-11-10）。
    *
    * ## 为什么需要它
@@ -1930,7 +2335,7 @@ export interface SidebarOptions {
  *     比没有更糟（用户会以为功能坏了）。
  */
 export function mountSidebar(shadow: ShadowRoot, opts: SidebarOptions = {}): SidebarHandle {
-  const { body, onOpen, onClose } = opts;
+  const { body, onOpen, onClose, onOpenDiagnostics } = opts;
   const panel = document.createElement('div');
   panel.className = 'panel';
 
@@ -1954,13 +2359,56 @@ export function mountSidebar(shadow: ShadowRoot, opts: SidebarOptions = {}): Sid
   title.textContent = 'Pluma';
   head.appendChild(title);
 
+  /**
+   * ## 头部右侧按钮组：诊断 + 收起（2026-11-21，入口重排 C-2）
+   *
+   * 诊断从「显示」Tab 提到这里，成为**全局入口** —— 任何 Tab 都点得到。
+   * 理由见 `SidebarOptions.onOpenDiagnostics` 的注释。
+   *
+   * ⚠️ 用一层 `.sheet-actions` 包住而不是把两个按钮直接 append 到 `head`：
+   * `sheet-head` 是 `justify-content: space-between` 的**两段式**（标题 | 按钮组），
+   * 直接塞两个按钮会变成"标题 / 诊断 / ×"**三段均分**，
+   * 诊断图标会飘到面板正中 —— 看起来像标题的一部分。
+   */
+  const actions = document.createElement('div');
+  actions.className = 'sheet-actions';
+
+  /**
+   * ⚠️ **不传 `onOpenDiagnostics` 就不渲染这颗按钮**（不是渲染一个点了没反应的图标）。
+   * handoff §2.3 第 9 条：死控件比没有控件更糟。单测与"面板还没接上"的路径都走这一支。
+   */
+  if (onOpenDiagnostics) {
+    const diag = document.createElement('button');
+    diag.className = 'diag-open';
+    diag.type = 'button';
+    // 图标是脉搏波形；为什么不用仪表盘 / ⓘ 见 dom.ts 的 iconDiagnostics
+    diag.appendChild(iconDiagnostics());
+    diag.setAttribute('aria-label', '诊断');
+    /**
+     * ⚠️ 必须 `stopPropagation()`：面板里每个交互点都要拦冒泡。
+     *
+     * 不拦的话点击会冒泡到 B站 页面（首页推荐卡片在 body 层监听 → 直接跳走一个视频）。
+     *
+     * 钉住态由 `panel` 上的**捕获阶段**监听负责（早于这里），所以拦冒泡
+     * 不会让面板在鼠标离开时收起 —— 那正是 2026-11-10 真机 bug 的修法。
+     */
+    diag.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      ev.preventDefault();
+      onOpenDiagnostics();
+    });
+    actions.appendChild(diag);
+  }
+
   const close = document.createElement('button');
   close.className = 'close';
   close.type = 'button';
   // `×` 换成内联 SVG：字形高度交给字体 = 控件尺寸不可控（见 dom.ts 的 iconClose）
   close.appendChild(iconClose());
   close.setAttribute('aria-label', '收起面板');
-  head.appendChild(close);
+  actions.appendChild(close);
+
+  head.appendChild(actions);
 
   sheet.appendChild(head);
 

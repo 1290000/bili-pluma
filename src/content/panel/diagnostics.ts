@@ -29,7 +29,7 @@
 import type { DiagEntry, DiagRow } from '@platform/diagnostics/collect';
 import { tipFor } from '@platform/diagnostics/collect';
 import { buildLogExport, buildLogFileName } from '@core/diagnostics/export-model';
-import { computeOverview, summarizeLogs } from '@core/diagnostics/overview';
+import { adCleanBucket, computeOverview, summarizeLogs } from '@core/diagnostics/overview';
 import type {
   AdCleanView,
   HealthCounts,
@@ -928,7 +928,7 @@ export function loadingSectionNodes(outcome: LoadingOutcome): HTMLElement[] {
  * | --- | --- | --- | --- |
  * | `working` | 标记数 > 0 | `已标记 N 处广告位` | 正常 |
  * | `suspect` | 有候选、标记 0 | `找到 N 个候选位置，但没有一处命中广告判据` | 中性 |
- * | `dead` | 连候选都没有 | 播放页：`本页没有广告位（正常）`；类型未知时：`整页没有广告位结构（判据可能失效）` | 警告 |
+ * | `dead` | 连候选都没有 | 播放页：`本页没有广告位（正常）`；类型未知时：`整页没有广告位结构（判据可能失效）` | 播放页中性；类型未知时警告 |
  *
  * `suspect` 为什么**不用**警告色：预筛（33 个选择器）宽于判据是**设计**，
  * 候选在而判据不命中完全可能是"这些候选本来就不是广告"。
@@ -937,7 +937,11 @@ export function loadingSectionNodes(outcome: LoadingOutcome): HTMLElement[] {
  *
  * ⚠️ 播放页（UGC / PGC / 活动页）本来就没有信息流广告位。2026-11-20 实测
  * 用户反馈在那儿说"判据可能失效"是误报，所以正文按 `parsePlayPage()` 的
- * `playPageKind` 分流；**色调与 overview 计数都不变**（`dead` 仍是 warn）。
+ * `playPageKind` 分流。**色调与 overview 计数**：2026-11-23 起三种播放页
+ * （`pgc` / `video` / `festival`）的 `dead` 一律降为**中性**（用户裁决
+ * 「改成不报警」，第三轮补充把活动页一并纳入 —— 正文处理本来就已含活动页，
+ * 两侧必须同口径，否则会出现「文案说正常、计数仍 warn」）。判据在
+ * `@core/diagnostics/overview` 的 `adCleanBucket()`，**这里不许再写一遍**。
  *
  * ## 为什么先有一句"这段看什么"
  *
@@ -965,7 +969,16 @@ function adCleanSection(
    */
   const card = el('div', 'diag-ad-card');
   const note = el('p', 'diag-ad-verdict', adCleanVerdictText(ad, playPageKind));
-  if (ad.verdict === 'dead' || ad.containerMissing) note.classList.add('warn');
+  /**
+   * ⚠️ 色调判据走 `adCleanBucket()`（全仓唯一），**不在这里另写一份**。
+   *
+   * 只对 `warn` 加类：`good` / `unknown` 都保持中性 —— 三态纪律说
+   * 「页面本来没广告位」≠「净化正常工作」，所以未命中不是加 `ok` 的理由，
+   * 也不该靠"没加类"去暗示正常（那是样式缺省，不是语义）。
+   *
+   * `containerMissing` 仍走 warn（与概览计数同源，见 `adCleanBucket()` 的注释）。
+   */
+  if (adCleanBucket(ad, playPageKind) === 'warn') note.classList.add('warn');
   card.appendChild(note);
 
   /**
@@ -1004,9 +1017,11 @@ function adCleanSection(
   /**
    * ⚠️ `dead` 曾画成 `bad`，但同段结论句（`pane-note.warn`）与 `computeOverview()`
    * 都把它当警告 —— 三处口径不一致会让活动页凭空多一个"异常"。
-   * 2026-11-20 统一成 warn：页面本来就没有广告位 ≠ 扩展故障。
+   * 2026-11-20 统一成 warn；2026-11-23 又按用户裁决「改成不报警（中性）」
+   * 把**播放页**的那一档降成中性 —— 两轮都只改一处判据（`adCleanBucket()`），
+   * 所以概览卡与这张卡的计数/色调不会漂移。
    */
-  if (ad.verdict === 'dead' || ad.containerMissing) markedRow.classList.add('warn');
+  if (adCleanBucket(ad, playPageKind) === 'warn') markedRow.classList.add('warn');
   facts.appendChild(markedRow);
 
   card.appendChild(facts);
@@ -1144,16 +1159,45 @@ const OVERVIEW_TARGET_ORDER: Record<OverviewBucket, readonly string[]> = {
   unknown: ['diag-group-facts', 'diag-group-adclean', 'diag-group-playback', 'diag-group-logs'],
 };
 
-function bucketOfRow(row: DiagRow): OverviewBucket {
+/**
+ * 一行的三态归属 —— 供「点指标跳到哪一组」用。
+ *
+ * ⚠️ **判据必须与 `computeOverview()` 一字不差**：纯展示信息
+ * （`informational === true`，如「对比结论」「主账号昵称」「可见窗口数」）
+ * 不进任何一档。那里是 `if (row?.informational === true) continue;`，
+ * 这里是 `return null`，语义完全等价。
+ *
+ * 不跳过的后果（2026-11-23 真机）：番剧页 7 行 informational 被算成
+ * `unknown` 候选 → 点「未知」的第一个命中是「环境自检」，
+ * 而那里一个未知项都没有 → **一次空跳转**。
+ *
+ * ⚠️ 必须是**正向白名单** `=== true`，不许写 `if (row.informational)`：
+ * 后者是"truthy 即跳过"，会把构造出来的 `informational: 'yes'` 之类一并吞掉，
+ * 与三态纪律的 fail-closed 相反。
+ *
+ * `null` 表示"不参与归属"，调用方 `map(...).filter(...)` 过滤。
+ */
+function bucketOfRow(row: DiagRow): OverviewBucket | null {
+  if (row?.informational === true) return null;
   if (row?.ok === true) return 'good';
   if (row?.ok === false) return 'bad';
   return 'unknown';
 }
 
-function bucketOfAdClean(ad: AdCleanView): OverviewBucket {
-  if (ad.containerMissing === true || ad.verdict === 'dead') return 'warn';
-  if (ad.verdict === 'working') return 'good';
-  return 'unknown';
+function bucketOfAdClean(
+  ad: AdCleanView,
+  playPageKind?: NonNullable<ReturnType<typeof parsePlayPage>>['kind'] | null,
+): OverviewBucket {
+  /**
+   * ⚠️ **判据不在这里** —— 直接转调 `@core/diagnostics/overview` 的
+   * `adCleanBucket()`（全仓唯一）。这里只做"档位 → 概览桶"的类型对齐。
+   *
+   * 为什么必须转调而不是各写一份：同一个判断曾经散在五处，2026-11-20
+   * 因为「三处口径不一致」让活动页凭空多一个"异常"；本轮（播放页误报
+   * 「需处理」）是同一类病的第二次发作。收敛成一个纯函数之后，
+   * 改一处就是改全部，不存在"漏同步"。
+   */
+  return adCleanBucket(ad, playPageKind);
 }
 
 /** 分组卡：复用 `.unlock-card` 材质，不叠第二层卡片 */
@@ -1229,6 +1273,30 @@ function logSummaryBar(
     const failed = el('div', 'diag-row bad');
     failed.appendChild(el('span', 'diag-dot'));
     failed.appendChild(el('span', 'diag-label', '诊断日志读取失败'));
+    /**
+     * ## ⚠️ 这里**故意不用** `RECOVERY_HINT`（2026-11-20 UI 审计提出的 P2）
+     *
+     * `panel-data.ts` 的 `RECOVERY_HINT` = 「收起重开面板可重试」，是全项目统一的
+     * "下一步该做什么"。看起来这里也该统一，但**两者的补救动作真的不一样**：
+     *
+     * | 场景 | 重开面板够不够 | 为什么 |
+     * | --- | --- | --- |
+     * | 普通读失败（消息超时、后台没醒） | **够** | 重开会重走一遍 `loadOnce()` |
+     * | 本行的 `logsMeta.ok === false` | **不够** | 这个字段只在**孤儿态**为假 |
+     *
+     * 判据在 `panel.ts` 的 `probeLogsReadability()`：它探的是
+     * `chrome.storage.local.get(null)` 抛不抛。会抛的只有
+     * `Extension context invalidated` —— 也就是**扩展刚更新过、这个 content script
+     * 所属的上下文已经销毁了**。这种情况下 `chrome.*` 整个都没了，
+     * 面板收起再打开（还是同一个死掉的上下文里）**仍然是死的**，必须先 F5。
+     *
+     * 所以这句写「刷新页面后重开面板」：**刷新在前、重开在后**，顺序就是因果。
+     * 换成 `RECOVERY_HINT` 会让用户收起再打开、看到一模一样的失败，
+     * 然后合理地认为"这个功能坏了"。
+     *
+     * ⇒ 想统一的时候先看 `logsMeta.err`：它是不是那几个孤儿态指纹
+     * （见 `describeLogsError()` 的 `KNOWN` 表）。不是的话才轮得到 `RECOVERY_HINT`。
+     */
     failed.appendChild(el('span', 'diag-value', '读取失败，刷新页面后重开面板'));
     failed.title = '页面里的扩展可能刚更新过（孤儿态）';
     wrap.appendChild(failed);
@@ -1334,15 +1402,41 @@ export function diagnosticsPane(
    * 两处崩溃点都改成读 `meta` → 结构上不可能再出现"补了一处漏了另一处"。
    */
   const meta: LogsMeta = data.logsMeta ?? describeLogsMetaFallback();
-  const overview = computeOverview(data.rows, meta, data.loading, data.adClean);
+  /**
+   * ⚠️ 第 5 个参数 `data.playPageKind` **必须传**：不传的话 `dead` 会退回
+   * 旧的 warn 口径，于是概览卡上仍然挂着那个播放页的假「需处理」——
+   * 正是本轮要修的症状。判据本身仍然只有一处（`adCleanBucket()`）。
+   */
+  const overview = computeOverview(data.rows, meta, data.loading, data.adClean, data.playPageKind);
 
   /**
    * 四档在**当前数据**里各落在哪些分组。与 `computeOverview()` 用同一批输入，
    * 所以点「异常」会去真正有红行的「环境自检」，而不是固定跳到日志摘要。
+   *
+   * ## 三处口径必须与 `computeOverview()` 对齐（2026-11-23 第三轮）
+   *
+   * 1. **`informational` 行不参与任何一档** —— 靠 `bucketOfRow()` 返回 `null`
+   *    再过滤。否则那 7 行纯展示信息会被算成 `unknown` 候选，点「未知」
+   *    第一个命中「环境自检」而那里一个未知项都没有 → 空跳转。
+   * 2. **净化格按真实 DOM id 挂**（`'diag-group-adclean'`），不再借用
+   *    `OVERVIEW_TARGETS.warn`。原先那个写法等于假设"净化永远是 warn"，
+   *    而现在的净化格在播放页会产出 `'unknown'`。
+   * 3. **`pgc` / `festival` 的 `unknown` 不进候选** —— 与 `computeOverview()`
+   *    里 `adsNotRun` 同一判据。否则概览说"未知 0"、点下去却跳到净化组，
+   *    又是一次空跳转。
    */
+  const adCleanBucketNow =
+    data.adClean === undefined ? null : bucketOfAdClean(data.adClean, data.playPageKind);
+  /** 净化器没启动的页（`content-home.content.ts` 的 `kind === 'other'` 早退） */
+  const adCleanNotRun =
+    (data.playPageKind === 'pgc' || data.playPageKind === 'festival') &&
+    adCleanBucketNow === 'unknown';
+
   const bucketsByGroup: Record<string, OverviewBucket[]> = {
-    [OVERVIEW_TARGETS.good]: data.rows.map(bucketOfRow),
-    [OVERVIEW_TARGETS.warn]: data.adClean === undefined ? [] : [bucketOfAdClean(data.adClean)],
+    [OVERVIEW_TARGETS.good]: data.rows
+      .map(bucketOfRow)
+      .filter((b): b is OverviewBucket => b !== null),
+    'diag-group-adclean': adCleanBucketNow === null || adCleanNotRun ? [] : [adCleanBucketNow],
     'diag-group-playback': [
       data.loading.kind === 'ok' ? 'good' : data.loading.kind === 'unanswered' ? 'bad' : 'unknown',
     ],

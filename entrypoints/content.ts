@@ -34,6 +34,7 @@ import {
   describeTracks,
 } from '@/src/content/isolated/badge-input';
 import { PageState } from '@/src/content/isolated/page-state';
+import { parseEpIdentity } from '@/src/content/isolated/ep-identity';
 import {
   canSkipPgcInjection,
   isBetterStream,
@@ -43,6 +44,7 @@ import {
   isVideoInfoTruncated,
   loadCachedVideoInfo,
   maxVideoHeight,
+  readBvidFromSsr,
   readCidFromSsr,
   shouldPersistPgcCache,
   /**
@@ -970,6 +972,33 @@ function listenMainWorld(): void {
       });
 
       /**
+       * ## 首屏的 BV 号（2026-11-23，PLAN §3-D）
+       *
+       * PGC 页 URL 里只有 `ep…` / `ss…`，BV 只存在于页面数据里 ——
+       * 首屏那份就在 `__playinfo__.result.arc.bvid`（实测 `BV1Xy4y1v7Mj`）。
+       * 普通视频页 / 活动页在这里**什么都不做**：它们的 BV 在 URL 里，
+       * 由 `panel-data.ts` 的 `buildBvState()` 每次取数现派生
+       * （存进 `pageState` 会与 `pageKey` 一起漂，见 PLAN §3-A）。
+       *
+       * ## ⚠️ 位置：**必须在 `applySsr` 之后、`gateSsrPlayinfo` 之前**
+       *
+       * `gateSsrPlayinfo()` 在 `handledCid === cid`（第二次上报同一集）或
+       * `alreadyTried` 时返回 `skip` → 下面 `return`。放在它**之后**的话，
+       * 第二 / 第三次上报就永远走不到这里 —— 而那几次正是 `__INITIAL_STATE__`
+       * 或 setter 补偿上报的时机，于是首屏 BV 可能一直拿不到。
+       *
+       * 放在 `applySsr` 之后是为了让"这一页已经登记了"先成立，
+       * 避免出现"有 bvid 但没有 pageKey"的组合（`view()` 那时返回 `null`，
+       * `bvid` 反正也读不到）。
+       *
+       * ⚠️ 只有 PGC 页会命中：其它类型的 `readBvidFromSsr()` 结果哪怕非 `null`
+       * 也不该写 —— 但实测只有 PGC 的 SSR 里有 `arc`，所以这里不额外判页面类型
+       * （多一个判据就多一处可能与 `parsePlayPage` 分裂的地方）。
+       */
+      const ssrBvid = readBvidFromSsr(d.data);
+      if (ssrBvid !== null) pageState.setBvid(ssrBvid);
+
+      /**
        * ## 主账号显示档案的回写（ADR 0025）—— **全项目唯一写入点**
        *
        * 目的：非播放页（首页 / 空间 / 收藏夹）点开 popup 时也能看到主账号昵称。
@@ -1084,6 +1113,53 @@ function listenMainWorld(): void {
       pgcReloadTrace.callbackTakeover = true;
       pgcReloadTrace.orchestrateExit = 'callback-takeover';
       pageState.applyPlayback(d.json ?? null);
+      return;
+    }
+
+    /**
+     * ## SPA 换集的**集身份**（BV 号）—— 2026-11-23，PLAN §3-C
+     *
+     * 主世界在读到 `/ogv/player/playview` 响应、`JSON.parse` 成功后**无条件**发这条
+     * （只要 `data.arc.bvid` 合法），与它下面接着做的换流成败**完全解耦**。
+     * 理由见 `ep-identity.ts` 的文件头：搭 `pgc-playview-stream` 有三条死路
+     * （字段被 `sanitizeForCapability` 静默剥 / 8 处早退不发 / durl 降级出口压根不发）。
+     *
+     * ## ⚠️ 为什么放在 `pgc-playview-stream` **之前**（顺序有语义）
+     *
+     * 同一轮 `postMessage` 是**有序**的（主世界先发 ep-identity、后发 playview-stream
+     * 或之后什么也不发）。放在前面让"这一集是谁"先落地，随后那条（如果有）
+     * 只补能力 —— 与 `f29ccc1` 那次补报"先清后写"同一条纪律。
+     *
+     * 反过来放也没有正确性问题（两条消息写的是不同字段），但把**身份**排在前
+     * 让读代码的人一眼看到"身份 → 能力"这个因果顺序。
+     *
+     * ## ⚠️ 边界校验必须做（不在这里手写，走 `parseEpIdentity`）
+     *
+     * 主世界 → ISOLATED 这条通道**不验 token**，页面脚本可以伪造一条；
+     * 而 `bvid` 会被**复制进剪贴板**。所以校验在这里做一次，
+     * 下游（`pageState` / `panel-data`）只信任类型，不许各处再 `?? ''` 兜底。
+     */
+    if (d.type === 'pgc-ep-identity') {
+      const identity = parseEpIdentity(d);
+      if (identity) {
+        /**
+         * ## ⚠️ 写序固定：**先** `setPageKey()`，**后** `setBvid()`
+         *
+         * `setPageKey()` 换 key 时会把 `bvid` 清回 `undefined`（"新 pageKey + 旧 bvid"
+         * 是一个会被 `view()` 读到并**谎报成 ready** 的组合）。所以顺序反了会先写
+         * 新 bvid、再被 key 变更清掉 —— 表现为"换集后 BV 一直读取中"。
+         *
+         * 而且 `setPageKey()` 在 key 未变时**直接 return**，这正好让"同一集重复
+         * playview（换画质 / 播放器重发）"不误清 bvid —— 那条 `return` 在这里是**帮手**，
+         * 不是要绕过的东西。所以 bvid 必须走**独立**的 `setBvid()`。
+         *
+         * 没有 `cid` 时不换 key（只写 bvid）：主世界发的是 `arc.cid ? String(…) : ''`，
+         * 缺 cid 说明响应形状异常，那时换 key 无从谈起，但 bvid 依然可信。
+         */
+        if (identity.cid) pageState.setPageKey(pgcPageKeyForCid(identity.cid), 1);
+        pageState.setBvid(identity.bvid);
+        reportQuality({ height: 0, note: `[PGC] 换集身份已更新 bvid=${identity.bvid}` });
+      }
       return;
     }
 

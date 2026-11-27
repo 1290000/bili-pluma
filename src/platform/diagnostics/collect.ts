@@ -225,30 +225,99 @@ async function pageTracksRowsFrom(
   const neutral = primary.reason === 'same-identity';
 
   /**
-   * ## 活动页：`absent` 是**技术上必然**，不是异常（HANDOFF 硬约定 21）
+   * ## 播放页「本页不做主账号对比」的**全部**形态（2026-11-27 修正）
    *
-   * 活动页只有 `window.__INITIAL_STATE__`，没有 `__playinfo__`；主账号基线在那儿
-   * 根本取不到。把这条标成 `ok: false` 会让活动页多出一个假异常，还把
-   * `tipFor()` 的第一优先结论变成「主账号基线不可用」，遮蔽真正要看的东西。
+   * ADR 0024 :43：主账号能力基线在 PGC / 活动页「**没有，且不做**」。
+   * 所以"拿不到基线"的原因**不止 `absent` 一种**，三种都在设计之内：
    *
-   * 与 `same-identity` 同一手法：**不设 `ok`**（走 unknown），并如实说明原因。
-   * 普通视频页真的没有 `__playinfo__` 仍然保持 `ok: false` —— 那才是异常。
+   * | reason | 真机实证 | 为什么不是故障 |
+   * | --- | --- | --- |
+   * | `absent` | `ep:3854817`（2026-11-21） | 页面根本没有 `__playinfo__` |
+   * | `unparsable` | `ss:28747`（2026-11-27） | PGC SSR 只有 `durl`、没有 `dash`，`capabilityOf()` 必然 null（ADR 0024 :82-84） |
+   * | `client-written` | 潜伏（ADR 0024 说这是 PGC 常态） | 那份 `__playinfo__` 是页面自己（取流账号身份）写的 |
    *
+   * ### `unparsable` 为什么**必然**出现在 PGC 页（实测复现，不是推理）
+   *
+   * ```
+   * PGC 的真机 SSR：{ result: { video_info: { timelength, durl:[…], quality } } }
+   *   parsePlayurl → { dash: null, durlLen: 1 }      ← 解析成功
+   *   capabilityOf → null                            ← rank.ts:31-32 `if (!dash) return null`
+   *   → page-state.ts `else if (reason !== 'ssr') reason = 'unparsable'`
+   * ```
+   *
+   * ADR 0024 :82-84 原话：「实测 PGC 的 SSR 是纯 `durl`/`durls`、`type: 3`，
+   * **没有 `dash`**，`durl` 里没有 `height`，反推不出档位。」
+   * 所以「有数据但解析不出轨道」是**页面结构**，不是我们的解析器出错。
+   *
+   * ⚠️ **`ssr` 必须排除**：那是真的拿到了可用基线（`capabilityOf` 非 null），
+   * 该计 good，不许一起中性化。反向验证见用例「`pgc + ssr → ok:true`」。
+   * ⚠️ **`same-identity` 必须排除**：它已有独立的 `neutral` 通路（不设 ok、
+   * 落 unknown），不许并进 `informational`（用户上一轮明确裁决「两条路分开」）。
+   * ⚠️ **`video` 页一个字不许改**：普通视频页 `unparsable` 是真故障
+   * （`__playinfo__` 本该有 dash），这条边界由对照用例钉着 ——
+   * 本轮就是在"该不该放宽"上判错过一次，必须有一条钉住 video 不受影响。
    * ⚠️ 页面类型只能来自 `parsePlayPage()`（经 `playPageKind` 传入），
    * 不能从 `pageKey` 前缀猜：活动页的 `pageKey` 也是 bvid，和视频页完全同形。
    */
-  const festivalBaselineAbsent = primary.reason === 'absent' && playPageKind === 'festival';
-  const baselineIsNeutral = neutral || festivalBaselineAbsent;
+  const baselineNotApplicableOnPlayPage =
+    (playPageKind === 'pgc' || playPageKind === 'festival') &&
+    primary.reason !== 'ssr' &&
+    primary.reason !== 'same-identity';
+  const baselineIsNeutral = neutral || baselineNotApplicableOnPlayPage;
+
+  /**
+   * 文案后缀：空串表示"不是播放页的中性情形"，此时不加后缀也不加 `title`。
+   *
+   * 三种 reason 各说各的理由 —— 混成一句就是假话：
+   * `absent` 与 `client-written` 是"数据源的问题"，`unparsable` 是"数据源里
+   * 没有那个字段"。合成一句会误导下一个人去找一个根本不存在的字段。
+   *
+   * ⚠️ `absent` 那两档的文案**逐字保留**（既有用例钉着它们）。
+   */
+  const baselineNote = !baselineNotApplicableOnPlayPage
+    ? ''
+    : primary.reason === 'absent'
+      ? playPageKind === 'pgc'
+        ? '（番剧页按 ADR 0024 不做主账号对比）'
+        : '（活动页无此数据源）'
+      : primary.reason === 'unparsable'
+        ? '（本页 SSR 只有 durl、没有 dash，属正常）'
+        : '（数据源是取流账号，本页按 ADR 0024 不做对比）';
+
+  const baselineTitle = !baselineNotApplicableOnPlayPage
+    ? ''
+    : primary.reason === 'absent'
+      ? playPageKind === 'pgc'
+        ? 'ADR 0024：PGC 页技术上能取基线，但产品决定不做对比 —— 不是故障'
+        : '活动页只有 __INITIAL_STATE__，没有 __playinfo__，基线不可得'
+      : primary.reason === 'unparsable'
+        ? 'ADR 0024：PGC / 活动页的 SSR 是纯 durl（type:3），不含 dash，取不出画质档位 —— 这是结构，不是解析故障'
+        : '那份 __playinfo__ 是页面自己（取流账号身份）写的，不是主账号基线';
 
   rows.push({
     label: `主账号基线 · ${v.pageKey} P${String(v.p)}`,
     value:
       REASON_TEXT[primary.reason] +
       (primary.capability ? ` · 最高 ${String(primary.capability.maxHeight)}p` : '') +
-      (festivalBaselineAbsent ? '（活动页正常）' : ''),
-    ...(festivalBaselineAbsent
-      ? { title: '活动页只有 __INITIAL_STATE__，没有 __playinfo__，基线不可得' }
-      : {}),
+      baselineNote,
+    ...(baselineTitle === '' ? {} : { title: baselineTitle }),
+    /**
+     * ## 播放页「本页不提供主账号对比」是**纯展示**，不进四档
+     *
+     * 这一行在 `pgc` / `festival` 上说的性质与「对比结论 · 无法比较」完全
+     * 一样：没有好坏之分，用户也无从行动。
+     *
+     * 只靠「不设 `ok`」**不够** —— 那样它仍会落进 `unknown` 档
+     * （`computeOverview()` 里 `else add('unknown')`），概览上留一个
+     * 用户无法处理的「未知」。2026-11-23 端到端重放真机 19 行实证：
+     * 异常消掉之后，未知**只是换了个来源**（净化格 → 基线行），四格仍不干净。
+     *
+     * ⚠️ **`same-identity` 不许一起打**：那种情形下这行说的是「同一身份，
+     * 无需基线」，而「是否需要关注」在单账号模式下仍是**有意义的信息**
+     * （用户会想知道自己只有一个号）。既有用例也钉着它走中性档。
+     * 两条路分开，不可合并。
+     */
+    ...(baselineNotApplicableOnPlayPage ? { informational: true } : {}),
     ...(baselineIsNeutral ? {} : { ok: primary.usable }),
   });
 

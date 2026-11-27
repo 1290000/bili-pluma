@@ -230,3 +230,65 @@ export function iconChevron(direction: 'left' | 'right', size = 12): SVGSVGEleme
 
   return svg;
 }
+
+/**
+ * 诊断图标 —— **脉搏波形**（2026-11-21，入口重排 C-2）。
+ *
+ * ## 为什么是"脉搏"而不是仪表盘 / ⓘ
+ *
+ * 它现在坐在 `sheet-head` 里与 `×` 同一行，任何 Tab 都点得到，所以必须
+ * 一眼说清"点进去看什么"，且与旁边那三个图标（`×` / `›` / `⇄`）不撞脸：
+ *
+ * | 候选 | 为什么不选 |
+ * | --- | --- |
+ * | 仪表盘（gauge / speedometer） | 扩展语境里会被读成"性能 / 网速"，而诊断答的是"健不健康" |
+ * | 信息圆（ⓘ） | 与「关于」Tab 语义重叠（那是"这是什么"，不是"哪里坏了"） |
+ * | 扳手 / 虫子 | 会把常驻入口读成"开发工具"，普通用户不敢点 |
+ *
+ * 脉搏波形与诊断页里的**健康概览卡**同源：那四档（正常 / 需处理 / 异常 / 未知）
+ * 回答的正是"这个扩展此刻的心跳如何"。
+ *
+ * ## 口径照抄另外三个图标
+ *
+ * `fill="none"`、`stroke="currentColor"`、圆头圆角、`aria-hidden="true"`、
+ * `pointerEvents='none'`、`flex='0 0 auto'` —— 与 `iconClose` / `iconSwap` /
+ * `iconChevron` 完全一致，只有网格与线宽不同：
+ *
+ * - 它们是 **12/14 网格**配 `stroke-width 1.5`（小图标，形状简单）；
+ * - 这个是 **24 网格**配 `1.75`（波形是一条连续折线，7 个顶点挤在 12 网格里
+ *   会糊成一团）。默认显示 16px：与 `iconClose` 的 14px 并列时大致等重。
+ *
+ * 墨迹占 `x ∈ [4,20]`（左右各留 4 个网格单位），16px 显示时实际约 10.7px，
+ * 落在按钮的 24px 命中区中央。
+ */
+export function iconDiagnostics(size = 16): SVGSVGElement {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  // 与 tokens.css 的 --pluma-icon-stroke 同一量级；SVG 属性不吃 CSS 变量，所以写常量
+  svg.setAttribute('stroke-width', '1.75');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  // 读屏用户靠按钮的 aria-label；图标本身没有语义 —— 不加这行会被念成"图形"
+  svg.setAttribute('aria-hidden', 'true');
+  // 命中区交给按钮，图标不吃指针事件
+  svg.style.pointerEvents = 'none';
+  svg.style.flex = '0 0 auto';
+
+  /**
+   * 一条基线 → 一次心跳 → 回到基线：
+   * `(4,12.5) → (8.2,12.5) → (10.3,7.1) → (13.4,17.5) → (15.5,12.5) → (20,12.5)`
+   *
+   * 只有一段 path（不是三条线段）：`stroke-linejoin="round"` 让拐点自然收圆，
+   * 拆成三段会在拐点看到接缝。
+   */
+  const path = document.createElementNS(NS, 'path');
+  path.setAttribute('d', 'M4 12.5h4.2l2.1-5.4 3.1 10.4 2.1-5h4.5');
+  svg.appendChild(path);
+
+  return svg;
+}

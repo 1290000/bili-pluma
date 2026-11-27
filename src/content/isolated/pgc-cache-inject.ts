@@ -53,6 +53,46 @@ export function readCidFromSsr(ssrData: unknown): string | null {
 }
 
 /**
+ * 从页面 SSR 的 `__playinfo__` 读这一集的 BV 号（2026-11-23，PLAN §3-D）。
+ *
+ * ## 为什么紧挨 `readCidFromSsr()` 放、而且必须复用它的形状容错
+ *
+ * 两个字段在**同一个对象**里（`result.arc.bvid` 就在 `result.arc.cid` 旁边），
+ * 而那份数据的两种外壳（`{result}` / `{data:{result}}`）是**实测**出来的，
+ * 不是猜的 —— 主世界 `ssr-playinfo` 上报的 `data` 有的是 `__playinfo__` 本身
+ * （`{code,result}`），有的是再包一层 `{data:{…}}`。
+ *
+ * 每个读 `__playinfo__` 的函数各写一份外壳容错，早晚会在某次改动后分裂
+ * （`readCidFromSsr` 与 `isPreviewSsr` 就已经是各自一份）。所以这里
+ * **逐字照抄 `readCidFromSsr()` 的取法**，不另发明。
+ *
+ * ## 为什么必须做全串校验，而不是 `typeof === 'string'` 就收
+ *
+ * 返回值会被**复制进剪贴板**（PLAN 1.3）。主世界→ISOLATED 这条通道不验 token
+ * （页面脚本可以伪造），而 `arc` 是页面响应的一部分 —— 校验必须在**边界**做一次，
+ * 下游只信任类型。`^BV[0-9A-Za-z]+$` 是项目里 BV 串的唯一判据
+ * （`video-page.ts:173` 的活动页同一条）。
+ *
+ * @param ssrData 主世界 `ssr-playinfo` 消息里的 `data`
+ * @returns 合法 BV 串；**拿不到或形状不对返回 `null`**（"没读到"，不是 `''`）
+ */
+export function readBvidFromSsr(ssrData: unknown): string | null {
+  if (!ssrData || typeof ssrData !== 'object') return null;
+  const o = ssrData as Record<string, unknown>;
+  const result =
+    (o.result as Record<string, unknown> | undefined) ??
+    ((o.data as Record<string, unknown> | undefined)?.result as
+      Record<string, unknown> | undefined);
+  if (!result) return null;
+
+  const arc = result.arc as Record<string, unknown> | undefined;
+  const bvid = arc?.bvid;
+  if (typeof bvid !== 'string') return null;
+  if (!/^BV[0-9A-Za-z]+$/.test(bvid)) return null;
+  return bvid;
+}
+
+/**
  * 判断这份 SSR 数据是不是"只能试看"。
  *
  * 免费集 / 主账号本来有权益的集数不走 P2 —— 注入完整流没有收益，

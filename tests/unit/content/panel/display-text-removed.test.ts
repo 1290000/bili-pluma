@@ -20,6 +20,11 @@
  * | 2 | `displayTab()` 底部 | `'先扫码登录取流账号，才能用它来换首页推荐流'` |
  * | 3 | `displayTab()` 诊断入口下方 | `'诊断里有 InPrivate 权限、DNR 规则与诊断日志 —— 出问题时先看那里。'` |
  *
+ * > ⚠️ 2026-11-21（入口重排 C-2）：第 3 处所在的**诊断分区整个搬出了本 Tab**
+ * > （诊断入口提到 `sheet-head` 的全局图标按钮）。所以 `displayTab()` 里
+ * > 已经没有那段文字可能出现的位置 —— 相关断言见文件末尾那个 describe。
+ * > 第 1、2 处的断言**一条没动**：它们是本文件的主语，与搬家无关。
+ *
  * ## ⚠️ 不许自己造替代文案
  *
  * 用户要的是**删除**，不是"换句更短的"。删完那里就是空的。
@@ -36,7 +41,6 @@ import { displayTab } from '../../../../src/content/panel/tabs';
 function acts(overrides: Record<string, unknown> = {}) {
   return {
     toggleBadge: () => undefined,
-    openDiag: () => undefined,
     /** 默认按「已接管」态：本组只关心文案有没有被加回来，不关心可用性 */
     badgeUsable: true,
     badgeDisabledReason: null,
@@ -44,10 +48,6 @@ function acts(overrides: Record<string, unknown> = {}) {
     toggleFeedAccount: () => undefined,
     hasCredential: false,
     badgeReadFailed: false,
-    /** 屏蔽 PCDN 开关（ADR 0038）：本组不关心它，给"已读到、关着" */
-    pcdnFilterEnabled: false,
-    pcdnFilterReadFailed: false,
-    togglePcdnFilter: () => undefined,
     ...overrides,
   };
 }
@@ -125,24 +125,56 @@ describe('★★ 推荐流开关：有 label、**无 hint**', () => {
   });
 });
 
-describe('★★★ 诊断入口**必须仍然存在**（防删过头）', () => {
-  it('★★★ 诊断按钮还在（删的是解释，不是入口）', () => {
+/**
+ * ## ⚠️ 2026-11-21（入口重排 C-2）：这里原来守的是
+ * 「诊断入口**必须仍然存在**」两条断言：
+ *
+ * ```ts
+ * const diag = [...box.querySelectorAll('.sub-entry')]
+ *   .find((b) => b.textContent?.startsWith('诊断') === true);
+ * expect(diag, '诊断入口被一起删掉了').toBeDefined();
+ * expect(box.textContent ?? '').toContain('自检信息');
+ * ```
+ *
+ * 它们**必然失效**：诊断入口已经不在 `displayTab()` 里了 —— 它提到了
+ * `sheet-head` 的全局图标按钮（`.diag-open`，「自检信息 · 日志 · 导出」
+ * 这句副标题也随之不再存在，图标按钮没有副标题）。
+ *
+ * ## 为什么要删而不是改写成"断言图标在"
+ *
+ * 本文件测的是 `displayTab()` 的**文案**（用 `displayTab` 拿一个 detached 的 box）。
+ * `sheet-head` 是 `sidebar.ts` 的产物，在这个文件里根本拿不到 ——
+ * 硬写就得 `mountSidebar()` 起一整个 shadow root，那已经不属于本文件的职责。
+ *
+ * 而"诊断入口还在"这件事必须继续被守住（它是排查 InPrivate 权限的唯一入口）。
+ * 所以断言**搬到了**：
+ *
+ * - `panel-diag-wiring.test.ts`「任何 Tab 都能进诊断」—— 五个 Tab 逐个检查 `.diag-open` 存在
+ * - `panel-diag-wiring.test.ts`「点头部诊断图标后…面板仍在钉住态」—— 端到端接线
+ * - `ui-class-contract.test.ts` 的 `CONTRACT.浮层壳` 里的 `.diag-open` / `.sheet-actions`
+ *
+ * ⚠️ 删掉的只是**这个文件里的**两条断言，入口本身仍有三处在守 —— 不是"防删过头"失守。
+ */
+describe('★ 诊断入口**已搬走**（2026-11-21 入口重排 C-2）', () => {
+  it('★ `displayTab()` 里**不再**有诊断入口（它去了 sheet-head）', () => {
     /**
-     * 诊断分区是排查 InPrivate 权限的**唯一入口**（`wxt.config.ts` 注释原话）。
-     * 若把它连同那句解释一起删掉，用户就再也找不到排查手段了。
+     * 这是一条**否定**断言 —— 它守的是"搬家搬干净了"，不是"入口没了"。
      *
-     * 🔁 反向验证：把 `box.appendChild(diag)` 删掉 → 本条红。
+     * 为什么值得写：搬家的常见败笔是**复制**而不是移动（旧位置也留一份），
+     * 那样同一个功能有两个入口，用户在不同位置看到不同状态时会以为其中一个坏了。
+     *
+     * 🔁 反向验证：把 `displayTab()` 里那个 `.sub-entry` 诊断按钮加回来 → 本条红。
      */
     const box = displayTab(null, acts());
     const diag = [...box.querySelectorAll('.sub-entry')].find(
       (b) => b.textContent?.startsWith('诊断') === true,
     );
-    expect(diag, '诊断入口被一起删掉了').toBeDefined();
+    expect(diag, '显示 Tab 里还留着一个诊断入口 —— 搬家变成了复制').toBeUndefined();
   });
 
-  it('★★ 诊断按钮的副标题还在（「自检信息 · 日志 · 导出」）', () => {
+  it('★ 那句被删的引导文案也**不会**回来（现在整个诊断分区都不在本 Tab 里）', () => {
     const box = displayTab(null, acts());
-    expect(box.textContent ?? '').toContain('自检信息');
+    expect(box.textContent ?? '').not.toContain('自检信息');
   });
 });
 

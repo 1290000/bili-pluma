@@ -49,6 +49,8 @@ function acts(overrides: Record<string, unknown> = {}) {
     pcdnFilterEnabled: false,
     pcdnFilterReadFailed: false,
     togglePcdnFilter: () => undefined,
+    /** 第 4 步（2026-11-23）：`copyBv` 必填，本组与复制无关 */
+    copyBv: () => undefined,
     ...overrides,
   };
 }

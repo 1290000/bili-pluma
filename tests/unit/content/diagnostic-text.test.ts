@@ -13,6 +13,7 @@ import {
   describeCodec,
   describeFestivalStage,
   describePatch,
+  describePcdnProbe,
   describePgcStage,
   describeRequest,
   describeSourceBuffer,
@@ -132,6 +133,104 @@ describe('诊断文案（S3.4 下沉后新增覆盖）', () => {
       expect(out).toMatch(/^\[活动页\] /);
       expect(out).not.toContain('http');
       // detail 不含 URL 的上游保证在 main-world.js 的 festivalPost()，此处只核对文案模板。
+    });
+  });
+
+  /**
+   * `pcdn-probe`（2026-11-23 取证埋点）
+   *
+   * 这条文案**本身就是一个判据**：它把「闸门通不通 / 过滤跑没跑 / 还剩几条」
+   * 三个互相独立的数写在一行里，用来分开三种长得一样的病因。
+   *
+   * 所以测试的重点不是"格式好看"，而是**三个数必须都出现且不许互相顶替** ——
+   * 少写一个，真机上就又回到"看起来像没过滤"那个死胡同。
+   */
+  describe('describePcdnProbe（PGC 换流出口的过滤实况）', () => {
+    it('闸门通且过滤跑过：三个数都带出来', () => {
+      const out = describePcdnProbe({
+        stage: 'swap-dash',
+        ready: true,
+        ran: true,
+        rewritten: 17,
+        proxied: 0,
+        fallbackKept: 0,
+        leftDash: 0,
+        leftDurl: 0,
+        leftDurls: 0,
+      });
+      expect(out).toContain('swap-dash');
+      expect(out).toContain('闸门=通');
+      expect(out).toContain('过滤=跑过');
+      expect(out).toContain('改=17');
+      expect(out).toContain('剩 dash=0 durl=0 durls=0');
+    });
+
+    /**
+     * ⚠️ 这条是本轮 bug 的核心形态：闸门通、但**没跑过滤**，且交给播放器的
+     * 那份容器里还剩 PCDN 候选 —— 界面显示「已开」，时间轴却出现 P2P。
+     * 文案必须让这个组合一眼可辨（`闸门=通` 与 `过滤=没跑` 同屏出现）。
+     */
+    it('闸门通却没跑过滤：两个状态必须同屏可见（不许合并成一个"未过滤"）', () => {
+      const out = describePcdnProbe({
+        stage: 'early-not-truncated',
+        ready: true,
+        ran: false,
+        leftDash: 4,
+      });
+      expect(out).toContain('闸门=通');
+      expect(out).toContain('过滤=没跑');
+      expect(out).toContain('剩 dash=4');
+    });
+
+    it('过滤跑过但还剩候选（durl 形态：filterDashOf 不碰 durl）', () => {
+      const out = describePcdnProbe({
+        stage: 'swap-durl',
+        ready: true,
+        ran: true,
+        rewritten: 6,
+        leftDurl: 11,
+      });
+      expect(out).toContain('过滤=跑过');
+      expect(out).toContain('剩 dash=0 durl=11 durls=0');
+    });
+
+    /**
+     * **三态纪律（硬约定 22）**：`ready === null` 是「本次没判」，
+     * **不是**「没就绪」。主世界前三个出口拿不到 `video_info`，只能发 `null`。
+     * 把它渲染成 `未开` 就是"把不知道画成没有"，下一个排查的人会去查配置下发，
+     * 而真相是那条响应根本没有流。
+     */
+    it('ready=null 渲染成「未判」，绝不许画成「未开」', () => {
+      const out = describePcdnProbe({ stage: 'early-no-data', ready: null });
+      expect(out).toContain('闸门=未判');
+      expect(out).not.toContain('闸门=未开');
+      expect(out).not.toContain('闸门=通');
+    });
+
+    it('ready=false 才渲染成「未开」', () => {
+      const out = describePcdnProbe({ stage: 'early-no-cid', ready: false, ran: false });
+      expect(out).toContain('闸门=未开');
+      expect(out).not.toContain('未判');
+    });
+
+    it('字段缺失 / 非有限数一律收敛成 0，不出现 NaN 或 undefined', () => {
+      const out = describePcdnProbe({});
+      expect(out).not.toContain('NaN');
+      expect(out).not.toContain('undefined');
+      expect(out).toContain('[PCDN探针] ?');
+      expect(out).toContain('剩 dash=0 durl=0 durls=0');
+      expect(describePcdnProbe({ stage: 'x', rewritten: Number.NaN })).not.toContain('NaN');
+    });
+
+    /**
+     * 写入侧纪律：载荷里本来就没有 URL（主世界只发枚举/计数），
+     * 文案也**不许**自己拼出 http 之类的东西 —— 这行日志会被用户截图贴出去。
+     */
+    it('绝不输出 URL 形态的内容', () => {
+      const out = describePcdnProbe({ stage: 'swap-dash', ready: true, ran: true, leftDash: 3 });
+      expect(out).not.toContain('http');
+      expect(out).not.toContain('.cn');
+      expect(out).not.toContain('.com');
     });
   });
 });

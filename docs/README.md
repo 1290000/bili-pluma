@@ -107,6 +107,8 @@
 | [0041](./decisions/0041-pgc-callback-takeover.md) | **PGC 页回调接管**：`createPlayer` 返回前同步替换 `reqHttpPlayUrlInfo`（保留 requestConfig 原对象 / 摘 prefetch 并兜底还原 / 门控未知不发请求 / 失败交还原回调）；取流结果合并进 SSR 骨架（`STREAM_FIELDS` 白名单）；`PGC_CALLBACK_TAKEOVER` 常量是唯一回滚开关 |
 | [0042](./decisions/0042-explain-cdn-hit-rule.md) | **把 `os=mcdn` 判据的命中来源结构化输出**：新增 `explainCdn()` 返回 `rule`，`classifyCdn()` 委托它、返回形状与语义一个字不改（30 处精确断言零改动）；采集侧补 `hostCls`（只看主机时的类别）；面板据此把「官方镜像 + 资源标记 mcdn」如实说出来，不再画橙色 P2P。判据不收窄（收窄会漏判真实 PCDN） |
 | [0043](./decisions/0043-diagnostics-redesign-and-log-export-v2.md) | **诊断页改为概览卡 + 分组 + 二级日志页，导出升级 v2**：三态 fail-closed、日志 500 条按实例分 key 合并、schema=2 白名单导出与统一时间线；写入点扩充与 PII 脱敏一并收口；明确不处理页面侧 `postMessage('*')` 既有暴露面 |
+| [0044](./decisions/0044-pgc-early-not-truncated-filter.md) | **PGC 换集「未截断」出口补上 PCDN 过滤（条件重建）**：该出口此前结构性漏过滤（真机 8/8 次 `闸门=通 过滤=没跑`）。只补 `filterDashOf()` 是死代码（`vi` 是 `JSON.parse(t)` 的副本，返回 `null` 时调用方用原文），所以**真改了候选才重序列化**，`changed === false` 时输出与输入逐字节相同。不新增授权，补的是 ADR 0038「生效点」表缺的一行 |
+| [0045](./decisions/0045-diagnostic-overview-pgc-accounting.md) | **诊断概览在番剧页的两个假信号**：① 主账号基线在 `pgc`/`festival` 上「拿不到」是**整类**结构性现象（`absent` / `unparsable` / `client-written` 三种，后两种由 2026-11-27 真机 `ss:28747` 修正），此前只认活动页 `absent`，番剧页凭空多「异常」（ADR 0024 明文「不做」）；② 净化格观测的其实是**没启动的功能** —— `content-home.content.ts:93` 的 `kind === 'other'` 早退让 `applyAdClean()` / `installAdObserver()` 都没跑，`candidates: 0` 不是「本页没广告位」。中性行改标 `informational`，否则它会以「未知」形式换个位置出现。不新增授权，`adCleanBucket()` 一字未改 |
 
 > ⚠️ **这张表必须与实际 `docs/decisions/` 对账** —— 2026-10-30 发现它漏了 0029/0030
 > （新增 ADR 时忘了登记）。现在由 `check-adr-index` 自动断言，漏登记会红。

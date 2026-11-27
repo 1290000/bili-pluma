@@ -227,6 +227,34 @@ export class PageState {
 
   private updatedAt = 0;
 
+  /**
+   * 当前这一集的 BV 号（2026-11-23，PLAN §3-D）。
+   *
+   * ## 为什么只有 PGC 页写它
+   *
+   * 普通视频页 / 活动页的 BV 在 URL 里，`parsePlayPage()` 每次取数都能现派生 ——
+   * 存进来只会与 `pageKey` 一起漂（`report()` 一次页面生命周期只跑两次，
+   * SPA 换片后不重跑）。所以那两个类型**永远**让它是 `undefined`，
+   * 由 `panel-data.ts` 的 `buildBvState()` 从 `playInfo` 现取。
+   *
+   * PGC 不行：URL 里只有 `ep…`/`ss…`，BV 只在页面数据里（首屏 SSR /
+   * 换集时的 `/ogv/player/playview` 响应）。
+   *
+   * ## ⚠️ `undefined` ≠ `''`（硬约定 22）
+   *
+   * `undefined` = 还没读到（界面画「读取中…」，**不可点**）；
+   * `''` = 读到了但确定是空（界面画「这个页面没有 BV 号」）。
+   * 换成 `string`（缺省 `''`）就把"未知"永久说成了"确定没有"。
+   *
+   * ## ⚠️ 类型写成 `string | undefined` 而不是 `bvid?: string`
+   *
+   * `tsconfig` 开了 `exactOptionalPropertyTypes`：可选属性的类型**不含** `undefined`，
+   * 于是 `this.bvid = undefined`（换页时清空）直接被判成类型错误。
+   * 这里需要的是"值可以是 `undefined`"，所以显式写出来 —— 与
+   * `midSettled` / `sawPlayback` 那类"值一定存在"的字段区分开。
+   */
+  private bvid: string | undefined = undefined;
+
   constructor(private readonly now: () => number = () => Date.now()) {}
 
   /**
@@ -261,6 +289,55 @@ export class PageState {
      * `client-written` 粘住到下次刷新的错，新状态不能重犯）。
      */
     this.proxyIdentity = 'unknown';
+    /**
+     * 换页 → **BV 一起作废**（置回"还没读到"，**不是 `''`**）。
+     *
+     * 不在这里清的话，"新 pageKey + 旧 bvid"会同时成立一段时间 ——
+     * `view()` 读到那个组合就是**一次谎报**：界面把上一集的 BV
+     * 显示成当前这一集的确定值，而且不报错。
+     *
+     * ## ⚠️ 为什么 stale 判据**不**写在这个函数里
+     *
+     * `setPageKey()` 在 PGC 换集时**根本不会被调用**（`content.ts` 的
+     * `handlePlayPageNavigation()` 只清 loading trace，不碰 pageState），
+     * 它全仓只有两个调用点：`report()` 与 `pgc-playview-stream` / `pgc-ep-identity`。
+     * 在那两处，新 key 与新 bvid 是**同一轮**到达的，中间没有 stale 窗口 ——
+     * 所以"换集后判 stale"写在这里就是**死代码**。
+     *
+     * 真正的 stale 判据写在 `panel-data.ts` 的 `buildBvState()`：
+     * 拿「本次取数时 URL 里的 epId」与 `pageKey` 里记的 ep 比。那里才有操作数。
+     */
+    this.bvid = undefined;
+    this.touch();
+  }
+
+  /**
+   * 记录当前这一集的 BV 号。
+   *
+   * ## ⚠️ 为什么必须是**独立方法**，不许塞进 `setPageKey()`
+   *
+   * `setPageKey()` 在 key 未变时**直接 `return`**（见它第二行）。同一集里
+   * `/ogv/player/playview` 可能发多次（换画质、重进同一集、播放器重发请求），
+   * 第二次以后 key 相同 → 塞进去的那段会被那个 `return` 吞掉 → **bvid 更新不了**。
+   *
+   * 那是个静默失效：不报错、不崩溃，只是界面永远显示第一次的值。
+   *
+   * ## ⚠️ 调用方必须**先** `setPageKey()` **后** `setBvid()`
+   *
+   * 反了会出现"新 pageKey + 旧 bvid"的瞬时组合，被 `view()` 读到就是一次
+   * 谎报的 `ready`（用上一集的 BV 冒充这一集）。而 `setPageKey()` 换 key 时会
+   * 把 `bvid` 清回 `undefined`，所以"先 key 后 bvid"这个顺序天然是对的。
+   *
+   * 反过来说：**同一集重复上报时只能调 `setBvid()`**，不能再调 `setPageKey()`
+   * 去"顺便"清一下 —— 那会在 key 未变时被 `return` 挡住（无害），
+   * 但 key 变了时会把刚写好的 user 等数据清掉（有害）。两个动作各自的职责见注释。
+   *
+   * @param bvid 形如 `BV1Lv41147sE` 的串。**调用方负责校验全串**
+   *   （`^BV[0-9A-Za-z]+$`，边界在 `parseEpIdentity()` / `readBvidFromSsr()`）——
+   *   本方法信任类型，不再各处重复写 `?? ''` 兜底。
+   */
+  setBvid(bvid: string): void {
+    this.bvid = bvid;
     this.touch();
   }
 
@@ -404,6 +481,18 @@ export class PageState {
       },
       playback: this.sawPlayback ? { capability: this.playbackCap } : null,
       diff: diffCapability(this.primaryCap, this.playbackCap),
+      /**
+       * 当前集的 BV。**字段缺席**表示"还没读到"（不是"没有"）。
+       *
+       * ⚠️ 用条件展开而不是 `bvid: this.bvid`：`tsconfig` 开了
+       * `exactOptionalPropertyTypes`，把显式 `undefined` 赋给可选属性**编译不过**。
+       * 而"字段缺席"正好就是 `PageTracksView.bvid` 注释里定义的
+       * "还没读到"语义 —— 两种写法在运行时等价，只有这里能过类型检查。
+       *
+       * ⚠️ 也**不许**写成 `bvid: this.bvid ?? ''` —— 那正好把"未知"说成
+       * "确定的空"，界面就会把一个还在读的值画成「这个页面没有 BV 号」（硬约定 22）。
+       */
+      ...(this.bvid !== undefined ? { bvid: this.bvid } : {}),
       /**
        * 最近一次 `page/activate` 的结果 —— **给 popup 用**。
        *

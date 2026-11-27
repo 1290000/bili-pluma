@@ -1230,12 +1230,33 @@ async function main() {
     }
 
     // ⑥ 调用点都接了**同一个函数**
+    /**
+     * ⚠️ `minFilterCalls`（2026-11-23 加，ADR 0044）——
+     * 只查"标识符在不在"会**随调用点变多而变松**。
+     *
+     * ADR 0044 在 `pgcSwapPlayviewBody` 的 `early-not-truncated` 出口**又加了一处**
+     * `filterDashOf()`。于是这个函数里有两处：换流成功那处 + 未截断那处。
+     * 只判包含的话，把其中任何一处删掉，另一个 `filterDashOf(` 还留在函数体里，
+     * 这条守卫**照样全绿** —— 判据被自己的能力削弱了，这是最坏的一种退步
+     * （`tests/unit/scripts/check-patch-scope.test.ts` 的 `PLAYVIEW_CALL` 那条反例
+     * 当场变红才发现）。
+     *
+     * 所以对"一个函数里有几处"的，必须把**下限**写出来：少一处就红。
+     */
     const callSites = [
-      ['patchPlayurlXhrProgress', '普通视频 playurl'],
-      ['pgcPatchPlayinfo', 'PGC 整页注入'],
-      ['pgcSwapPlayviewBody', 'PGC 切集换流'],
+      ['patchPlayurlXhrProgress', '普通视频 playurl', 1],
+      ['pgcPatchPlayinfo', 'PGC 整页注入', 1],
+      /**
+       * 两处，缺一不可：
+       *   ① 换流成功（`full.dash` 换进去之前，ADR 0038 原有授权）
+       *   ② 未截断原样下发（`early-not-truncated`，ADR 0044）
+       *
+       * 漏 ② 的后果正是 ADR 0044 的背景：真机 8/8 次切集走那条路、
+       * `闸门=通 过滤=没跑`，而界面上显示"屏蔽已开"。
+       */
+      ['pgcSwapPlayviewBody', 'PGC 切集换流', 2],
       // ADR 0041：PGC 回调接管路径（createPlayer 同步注入的 pgcGateProxy -> pgcFetch）
-      ['pgcFetch', 'PGC 回调接管（ADR 0041）'],
+      ['pgcFetch', 'PGC 回调接管（ADR 0041）', 1],
       /**
        * ADR 0040：活动页 nano 回调取流（2026-11-19 纳入）。
        *
@@ -1246,18 +1267,36 @@ async function main() {
        * `patchPlayurlBody(text, prog, true)` 那条更省事的写法），
        * 活动页的 PCDN 屏蔽会**静默失效**，而这条守卫全绿。
        */
-      ['festivalFetch', '活动页 nano 回调取流（ADR 0040）'],
+      ['festivalFetch', '活动页 nano 回调取流（ADR 0040）', 1],
     ];
     const unwired = [];
-    for (const [fn, label] of callSites) {
+    for (const [fn, label, minFilterCalls] of callSites) {
       const body = extractFunctionBody(src, fn);
       if (body === null) {
         unwired.push(`${label}（找不到函数 ${fn}）`);
         continue;
       }
       // 两个标识符都要在：`pcdnFilterReady(` = 走统一闸门，`filterDashOf(` = 真的过滤
-      if (!body.masked.includes('pcdnFilterReady(') || !body.masked.includes('filterDashOf(')) {
+      /**
+       * ⚠️ 文案固定为「（fn 没接）」—— `tests/unit/scripts/check-patch-scope.test.ts`
+       * 里那几条反例按这个串断言（`noStatements` 级）。改文案会让它们一起红。
+       * 闸门与处数是**同一件事的两面**（"没接"），所以合并到同一个标签里，
+       * 只在处数不足时把实际数字带上，方便定位。
+       */
+      if (!body.masked.includes('pcdnFilterReady(')) {
         unwired.push(`${label}（${fn} 没接）`);
+        continue;
+      }
+      // 过滤调用要够**处数**，不只"在"（见上方 minFilterCalls 的说明）
+      const filterCalls = body.masked.split('filterDashOf(').length - 1;
+      if (filterCalls < minFilterCalls) {
+        /**
+         * 前缀保持 `（fn 没接）` 一字不差 —— 既有反例按这个串断言；
+         * 处数细节跟在它后面，方便定位又不破坏契约。
+         */
+        unwired.push(
+          `${label}（${fn} 没接）—— 应有 ${String(minFilterCalls)} 处 filterDashOf()，实有 ${String(filterCalls)} 处`,
+        );
       }
     }
     if (unwired.length > 0) {
@@ -1267,6 +1306,7 @@ async function main() {
           unwired.join('、'),
           '→ 缺一处就有一整类场景漏过去：少接 playview = 番剧切集那条路整个漏掉（ADR 0038 背景 §二）',
           '→ 五处都必须调 `pcdnFilterReady()` + `filterDashOf()`，不许在调用点自己写过滤',
+          '→ `pgcSwapPlayviewBody` 要 **2 处**：换流成功一处（ADR 0038）+ 未截断原样下发一处（ADR 0044），少一处都是整类漏过滤',
         ].join('\n    '),
       });
     }
@@ -1348,7 +1388,7 @@ async function main() {
       `[patch] ✅ PGC 整页注入：pgcPatchPlayinfo 只写 result.${AUTHORIZED_PLAYINFO_RESULT_WRITES.join(' / result.')}`,
     );
     console.log(
-      `[patch] ✅ 候选过滤（ADR 0038）：写集 ⊆ ${String(authorizedFilterFields?.length ?? 0)} 个候选字段（从 filter.ts 派生）· 五处调用点全接 · 判据无写死域名`,
+      `[patch] ✅ 候选过滤（ADR 0038）：写集 ⊆ ${String(authorizedFilterFields?.length ?? 0)} 个候选字段（从 filter.ts 派生）· 五处调用点全接（pgcSwapPlayviewBody 两处，ADR 0044）· 判据无写死域名`,
     );
     console.log(
       `[patch] ✅ 候选改写（ADR 0039）：只换 authority、条数不变 · proxy 模板仅 ${REWRITE_TEMPLATE_LITERALS.size} 条字面量放行 · 镜像/proxy host 只来自 cfg`,

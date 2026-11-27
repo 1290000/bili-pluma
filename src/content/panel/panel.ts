@@ -64,6 +64,7 @@ import {
   requestUpdateDismiss,
   writeUpdateAuto,
   fetchLoadingSnapshot,
+  RECOVERY_HINT,
   type PanelModel,
 } from './panel-data';
 import { aboutTab, accountTab, cleanTab, displayTab, homeCleanPane, qualityTab } from './tabs';
@@ -133,6 +134,27 @@ type SubKind = 'homeClean' | 'diagnostics' | 'loadingDetail' | 'logViewer';
 export interface PanelController {
   /** 切到某个一级 Tab */
   showTab(tab: PanelTab): void;
+  /**
+   * 打开诊断浮层（压栈 + **重新采集**）。
+   *
+   * ## 为什么需要它（2026-11-21，入口重排 C-2）
+   *
+   * 诊断入口原来在「显示」Tab 里（一个 `.sub-entry` 按钮），按钮的点击回调
+   * 就是本方法原来的函数体。现在入口提到了 `sheet-head` 的全局图标按钮 ——
+   * 那个按钮住在 `sidebar.ts` 里，而 `sidebar.ts` **不认识诊断页**
+   * （它只搭壳，不知道 `diagData` / `stack` 是什么）。
+   *
+   * 所以：`sidebar.ts` 只管"我这儿有个按钮被点了，调 `onOpenDiagnostics`"，
+   * 接线在 `entrypoints/content-panel.content.ts`（它同时握着 sidebar 与 controller），
+   * 真正的动作留在编排层。
+   *
+   * ⚠️ **不要**为了让 sidebar 直接调而把 `panel.ts` import 进 `sidebar.ts` ——
+   * 依赖方向会成环（`panel.ts` 已经 import `sidebar.ts` 的 `PANEL_CSS`）。
+   *
+   * ⚠️ 语义与原来那个入口**完全一致**（清旧数据 → 采集 → 压栈 → 重画），
+   * 不是新造的第二条通道。
+   */
+  openDiagnostics(): void;
   /** 重画（模型变了） */
   setModel(model: PanelModel): void;
   /**
@@ -363,7 +385,7 @@ export const NOTICE_LOGOUT_REFRESH_FAILED = '已退出，但界面刷新失败 �
  * ⚠️ **不归因**：面板拿不到"是哪一步坏了"（消息没应答 / 并发一条失败 / 解析抛错），
  * 编原因就是陈述错误事实。只说"这次没取到"，并给出用户能做的动作。
  */
-export const NOTICE_LOAD_FAILED = '界面数据刷新失败 —— 收起重开面板可重试';
+export const NOTICE_LOAD_FAILED = `界面数据刷新失败 —— ${RECOVERY_HINT}`;
 
 /**
  * 退出结果 → 该显示什么（**纯函数**）。
@@ -426,6 +448,12 @@ export function mountPanelBody(actions: PanelActions): PanelController {
    * 与角标开关同一套纪律：`null` = 还没读出来 → 禁用，**不画成"关"**。
    * 单独一份状态、单独的读失败闸 —— 两个开关的读取互相独立，
    * 一个读不到不该把另一个也拖成灰的。
+   *
+   * ## ⚠️ 2026-11-21 起这个开关在「画质」Tab（入口重排 C-1）
+   *
+   * 懒读的**触发点跟着搬**：由 `case 'quality'` 调 `ensurePcdnFilterRead()`，
+   * 不再是 `case 'display'`。状态本身、判据、写入路径一个字没改 ——
+   * 搬的只是"从哪个 Tab 进去会读它、画在哪一页"。
    */
   let pcdnFilterEnabled: boolean | null = null;
   /** 有一次读取在飞（挡住并发） */
@@ -435,7 +463,7 @@ export function mountPanelBody(actions: PanelActions): PanelController {
    *
    * 与 `badgeReadFailed` 同一理由：失败时 `pcdnFilterEnabled` 仍是 `null`，
    * 若没有这条闸，`render()` 会再触发读 → 再失败 → 再 `render()`，无限递归。
-   * 重试口同样由用户动作提供（进一次「显示」Tab）。
+   * 重试口同样由用户动作提供（进一次「画质」Tab —— 2026-11-21 跟着 C-1 改）。
    */
   let pcdnFilterReadFailed = false;
 
@@ -507,6 +535,15 @@ export function mountPanelBody(actions: PanelActions): PanelController {
         now,
         loading: buildLoadingExport(model?.loading ?? { kind: 'absent' }),
         adClean: inspectAdClean(document),
+        /**
+         * ⚠️ 必须传：净化档位（`adCleanBucket()`）在 `pgc` / `video` 页把 `dead`
+         * 降成中性。不传的话导出 summary 的 `factCounts.warn` 会比面板概览
+         * 多 1，而导出文件是排查时唯一能带走的证据 —— 两处漂移比单处错更坏。
+         *
+         * 取法与 `render()` / `loadDiag()` 那两处**完全一致**：只走 `parsePlayPage()`
+         * （AGENTS.md §4.3：不许从 pathname 前缀自己猜）。
+         */
+        playPageKind: parsePlayPage(window.location.href)?.kind ?? null,
         trace: diagTrace,
         echo: diagEcho,
         ...(scope === undefined ? {} : { scope }),
@@ -901,6 +938,40 @@ export function mountPanelBody(actions: PanelActions): PanelController {
   };
 
   /**
+   * ── 进入诊断浮层（2026-11-21，入口重排 C-2 抽出来）──
+   *
+   * ## 为什么从 `render()` 里提到这里
+   *
+   * 原来这段是 `displayTab()` 的 `openDiag` 回调的**内联函数体**，只由「显示」
+   * Tab 里那个 `.sub-entry` 触发。现在入口搬到了 `sheet-head` 的全局图标按钮
+   * （`sidebar.ts` 的 `.diag-open`），**任何 Tab 都能进** —— 而 `sidebar.ts`
+   * 不认识诊断页，它只知道"有个回调要调"。
+   *
+   * 所以这个动作只能待在**编排层**（它要动 `diagData` / `loadDiag` / `stack` /
+   * `render`，全是本文件私有状态），由 `PanelController.openDiagnostics()`
+   * 暴露给 entrypoint，再由 entrypoint 接到 `SidebarOptions.onOpenDiagnostics`。
+   *
+   * ⚠️ **不要**让 `tabs.ts` 或 `sidebar.ts` import 本文件 ——
+   * `tabs.ts` 是纯 DOM 层（见 `panel.ts:340` 附近的注释）。
+   * 这条链是 `sidebar → (回调) → entrypoint → controller`，跨层但不反向依赖。
+   *
+   * ## 进入诊断浮层 = 重新采集（2026-11-10 第七轮）
+   *
+   * 先清掉旧数据再压栈：`render()` 会立刻显示"正在采集…"，
+   * 用户能感知到"进去了、正在拉"。旧实现不清，
+   * 于是**第二次进入看到的是上一次的结果**（smoke 实测）。
+   *
+   * 诊断工具的语义就是"现在这一刻是什么样"，
+   * 显示缓存比不显示更糟 —— 它会让人以为问题已经解决了。
+   */
+  const openDiagnostics = (): void => {
+    diagData = null;
+    loadDiag();
+    stack = [...stack, { kind: 'diagnostics' }];
+    render();
+  };
+
+  /**
    * 端口把 `pageView` 从模型里取出来喂给 `collectFacts()` —— 见 `PanelModel.pageView`。
    *
    * ⚠️ `?? null` 不是多余：`model` 可能还是 `null`（首屏没取到），
@@ -1073,8 +1144,23 @@ export function mountPanelBody(actions: PanelActions): PanelController {
      * 所以这里用条件展开把它换回"字段缺席"的形状。
      */
     const identity = actions.currentStreamingIdentity();
+    /**
+     * ## 页面身份**每次重取都要现解析**（2026-11-23，PLAN §3-F）
+     *
+     * 原来传的是 `model?.pageKind ?? 'other'` —— 那是**上一次取数时**的结论。
+     * B站是 SPA：从 PGC 点相关推荐跳到 UGC（或反之）后 URL 变了、面板没重挂，
+     * 于是这次重取仍按"上一类页面"算。BV 块的 stale 判据要拿 URL 里的 epId
+     * 与 `pageKey` 比，用旧 `pageKind` 就会拿**上一类的判据**渲染 ——
+     * 最坏会显示一个与本页完全无关的 BV。
+     *
+     * 判据只走 `parsePlayPage()`（AGENTS.md §4.3），与同文件 `loadDiag()` 那处
+     * `playPageKind` 取法完全一致。`playInfo` 也一起传：`buildBvState()` 需要
+     * 它里面的 `epId` / `bvid`，而 `panel-data.ts` **不许**自己读 `location.href`。
+     */
+    const playInfo = parsePlayPage(window.location.href);
     const next = await loadPanelModel({
-      pageKind: model?.pageKind ?? 'other',
+      pageKind: playInfo ? 'play' : 'other',
+      playInfo,
       primary: model?.account.primary ?? {
         uname: null,
         level: null,
@@ -1408,6 +1494,161 @@ export function mountPanelBody(actions: PanelActions): PanelController {
     if (loadingRetryTimer === null) return;
     clearTimeout(loadingRetryTimer);
     loadingRetryTimer = null;
+  };
+
+  /**
+   * ## BV 号复制反馈的两个状态（2026-11-23，第 4 步）
+   *
+   * `tabs.ts` 的画法只负责"画"和"把用户动作抛出来"，**定时器在这里** ——
+   * 因为本文件是唯一有 `dispose()` 的地方（依赖方向：`panel.ts` → `tabs.ts`，
+   * 反过来就成环，所以 `tabs.ts` 不能有清点通道）。
+   *
+   * ### 为什么只用一个 timer id 就够
+   *
+   * 任何时刻最多**一颗** chip 处于反馈态。用户点了 A 再点 B，B 进来时
+   * 必须先把 A 还原 —— 否则 A 会永远停在「已复制 ✓」（它的定时器被 B 覆盖了）。
+   * 所以 `bvCopyChip` 记的是"当前正在反馈的那颗"，`bvCopyTimer` 记的是它的定时器。
+   *
+   * ### `dataset.bvid` 是还原时的真相源
+   *
+   * 反馈期间 `textContent` 是「已复制 ✓」/「复制失败」，**不能**靠它还原。
+   */
+  let bvCopyTimer: ReturnType<typeof setTimeout> | null = null;
+  let bvCopyChip: HTMLElement | null = null;
+
+  /** 把一颗还在反馈态的 chip 还原成 BV 原文（摘类 + 换回文字），并清掉定时器 */
+  const resetBvCopyChip = (): void => {
+    if (bvCopyTimer !== null) {
+      clearTimeout(bvCopyTimer);
+      bvCopyTimer = null;
+    }
+    if (bvCopyChip !== null) {
+      bvCopyChip.classList.remove('bv-copied', 'bv-failed');
+      /**
+       * ⚠️ 用 `dataset.bvid` 而不是 `textContent` 还原 —— 见上面那段注释。
+       * `?? ''` 是兜底：正常路径一定有值（`bvChip()` 里写的），但若非 chip
+       * 被别处误传进来，也不该把它变成 `"undefined"`。
+       */
+      bvCopyChip.textContent = bvCopyChip.dataset.bvid ?? '';
+      bvCopyChip = null;
+    }
+  };
+
+  /**
+   * 复制 BV 号的**完整结局处理**（2026-11-23，第 4 步）。
+   *
+   * ## 三条路径，一条都不许静默
+   *
+   * | 情况 | 视觉 | 时长 |
+   * | --- | --- | --- |
+   * | `writeText` 成功 | 「已复制 ✓」 | 1.2s |
+   * | `writeText` reject（权限 / 非安全上下文） | 「复制失败」 | 2.5s |
+   * | `navigator.clipboard` 压根没有 | 「复制失败」 | 2.5s |
+   *
+   * ⚠️ **不许照抄 `log-viewer.ts` 的 `void ... .catch(() => undefined)`**：
+   * 那是日志面板的"复制即走"，静默可以接受。而 BV 号是**用户显式点了一个
+   * 承诺"我会把它放进剪贴板"的控件** —— 静默失败等于骗他粘贴一遍才发现是空的。
+   *
+   * ## 为什么失败比成功久一倍
+   *
+   * 失败要读，而且用户往往需要重试一次；成功只需要一瞥就够。
+   *
+   * ## ⚠️ 重入保护必须在 `showResult` 里，不能在函数入口（2026-11-23 P1）
+   *
+   * 第一版把 `resetBvCopyChip()` 放在 `copyBvToClipboard` 入口 —— 看起来是"进门
+   * 先打扫"。**它是错的，因为异步**：入口那次调用时 `writeText` 的 promise
+   * 还没 resolve，"上一颗"根本没有定时器可清（`bvCopyChip` 也还是 `null`）。
+   *
+   * ```
+   * click A → resetBvCopyChip()（什么都清不到，因为还没有定时器）
+   *         → writeText(A) 飞出去
+   * click B → resetBvCopyChip()（同样清不到 —— A 的 promise 还在飞）
+   *         → writeText(B) 飞出去
+   * A resolve → showResult → 挂 A 的定时器，bvCopyTimer 记住它
+   * B resolve → showResult → 挂 B 的定时器，**bvCopyTimer 被覆盖**
+   *                          → A 那颗失去句柄，成为孤儿
+   * ```
+   *
+   * 孤儿定时器 `dispose()` 清不掉（它只 `clearTimeout(bvCopyTimer)` 记着的那一颗），
+   * 于是面板销毁后它还活着，到点去改一颗已经脱离文档的 DOM。
+   *
+   * 修法：把清点放进 `showResult` —— 那里是"**排新定时器之前**"的唯一时刻，
+   * 无论两次点击是顺序还是并发，都能保证旧的一定先被清掉。
+   */
+  const copyBvToClipboard = (chip: HTMLElement, bvid: string): void => {
+    const showResult = (ok: boolean): void => {
+      /**
+       * ⚠️ 位置就是判据：必须在**排定时器之前**、在**改视觉之前**。
+       * 它同时会 `clearTimeout` + 把上一颗还原成 BV 原文 + 把 `bvCopyChip` 置 null。
+       */
+      resetBvCopyChip();
+      bvCopyChip = chip;
+      /**
+       * ⚠️ **先 remove 再 add**。并发时两次 `showResult` 会紧挨着进来：
+       * 只 `add` 不 `remove` 会让 `bv-copied` 与 `bv-failed` **同时挂在同一颗 chip 上**
+       * —— 两类各自有底色/字色，叠出来的中间态既不是成功也不是失败。
+       *
+       * ## ⚠️⚠️ 但这一行**当前不承重**，它是一层纵深防御（2026-11-23 实测）
+       *
+       * 上面那句 `resetBvCopyChip()` **自己就会** `remove` 这两个类（它要还原上一颗）。
+       * 所以如果本次 `chip` 就是上一次那颗，`resetBvCopyChip()` 已经把类摘干净了，
+       * 这一行是**冗余**的。
+       *
+       * 实测：**只删掉这一行的 `remove`、保留 `resetBvCopyChip()`** → 8 tests 全绿，
+       * 第 3 条（不许两类并存）**不红**。那是等价变异，不是守卫缺口。
+       * 而把**两处** `remove` 一起删 → 3 条红（含第 3 条）。所以真正的承重结构是
+       * `resetBvCopyChip()` 里那一处。
+       *
+       * 那为什么还留着这一行？两个理由：
+       *
+       * 1. **`resetBvCopyChip()` 只还原"上一次记着的那颗"**。并发时两次 `showResult`
+       *    里的 `chip` 可能是**同一颗**（本文件第 3 条测的正是这个），此时
+       *    `bvCopyChip` 在第一次 `showResult` 末尾已被置为那颗，第二次进来时
+       *    `resetBvCopyChip()` 确实会摘它 —— 但那是**依赖调用顺序的巧合**。
+       *    写成显式 `remove` 后，这一行的正确性不再依赖"上一次记着的是谁"。
+       * 2. 将来若有人把 `resetBvCopyChip()` 改成"只清定时器不摘类"（例如为了别的
+       *    场景），这行会立刻变成唯一防线 —— 那时它就有牙了。
+       *
+       * **别因为它现在不承重就删掉它**，也**别因为删了不红就以为这里安全** ——
+       * 与 `.acct-btn.ghost.danger` 复位规则那段的结论是同一个形状。
+       */
+      chip.classList.remove('bv-copied', 'bv-failed');
+      chip.classList.add(ok ? 'bv-copied' : 'bv-failed');
+      chip.textContent = ok ? '已复制 ✓' : '复制失败';
+      bvCopyTimer = setTimeout(
+        () => {
+          /**
+           * ⚠️ 到点时**只还原这一颗** —— 不用 `resetBvCopyChip()`。
+           * 因为在这 1.2s/2.5s 里用户可能已经点了另一颗，`bvCopyChip` 换成新的了；
+           * 无条件调 `resetBvCopyChip()` 会把**新那颗**提前摘掉。
+           */
+          chip.classList.remove('bv-copied', 'bv-failed');
+          chip.textContent = chip.dataset.bvid ?? bvid;
+          bvCopyTimer = null;
+          if (bvCopyChip === chip) bvCopyChip = null;
+        },
+        ok ? 1200 : 2500,
+      );
+    };
+
+    /**
+     * `navigator.clipboard` 在**非安全上下文**（http）与部分企业策略下是
+     * `undefined`。那是"到不了"而不是"试了失败"，但对用户是同一件事：
+     * 没进剪贴板。所以走同一个失败视觉，不新造一句"当前环境不支持"。
+     */
+    if (!navigator.clipboard?.writeText) {
+      showResult(false);
+      return;
+    }
+
+    navigator.clipboard.writeText(bvid).then(
+      () => {
+        showResult(true);
+      },
+      () => {
+        showResult(false);
+      },
+    );
   };
 
   /**
@@ -1777,6 +2018,17 @@ export function mountPanelBody(actions: PanelActions): PanelController {
     switch (tab) {
       case 'quality': {
         /**
+         * ── 屏蔽 PCDN 开关的懒读（2026-11-21，入口重排 C-1）──
+         *
+         * 它原来在 `case 'display'` 里。搬过来是因为开关本身搬到了画质 Tab：
+         * 懒读的触发点必须跟着控件走，否则会出现"开关在画质页、数据要等进显示页
+         * 才有人去读"—— 那个开关会**永久灰着**，用户以为它坏了。
+         *
+         * ⚠️ 与角标那一路**互不影响**：两份独立状态、两条独立的读失败闸
+         * （见 `ensurePcdnFilterRead` 上方那段注释）。
+         */
+        ensurePcdnFilterRead();
+        /**
          * ── 总开关能不能点（2026-11-12，task-10）──
          *
          * ## 判据走 `isStreamingReady()`，**不在这里另写一份**
@@ -1824,6 +2076,28 @@ export function mountPanelBody(actions: PanelActions): PanelController {
               stack = [...stack, { kind: 'loadingDetail' }];
               render();
             },
+            /**
+             * 屏蔽 PCDN：2026-11-21 从「显示」Tab 迁来（入口重排 C-1）。
+             * 状态与写入路径**原样复用**，只是画的 Tab 变了。
+             */
+            pcdnFilterEnabled,
+            pcdnFilterReadFailed,
+            togglePcdnFilter: (n) => void writePcdnFilter(n),
+            /**
+             * 复制 BV 号（2026-11-23，第 4 步）。
+             *
+             * ## 为什么在这里而不是 `tabs.ts` 里
+             * 两个定时器必须有清点。`tabs.ts` 没有 dispose 通道（依赖方向不允许），
+             * 而本文件的 `dispose()` 是既有的唯一清点。
+             *
+             * ## 为什么传元素进来就改，不重渲染整个 pane
+             * `render()` 会 `replaceChildren` 整块 content，芯片是新的 DOM 节点
+             * —— 键盘用户刚按完 Enter，焦点就掉了。就地改这三处文本/类名
+             * （`textContent` + class），既不用重渲染，也不动别的 Tab。
+             */
+            copyBv: (chip, bvid) => {
+              copyBvToClipboard(chip, bvid);
+            },
           }),
         ]);
         break;
@@ -1841,13 +2115,16 @@ export function mountPanelBody(actions: PanelActions): PanelController {
         break;
 
       /**
-       * 「显示」Tab（2026-11-10 新增）：页内角标 + 诊断入口。
+       * 「显示」Tab（2026-11-10 新增）：页内角标 + 首页推荐流开关。
        *
        * 角标开关是**懒读**的（首次进这个 Tab 才读），不占首屏。
+       *
+       * ⚠️ 2026-11-21 起这个分支只剩两件事（入口重排）：
+       *   - 屏蔽 PCDN 的懒读**搬去了 `case 'quality'`**（开关跟着搬）
+       *   - 诊断入口**搬去了 `sheet-head`**（不再由本分支渲染）
        */
       case 'display': {
         ensureBadgeRead();
-        ensurePcdnFilterRead();
         /**
          * ## 角标能不能出现（2026-11-16）
          *
@@ -1884,25 +2161,6 @@ export function mountPanelBody(actions: PanelActions): PanelController {
             toggleFeedAccount: (next) => void toggleFeedAccount(next),
             hasCredential: model?.account.hasCredential ?? false,
             badgeReadFailed,
-            pcdnFilterEnabled,
-            pcdnFilterReadFailed,
-            togglePcdnFilter: (n) => void writePcdnFilter(n),
-            openDiag: () => {
-              /**
-               * ## 进入诊断浮层 = 重新采集（2026-11-10 第七轮）
-               *
-               * 先清掉旧数据再压栈：`render()` 会立刻显示"正在采集…"，
-               * 用户能感知到"进去了、正在拉"。旧实现不清，
-               * 于是**第二次进入看到的是上一次的结果**（smoke 实测）。
-               *
-               * 诊断工具的语义就是"现在这一刻是什么样"，
-               * 显示缓存比不显示更糟 —— 它会让人以为问题已经解决了。
-               */
-              diagData = null;
-              loadDiag();
-              stack = [...stack, { kind: 'diagnostics' }];
-              render();
-            },
           }),
         ]);
         break;
@@ -1949,7 +2207,14 @@ export function mountPanelBody(actions: PanelActions): PanelController {
      * 复位后 `render()` → `ensureBadgeRead()` 会重新发一次请求。
      */
     if (t === 'display') badgeReadFailed = false;
-    if (t === 'display') pcdnFilterReadFailed = false;
+    /**
+     * 屏蔽 PCDN 的重试口**跟着开关走**（2026-11-21，入口重排 C-1）。
+     *
+     * 它原来在这里（`'display'`）。开关搬到画质 Tab 后，若还留在这里，
+     * 用户进「画质」永远等不到重试 —— 那句"读不到这个开关的当前设置"会
+     * 一直挂着，只能靠重开面板恢复（把一个瞬时故障变成永久故障）。
+     */
+    if (t === 'quality') pcdnFilterReadFailed = false;
     /**
      * 进「关于」Tab 同理 —— **同一纪律，不是新发明**（2026-11-17 三轮）。
      *
@@ -1973,6 +2238,13 @@ export function mountPanelBody(actions: PanelActions): PanelController {
 
   return {
     showTab,
+    /**
+     * 全局诊断入口（`sheet-head` 的图标按钮）。
+     *
+     * 与原来 `displayTab` 里那个 `.sub-entry` 走**同一个动作**
+     * （`openDiagnostics`），所以行为不会分叉。见 `PanelController.openDiagnostics`。
+     */
+    openDiagnostics,
     /**
      * 接上「有新版本」信号（贴边条）。**接上时立刻用当前状态调一次** ——
      * 否则"先建 body 后建 sidebar"这个顺序会丢掉挂载那一刻已经读到的状态，
@@ -2029,6 +2301,12 @@ export function mountPanelBody(actions: PanelActions): PanelController {
     dispose() {
       stopLoadingPush();
       clearLoadingRetry();
+      /**
+       * 第 4 步的 BV 复制反馈定时器。**必须**在这里清 ——
+       * 否则面板销毁后定时器还会跑，改的是一个已脱离文档的节点，
+       * 且 `bvCopyChip` 会一直持着它（不可回收）。
+       */
+      resetBvCopyChip();
     },
     root,
   };

@@ -106,10 +106,16 @@ import tokensCss from '@/src/design/tokens.css?raw';
  * （2026-10-28 番剧页就是被一份手写正则判成「未生效」的）。
  *
  * 这里**只调用**、不 import 常量，因此不违反"路径字面量不许越界"。
+ *
+ * ## ⚠️ 2026-11-23（PLAN §3-F）：这个函数**被删掉了**，判据留在 `loadOnce()` 里
+ *
+ * 原来它是一个模块级函数，`main()` 调一次、`loadOnce()` 闭包复用结果。
+ * 那处缓存是一处真实缺陷（SPA 换页后判的仍是旧页面，BV 块会显示一个
+ * 完全无关的 BV）。现在 `loadOnce()` 每次取数**现调 `parsePlayPage()`**。
+ *
+ * **不要把它加回来** —— 名字看起来无害，但它一旦存在就会有人"顺手复用它"，
+ * 于是缓存重新长出来。判据现在有且只有一个落点。
  */
-function detectPageKind(): 'play' | 'other' {
-  return parsePlayPage(location.href) ? 'play' : 'other';
-}
 
 /**
  * 读主账号卡片原料。
@@ -258,7 +264,16 @@ export default defineContentScript({
     const shouldSkipRepeatOpen = (): boolean =>
       lastAssumedAt !== null && Date.now() - lastAssumedAt < REPEAT_GUARD_MS;
 
-    const pageKind = detectPageKind();
+    /**
+     * ⚠️ **这里曾经有一个 `const pageKind = detectPageKind();`**（2026-11-23 删除）。
+     *
+     * 它在 `main()` 里只算一次、被 `loadOnce()` 闭包捕获 —— SPA 换页后
+     * （PGC ↔ UGC 互相跳转）面板仍按"原来那类页面"渲染，BV 块会显示一个
+     * 与本页完全无关的 BV。现在判据在 `loadOnce()` 里**每次取数现算**，
+     * 见那个函数开头的注释。
+     *
+     * **不要加回来**：任何形式的"挂载时算一次、之后复用"都会复现那个缺陷。
+     */
 
     /** 停轮询（幂等）。面板收起 / 销毁 / 重新登录前都要调 */
     const stopPolling = (): void => {
@@ -696,6 +711,23 @@ export default defineContentScript({
     let feedAccountCache = false;
 
     /**
+     * 当前页是不是受支持的播放页 —— **每次取数重新解析**（2026-11-23，PLAN §3-F）。
+     *
+     * ## ⚠️ 曾经在这里缓存过一次，那是一处真实缺陷
+     *
+     * 旧写法是 `main()` 里 `const pageKind = detectPageKind();`，`loadOnce()` 闭包
+     * 捕获它。B站是 SPA：从 PGC 点相关推荐跳到 UGC（或反之）后 URL 变了、
+     * 面板没重挂、取数也照旧 —— 于是面板把当前页当成**原来那类**：
+     *
+     * - 画质区的「适不适用」判错（本该有解锁卡的页面不画）
+     * - **BV 块会拿上一类的判据渲染**，可能显示一个与本页完全无关的 BV
+     *
+     * 所以判据改成"取数时现算"。`playInfo` 也一起算：`buildBvState()` 需要它的
+     * `epId` / `bvid`，而 `panel-data.ts` **不许**自己读 `location.href`
+     * （那会在 `check-page-gate` 里多出一份手写判据）。
+     *
+     * ── 以下是本函数自身的契约 ──
+     *
      * 取一次数据并塞进面板。
      *
      * ⚠️ 失败时**不抛**：面板已经画出来了，取数失败只是让各块显示"未知"，
@@ -715,6 +747,14 @@ export default defineContentScript({
     const loadOnce = async (): Promise<LoadResult | null> => {
       if (!controller) return null;
       try {
+        /**
+         * ⚠️ **在这里现解析**，不复用任何更早算出来的值（原因见上方那节）。
+         *
+         * `parsePlayPage()` 是判断"是不是播放页 / 是哪一类"的唯一入口
+         * （`AGENTS.md §4.3`：不许写 `/video/` 正则）。
+         */
+        const info = parsePlayPage(location.href);
+        const pageKind: 'play' | 'other' = info ? 'play' : 'other';
         const primary = await readPrimary(pageKind);
         /**
          * ⚠️ **必须传 `streamingIdentity`**（2026-11-11，Bug B 修复）。
@@ -728,6 +768,12 @@ export default defineContentScript({
          */
         const model = await loadPanelModel({
           pageKind,
+          /**
+           * ⚠️ 与 `pageKind` **同源、同一次解析**：`buildBvState()` 要用它里面的
+           * `epId`（判 stale）与 `bvid`（UGC / 活动页现派生）。分成两次解析会让
+           * "说的是哪一页"和"BV 取自哪一页"在两个瞬间成立。
+           */
+          playInfo: info,
           primary,
           streamingIdentity: streamingIdentityCache ?? null,
         });
@@ -958,6 +1004,25 @@ export default defineContentScript({
         controller = body;
         sidebar = mountSidebar(s, {
           body: body.root,
+          /**
+           * 头部诊断图标 → 编排层的诊断浮层（2026-11-21，入口重排 C-2）。
+           *
+           * ## 为什么这一行必须存在
+           *
+           * 诊断入口原来在「显示」Tab 里，点击回调直接住在 `panel.ts` 的 `render()`
+           * 中。现在按钮搬到了 `sheet-head`（`sidebar.ts` 的地盘），而
+           * `sidebar.ts` **不认识诊断页** —— 它只知道"有个回调要调"。
+           *
+           * `controller`（= `body`）是唯一同时握着两边的东西，所以接线在这里。
+           * 走 `body.openDiagnostics()` 而不是别的写法：那是 `PanelController`
+           * 上的公开方法，语义与原来那个入口完全一致（清旧数据 → 采集 → 压栈 → 重画）。
+           *
+           * ⚠️ **不要**在这里内联一遍那四行：面板的返回栈是 `panel.ts` 的私有状态，
+           * 外面拼不出来，硬拼只会得到第二条行为可能分叉的通道。
+           */
+          onOpenDiagnostics: () => {
+            body.openDiagnostics();
+          },
           /**
            * 每次「收起 → 展开」都重新取数（修 1，2026-11-10 真机根因 2）。
            *

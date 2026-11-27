@@ -1,5 +1,9 @@
 /** 导出脱敏、文件名与 v2 组装的门禁（写入侧与导出侧共用同一份纯逻辑） */
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+import { transpileModule } from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -8,6 +12,12 @@ import {
   buildTimeline,
   redactForExport,
 } from '../../../../src/core/diagnostics/export-model';
+import {
+  isLogLevel,
+  normalizeLogLevel,
+  sourceGroupOf,
+} from '../../../../src/core/diagnostics/log-level';
+import { computeOverview, summarizeLogs } from '../../../../src/core/diagnostics/overview';
 import type { LogsMeta } from '../../../../src/shared/types/diagnostics';
 
 const META: LogsMeta = {
@@ -214,5 +224,133 @@ describe('★ buildTimeline', () => {
     });
     expect(items[0]).not.toHaveProperty('contextBefore');
     expect(items[1]).toMatchObject({ level: 'C', contextBefore: 1, contextAfter: 0 });
+  });
+});
+
+/**
+ * ★★ 净化档位必须**与面板同源**（2026-11-23）。
+ *
+ * ## 为什么要单独守这件事
+ *
+ * 净化档位（`adCleanBucket()`）在 `pgc` / `video` 页把 `dead` 降成中性。
+ * 面板概览与导出 summary 各调一次 `computeOverview()`，**但入参不同**：
+ * 面板传 `data.playPageKind`，导出传 `src.playPageKind`。
+ *
+ * 只要有一处忘了传，就会出现：
+ *
+ * ```
+ * 面板概览：需处理 0          ← 用户看到的
+ * 导出文件 summary.warn = 1   ← 排查时唯一能带走的证据
+ * ```
+ *
+ * 那种漂移比"两边都错"更坏 —— 用户会以为面板在说谎。
+ */
+describe('★★ 净化档位：导出侧必须与面板同源（playPageKind 要传进去）', () => {
+  /** 真机那条观测，逐字段照抄（`pluma-log-20261121-043952.json`） */
+  const DEAD = { candidates: 0, marked: 0, containerMissing: false, verdict: 'dead' } as const;
+
+  function buildWith(kind?: 'pgc' | 'video' | 'festival' | null) {
+    return buildLogExport({
+      rows: [],
+      logs: [],
+      logsMeta: META,
+      version: '1.4.0',
+      now: new Date(0),
+      loading: { status: 'absent', events: [] },
+      adClean: DEAD,
+      ...(kind === undefined ? {} : { playPageKind: kind }),
+      trace: null,
+      echo: null,
+    });
+  }
+
+  it('★★ pgc / festival 页：导出 summary 里不计数那格（净化器没启动），video 页仍计', () => {
+    /**
+     * ⚠️ 2026-11-23 第三轮用户裁决：`pgc` / `festival` 的净化器**根本没启动**
+     * （`content-home.content.ts:93` 的 `kind === 'other'` 早退），
+     * 所以那一格不是"判不出"，是"没观测" → **整格不计数**。
+     *
+     * 本 fixture 的 `loading` 是 `absent`（计 1 个 unknown），所以：
+     *   - `pgc` / `festival` → unknown = 1（只剩 loading）
+     *   - `video` → unknown = 2（loading + 净化；净化器在 `/video/*` 是真跑的）
+     *
+     * 这一组比单看 `pgc` 更要紧：导出文件是排查时**唯一能带走的证据**，
+     * 它若与面板不同口径，用户会以为面板在说谎。
+     */
+    for (const kind of ['pgc', 'festival'] as const) {
+      const out = buildWith(kind);
+      expect(out.summary.factCounts.warn, `${kind} 页的 dead 已降级`).toBe(0);
+      expect(out.summary.factCounts.unknown, `${kind} 页净化器没启动 → 整格不计数`).toBe(1);
+      expect(out.summary.severity).toBe('unknown'); // loading absent 仍在
+    }
+
+    // 对照组：video 页净化器真启动了 → 那一格照常计数
+    const video = buildWith('video');
+    expect(video.summary.factCounts.warn, 'video 页的 dead 已降级').toBe(0);
+    expect(video.summary.factCounts.unknown, 'video 页照常计那一格').toBe(2);
+  });
+
+  it('★★ 不传 / 类型未知 → 维持 warn：与面板的向后兼容口径一致', () => {
+    for (const [label, kind] of [
+      ['不传 kind', undefined],
+      ['kind = null', null],
+    ] as Array<[string, null | undefined]>) {
+      const out = buildWith(kind);
+      expect(out.summary.factCounts.warn, `${label} 必须维持 warn`).toBe(1);
+    }
+  });
+
+  it('★ 反向验证：删掉 buildLogExport 里的 playPageKind 传参 → 导出与面板立刻漂移', () => {
+    /**
+     * 这条钉的是"漏传会怎样"，而不是"我们传了"。
+     *
+     * 手法与 `overview.test.ts` 的 `loadOverview()` 同源：把真源码抠出来、
+     * 剥类型、交给 `new Function`，只改动那一处传参再跑一遍。
+     */
+    const src = readFileSync(
+      resolve(process.cwd(), 'src/core/diagnostics/export-model.ts'),
+      'utf8',
+    );
+    const ANCHOR = 'src.playPageKind ?? null,';
+    expect(src, '导出侧的 playPageKind 传参锚点不见了').toContain(ANCHOR);
+
+    const broken = src.replace(ANCHOR, '/* 反向验证：漏传 playPageKind */');
+
+    type Export = (input: unknown) => { summary: { factCounts: { warn: number } } };
+
+    const run = (source: string): Export => {
+      const js = transpileModule(source, {
+        compilerOptions: { target: 99, module: 1 },
+      }).outputText;
+      const bili = { exports: {} as Record<string, unknown> };
+      new Function('require', 'module', 'exports', js)(
+        (name: string) => {
+          if (name === './overview') return { computeOverview, summarizeLogs };
+          if (name === './log-level') return { isLogLevel, normalizeLogLevel, sourceGroupOf };
+          throw new Error(`意外的 require: ${name}`);
+        },
+        bili,
+        bili.exports,
+      );
+      return bili.exports.buildLogExport as Export;
+    };
+
+    const input = {
+      rows: [],
+      logs: [],
+      logsMeta: META,
+      version: 'x',
+      now: new Date(0),
+      loading: { status: 'absent', events: [] },
+      adClean: DEAD,
+      playPageKind: 'pgc',
+      trace: null,
+      echo: null,
+    };
+
+    const fixed = run(src)(input);
+    const old = run(broken)(input);
+    expect(fixed.summary.factCounts.warn, '修好后：pgc 页不报').toBe(0);
+    expect(old.summary.factCounts.warn, '漏传 playPageKind → 导出比面板多一条 warn').toBe(1);
   });
 });

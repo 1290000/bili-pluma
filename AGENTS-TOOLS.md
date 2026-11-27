@@ -208,6 +208,7 @@ node poc/probe/bsk-eval.mjs <session> <tabId> <expr-file> c1 \
 | --- | --- | --- |
 | `poc/probe/api-inventory/` | 真实接口盘点：账号职责可配置化的可行性取证 | 2026-11-11 |
 | `poc/probe/blocked-by-client/` | 扫码窗「已阻止 / `ERR_BLOCKED_BY_CLIENT`」取证 | 2026-11-15 |
+| `poc/probe/bv-and-ui-audit/` | BV 号来源矩阵 + 面板 UI 审计：`classaudit.mjs` 查「DOM 用了但 CSS 没定义」的类名（**日常也能跑**，`verify` 里已由 `ui-class-contract.test.ts` 同源覆盖） | 2026-11-20 |
 | `poc/probe/dnr-initiator/` | DNR 能力边界实测（initiator 判定 / 规则行为） | 2026-11-11 |
 | `poc/probe/festival/` | 活动专区页 `/festival/*` 接管可行性探针（真机调查 + `nano.createPlayer` 方案 B 验证） | 2026-11-18 |
 | `poc/probe/feed-boundary/` | 推荐流分界线：首屏 SSR 批大小是否稳定为 10 | 2026-11-11 |

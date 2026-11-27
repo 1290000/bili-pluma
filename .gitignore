@@ -6,6 +6,14 @@
 node_modules/
 .pnpm-store/
 
+# ---------- 变异脚本的互斥锁 ----------
+# `poc/probe/bv-and-ui-audit/mutate-class-contract.mjs --force` 会改动真实源文件，
+# 用一个 `.pluma-mutate-lock` 文件做原子互斥（`openSync(…,'wx')`）。
+# 正常情况下跑完即删；进程崩溃时会残留 —— 那种残留**绝不能入库**，
+# 否则别人 clone 下来会因为"锁已存在"而永远跑不了这个脚本。
+# 见那个脚本文件头的"并发跑会丢数据"注释（2026-11-21 真实事故）。
+*.pluma-mutate-lock
+
 # ---------- 构建产物 ----------
 .output/
 .wxt/
@@ -197,3 +205,23 @@ poc/probe/logout-login-round2/raw/repro5/*.json
 
 # bsk 探针临时快照
 sync.json
+
+# ---------- 第 6 步真机验收的取证产物 ----------
+# `poc/probe/bv-and-ui-audit/capture.mjs` 往这里写：视口截图 `*.png` +
+# 逐页事实 `*.json` + `run.json`。**整个目录不入库**，理由三条：
+#
+# 1. **截图是二进制**（每张 ~600 KB），而且**随时可重生成** —— 改动页面后
+#    重跑 `node poc/probe/bv-and-ui-audit/capture.mjs` 即可。把它入库会让
+#    仓库每次验收都涨几 MB，且 diff 完全不可读。
+# 2. **截图里有账号信息**：面板展开态会显示「主账号最高 480P」、线路详情、
+#    头像/昵称，页面正文还有评论与推荐位。这些属于**本地会话状态**，
+#    与 `.gitignore` 里已有的 `poc/probe/**/p-probe/`（排查用浏览器 profile）
+#    同一性质。
+# 3. **JSON 本来就已经被拦了**（见上面的 `poc/probe/**/*.json`，
+#    按"原始抓包数据不入库、结论入库"的既定判据）。如果只留 png 被拦、
+#    json 被拦，这个目录就会变成"半个目录被跟踪" —— 那么 `git status` 里
+#    永远挂着一串推理不出原因的未跟踪 png。整目录忽略才自洽。
+#
+# 结论（`EVIDENCE.md` / `PLAN.md`）照常入库 —— 那是**证据的文字形式**，
+# 而 `artifacts/` 只是它的一次本地采样。复核时重跑脚本，不要捞旧图。
+poc/probe/bv-and-ui-audit/artifacts/

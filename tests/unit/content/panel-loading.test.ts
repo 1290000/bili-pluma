@@ -1802,6 +1802,15 @@ describe('速览行 DOM', () => {
       proxyUsable: true,
       proxyDisabledReason: null,
       openLoading: () => undefined,
+      /**
+       * 2026-11-21（入口重排 C-1）：`qualityTab` 多了三个**必填**的 PCDN 参数。
+       * 本用例的主语是速览行位置，与 PCDN 无关 —— 给"已读到、关着"。
+       */
+      pcdnFilterEnabled: false,
+      pcdnFilterReadFailed: false,
+      togglePcdnFilter: () => undefined,
+      /** 第 4 步（2026-11-23）：`copyBv` 必填，本用例与复制无关 */
+      copyBv: () => undefined,
     });
 
     const classes = [...box.children].map((n) => n.className);
@@ -1826,6 +1835,12 @@ describe('速览行 DOM', () => {
       proxyUsable: true,
       proxyDisabledReason: null,
       openLoading: () => undefined,
+      /** 同上（2026-11-21，C-1）：与 PCDN 无关，给"已读到、关着" */
+      pcdnFilterEnabled: false,
+      pcdnFilterReadFailed: false,
+      togglePcdnFilter: () => undefined,
+      /** 第 4 步（2026-11-23）：`copyBv` 必填，本用例与复制无关 */
+      copyBv: () => undefined,
     });
     expect(otherBox.querySelector('.ld-quick')).toBeNull();
   });
@@ -1910,6 +1925,7 @@ describe('生产路径不许出现 undefined', () => {
       pageView: null,
       primary: { uname: null, level: null, loggedIn: 'unknown', source: 'none' },
       clean: null,
+      playInfo: { kind: 'video', bvid: 'BV1xx411c7mD', p: 1 },
       pageKind: 'play',
       accountKnown: false,
       pageStateKind: 'timeout',

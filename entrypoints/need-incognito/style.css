@@ -202,3 +202,16 @@ code.emph {
   line-height: 1.7;
   color: var(--pluma-text);
 }
+
+/* 系统级「减少动态效果」：把本文件里的 transition 全部归零
+   （`docs/02-ui-spec.md` §6.3「动效 … prefers-reduced-motion 归零」）。
+   ⚠️ 只归零 transition / animation，**不动**布局与颜色 —— 用户关的是"动"，不是"样式"。
+   与 `sidebar.ts` 的 PANEL_CSS 那条同源，那边在 shadow DOM 内生效，这里管各个窗口页。 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}

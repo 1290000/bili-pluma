@@ -642,6 +642,115 @@
   }
 
   /**
+   * **只读**统计：一份 `video_info` 里还剩几条"判据认为属于 PCDN"的候选。
+   *
+   * ## 为什么需要它（2026-11-23 取证埋点）
+   *
+   * 用户真机报「屏蔽开着，时间轴上还有 P2P」。已确认的可能成因至少**三条**，
+   * 且它们的表现完全一样（时间轴上出现 P2P 分片 / 导出里 `filter` 全 0）：
+   *
+   * | # | 成因 | 现有埋点能区分吗 |
+   * | --- | --- | --- |
+   * | 1 | `pgcSwapPlayviewBody()` 早退 → 原始响应原样交给播放器 | **不能**（早退分支只发 `pgcPost`，不带过滤信息） |
+   * | 2 | 页面自己发 `/pgc/player/web/playurl` → 根本没有 hook | **不能**（`noteRequest()` 只认 `/x/player/*`） |
+   * | 3 | 过滤跑过、但统计被换集时的 `resetLoadingTrace()` 抹掉 | **不能**（导出里只剩 0） |
+   *
+   * 三条的修法完全不同，靠读代码只能猜。所以这里补一个**只读**的观测点：
+   * 在"响应即将交给播放器"的那一刻数一遍"还有几条 PCDN 候选"——
+   * 这个数字**不依赖任何过滤是否执行**，它只描述"播放器到底拿到了什么"。
+   *
+   * ## 只读的硬边界
+   *
+   * - **绝不调用 `rewriteCandidateUrl()`**，只跑 `isPcdnUrl()` 判类别；
+   * - **绝不修改 `holder`**、绝不复制 `dash`、绝不重新赋值任何字段；
+   * - 计数口径与 `filterDashOf()` 完全一致（同样四个容器、同样两套命名、
+   *   同样只认非空字符串），否则这个数字与 `stats` 没法对照。
+   *
+   * @param {object} holder 形如 `{ dash: {...} }` 或 `{ durl: [...] }` 的容器
+   * @returns {{dash:number, durl:number, durls:number}} 三个数字，判不了时为 0
+   */
+  function countPcdnCandidates(holder) {
+    var out = { dash: 0, durl: 0, durls: 0 };
+    if (!holder || typeof holder !== 'object') return out;
+
+    /**
+     * ① dash 的四个容器 —— 与 `filterDashOf()` 同一套遍历。
+     *
+     * ⚠️ 这里**不判 `hostCls`**：`isPcdnUrl()` 只看 URL 本身（含 `os=mcdn` 那条），
+     * 与 `filterDashOf()` 用的 `rewriteCandidateUrl()` 判据是同一个函数。
+     * 换句话说：**这个数字就是"过滤会想改几条"**，两个数字可直接对照。
+     */
+    var dash = holder.dash;
+    if (dash && typeof dash === 'object') {
+      var groups = [];
+      if (Array.isArray(dash.video)) groups.push(dash.video);
+      if (Array.isArray(dash.audio)) groups.push(dash.audio);
+      if (dash.flac && typeof dash.flac === 'object' && !Array.isArray(dash.flac)) {
+        groups.push([dash.flac.audio]);
+      }
+      if (dash.dolby && typeof dash.dolby === 'object' && Array.isArray(dash.dolby.audio)) {
+        groups.push(dash.dolby.audio);
+      }
+      for (var g = 0; g < groups.length; g += 1) {
+        var list = groups[g];
+        if (!Array.isArray(list)) continue;
+        for (var t = 0; t < list.length; t += 1) {
+          var track = list[t];
+          if (!track || typeof track !== 'object') continue;
+          // 与 `filterOneTrack()` 同样的命名判据（先下划线，再驼峰）
+          var snake = typeof track.base_url === 'string' || Array.isArray(track.backup_url);
+          if (snake || typeof track.baseUrl === 'string' || Array.isArray(track.backupUrl)) {
+            var base = snake ? track.base_url : track.baseUrl;
+            var backups = snake ? track.backup_url : track.backupUrl;
+            var cands = [];
+            if (typeof base === 'string' && base.length > 0) cands.push(base);
+            if (Array.isArray(backups)) {
+              for (var b = 0; b < backups.length; b += 1) {
+                if (typeof backups[b] === 'string' && backups[b].length > 0) cands.push(backups[b]);
+              }
+            }
+            for (var c = 0; c < cands.length; c += 1) {
+              if (isPcdnUrl(cands[c])) out.dash += 1;
+            }
+          }
+        }
+      }
+    }
+
+    /**
+     * ② `durl` / `durls` —— **`filterDashOf()` 一个字节都不碰**（ADR 0039 的边界）。
+     *
+     * 但"过滤不碰"不等于"可以不知道"。这两种形态里同样可能是 PCDN 地址，
+     * 而且**恰恰是它们被交给播放器时才最危险**：过滤永远不会动它们，
+     * 界面上却显示"屏蔽已开"。分开计数就是为了让这件事在日志里留痕，
+     * 而不是等用户报"还有 P2P"。
+     */
+    if (Array.isArray(holder.durl)) {
+      for (var d = 0; d < holder.durl.length; d += 1) {
+        var seg = holder.durl[d];
+        if (seg && typeof seg === 'object' && typeof seg.url === 'string' && isPcdnUrl(seg.url)) {
+          out.durl += 1;
+        }
+      }
+    }
+    if (Array.isArray(holder.durls)) {
+      for (var ds = 0; ds < holder.durls.length; ds += 1) {
+        var grp = holder.durls[ds];
+        var segs = grp && typeof grp === 'object' ? grp.durl : null;
+        if (!Array.isArray(segs)) continue;
+        for (var s2 = 0; s2 < segs.length; s2 += 1) {
+          var seg2 = segs[s2];
+          if (seg2 && typeof seg2 === 'object' && typeof seg2.url === 'string' && isPcdnUrl(seg2.url)) {
+            out.durls += 1;
+          }
+        }
+      }
+    }
+
+    return out;
+  }
+
+  /**
    * 把过滤统计告诉 ISOLATED 侧（诊断页导出的 `filter` 字段就取这几个数）。
    *
    * 只在**真的改了**时发，且每处调用点各自发一条 —— 一次播放最多几条，
@@ -693,6 +802,49 @@
       );
     }
     return false;
+  }
+
+  /**
+   * **取证埋点**：在"响应即将交给播放器"的那一刻，把真实状态报给诊断日志
+   * （2026-11-23，PLAN §3-G「PCDN 漏过滤」）。
+   *
+   * ## 这条消息**不驱动任何行为**
+   *
+   * 它不写 storage、不发网络请求、不读凭据、不改任何响应。ISOLATED 侧只把它
+   * 渲染成一行日志。因此可以安全地在早退分支上调用 —— 那些分支原本
+   * **一个字节都不上报**，正是"为什么还有 P2P"查不下去的地方。
+   *
+   * ## 载荷只含枚举与计数
+   *
+   * 没有任何 URL、host、query —— 与 `pcdn-filter-stats` 同一条写入侧纪律。
+   * `left*` 是 `countPcdnCandidates()` 的三个数字（过滤**之后**还剩几条）。
+   *
+   * @param {string} stage 出口标识（`early-no-data` / `early-not-truncated` /
+   *   `early-no-cid` / `early-empty-result` / `early-dash-short` /
+   *   `early-not-better` / `early-no-stream` / `early-durl-short` /
+   *   `swap-dash` / `swap-durl`）
+   * @param {object|null} holder 将要交给播放器的那份容器（只读）
+   * @param {{ready:boolean, ran:boolean, rewritten:number, proxied:number, fallbackKept:number}} filter
+   *   `ready` = 闸门是否通（开着且规则到齐）；`ran` = 这一次**真的调过** `filterDashOf()`
+   */
+  function reportPcdnProbe(stage, holder, filter) {
+    try {
+      var left = countPcdnCandidates(holder);
+      safePost({
+        __ns: NS,
+        type: 'pcdn-probe',
+        token: token,
+        stage: stage,
+        ready: filter.ready === true,
+        ran: filter.ran === true,
+        rewritten: filter.rewritten || 0,
+        proxied: filter.proxied || 0,
+        fallbackKept: filter.fallbackKept || 0,
+        leftDash: left.dash,
+        leftDurl: left.durl,
+        leftDurls: left.durls,
+      });
+    } catch (e) {}
   }
 
   /**
@@ -4193,7 +4345,33 @@
   /** 记录请求 URL（含查询参数摘要），用于确认播放器请求的是哪条轨道 */
   function noteRequest(url, method) {
     try {
-      if (!isPlayurlPath(url)) return;
+      if (!isPlayurlPath(url)) {
+        /**
+         * ## P2（2026-11-23 取证）：PGC 的 `/pgc/player/web/playurl` 也留一条痕
+         *
+         * `isPlayurlPath()` 只认 `PROGRESS_PATCH_PATHS`（`/x/player/*`）—— 那是
+         * 「观看进度还原」的授权范围，**不改**（改了会让 PGC 请求也走进度改写，
+         * 那是另一件事，且 `anyPlayurlSeen` 这个"主账号基线"会被污染）。
+         *
+         * 但 PGC 页面上**页面自己**会发 `api.bilibili.com/pgc/player/web/playurl`
+         * （首屏、切画质时）。它不经过任何 hook，于是日志里那条请求**完全不存在** ——
+         * 「为什么还有 P2P」时无法判断"到底是不是这条路在取流"。
+         *
+         * 所以这里加一条**并列的只读观测**：只发一条 `req` 日志（与 `/x/player/*`
+         * 那条同一个消息类型、同一个去重表），**绝不置位 `anyPlayurlSeen`**、
+         * 绝不改任何响应。两个判据分开写，是因为它们授权不同 ——
+         * 一个能改（进度），一个只能看（PGC 取流）。
+         *
+         * 只认 `/pgc/` 前缀：`/x/player/*` 里也有 `playurl` 字样，但那条上一行已经
+         * 命中并 return 了，不会走到这里被数两遍。
+         */
+        if (!isPgcPlayurlPath(url)) return;
+        var pgcKey = url.split('?')[0] + '|' + (method || 'GET') + '|pgc';
+        if (reported[pgcKey]) return;
+        reported[pgcKey] = 1;
+        safePost({ __ns: NS, type: 'req', token: token, method: method || 'GET', url: url }, '*');
+        return;
+      }
       // 供"主账号基线"判定：这条一旦置位，之后才出现的 __playinfo__ 就是客户端数据
       anyPlayurlSeen = true;
       var key = url.split('?')[0] + '|' + (method || 'GET');
@@ -4202,6 +4380,26 @@
       safePost({ __ns: NS, type: 'req', token: token, method: method || 'GET', url: url },
         '*',);
     } catch (e) {}
+  }
+
+  /**
+   * 页面自己发的 PGC 取流请求（**只观测，不介入**）。
+   *
+   * 与 `isPlayurlPath()` 的区别：那个是「能改的」（观看进度还原，走
+   * `PROGRESS_PATCH_PATHS`）；这个是「只能看的」（PGC 取流，从不改写响应）。
+   * 两者**不合并** —— 合并就等于扩大改写授权。
+   *
+   * 只认 `/pgc/player/web/playurl`（`playview` 另有拦截点，见
+   * `pgcSwapPlayviewBody()`，不必在这里重复记）。
+   */
+  function isPgcPlayurlPath(url) {
+    try {
+      var u = new URL(url, location.href);
+      if (u.hostname !== 'api.bilibili.com' && u.hostname !== 'api.biliapi.net') return false;
+      return u.pathname === '/pgc/player/web/playurl';
+    } catch (e) {
+      return false;
+    }
   }
 
   /**
@@ -4864,6 +5062,56 @@
                 } catch (e) {
                   return rebuildResponse(resp, t);
                 }
+                /**
+                 * ## SPA 换集时，把**这一集的 BV 号**无条件报给 ISOLATED
+                 * （2026-11-23，PLAN §3-C）
+                 *
+                 * ### 为什么 BV 只能从这里拿
+                 *
+                 * PGC 换集时 `window.__playinfo__` **完全不重新赋值**（ADR 0023 实测，
+                 * EVIDENCE §A-3-b ④：URL/标题已变，`arc.bvid` / `arc.cid` 仍是上一集的）。
+                 * 而这条 `/ogv/player/playview` 响应的 `data.arc` 是**新集**的
+                 * —— 与官方 `pgc/view/web/season?ep_id=` 逐字一致（含 `aid`）。
+                 * 这个分支已经把 body 解析好了，`arc.bvid` 就在手上：**零新增请求**。
+                 *
+                 * ### 为什么是一条**独立**消息，而不是塞进 `pgc-playview-stream`
+                 *
+                 * 那条消息的三条死路（PLAN §3-C，逐条实测过）：
+                 *   1. 它的 `result` 要过 `sanitizeForCapability()`，白名单里**没有**
+                 *      `arc` / `bvid` → 字段被**静默剥掉**，不报错，只是消失；
+                 *   2. 下面 `pgcSwapPlayviewBody()` 有 8 处以上早退（dash 太短 /
+                 *      画质不更高 / 无 dash 无 durl…）→ "能不能拿到 BV"会变成
+                 *      取决于"画质能不能升级成功"，两件独立的事被焊死；
+                 *   3. **durl 降级那条成功出口（本文件 `5477-5543`）压根不发它**
+                 *      → 老番 / 限免集换集后 BV 永远是上一集。
+                 *
+                 * 所以这条消息与换流成败 / dash·durl / 全部早退**解耦**：
+                 * 只要 `arc.bvid` 合法就发，甚至换流返回 `null` 也已经发出去了。
+                 *
+                 * ### ⚠️ 只读不写 —— 灰屏事故的红线
+                 *
+                 * 本文件 `4794-4804` 记过一次灰屏事故，根因是"在读响应之前就决定了
+                 * 要重建 Response"。所以这里**只读** `body.data.arc.bvid`：
+                 * 绝不 `return` 新对象、绝不改 `body`、绝不改 `data`。
+                 * 下一行的 `pgcSwapPlayviewBody(body, …)` 收到的仍是**原对象**。
+                 *
+                 * ### 校验放在这里也放在 ISOLATED 侧（两处都要）
+                 *
+                 * 这里判一次是为了**不发垃圾**；ISOLATED 侧还要再判一次，因为
+                 * 主世界→ISOLATED 这条通道**不验 token**，页面脚本可以伪造。
+                 * `bvid` 会被复制进剪贴板，所以边界那一次是硬要求（见 `ep-identity.ts`）。
+                 */
+                var arc = body && body.data && body.data.arc;
+                var epBvid = arc && typeof arc.bvid === 'string' ? arc.bvid : '';
+                if (/^BV[0-9A-Za-z]+$/.test(epBvid)) {
+                  safePost({
+                    __ns: NS,
+                    type: 'pgc-ep-identity',
+                    token: token,
+                    cid: arc.cid ? String(arc.cid) : '',
+                    bvid: epBvid,
+                  });
+                }
                 return pgcSwapPlayviewBody(body, origFetch).then(function (swapped) {
                   return rebuildResponse(resp, swapped !== null ? swapped : t);
                 });
@@ -5115,6 +5363,66 @@
   }
 
   /**
+   * 把「这一集播放器**真正拿到**的那份流」报给 ISOLATED 侧（2026-11-23）。
+   *
+   * ## 为什么必须有它（本轮主缺陷：换集后画质卡停在「等待取流…」）
+   *
+   * 真机日志（2026-11-21 04:39 导出，500 条上限）里 8 次切集**全部**命中
+   * `pgcSwapPlayviewBody()` 的 `early-not-truncated` 早退，而早退是
+   * `return Promise.resolve(null)` —— **一条流都不发**。
+   *
+   * ISOLATED 侧喂 `pageState.playback` 只有两条路：
+   *   1. 本文件下方成功出口发的 `pgc-playview-stream`
+   *   2. `orchestratePgc → prepareFullStream`（只在**整页加载**时跑）
+   *
+   * 而切集是 SPA 内动作：`__playinfo__` 不重新赋值（ADR 0023 实测），
+   * 整页那条路根本不会再来。于是早退 = `playback` 恒 `null` =
+   * `summary-view.ts` 的 `if (!playback)` → 画质卡永远「等待取流…」，
+   * 而画面其实已经是 2160p（日志 `video.height=2160`）。
+   *
+   * ## 为什么复用 `pgc-playview-stream` 而不是新加消息类型
+   *
+   * 与 `pgcPatchPlayinfo()` 那次（本文件 :3635 起）同一个理由：ISOLATED 侧对
+   * 它的处理正好是我们要的（先 `setPageKey` 再 `applyPlayback`），语义也一致 ——
+   * 都是「播放账号侧拿到了这份流」。新加类型要多改 `messages.ts` +
+   * `check-messages`，收益为零。
+   *
+   * ## 三个**绝对不许**调它的出口
+   *
+   * `early-no-body` / `early-no-data` / `early-no-video-info` —— 那三个连
+   * `video_info` 都没有，没有任何东西可报。发了就是**伪造能力**，
+   * 违三态纪律（"没读到"不许说成"读到了"）。
+   *
+   * ## ⚠️ 也**不许**在 `early-no-cid` 上调
+   *
+   * `cid` 是 ISOLATED 侧换 `pageKey` 的**唯一**依据（`pgcPageKeyForCid()`）。
+   * 空 cid 时那边会跳过 `setPageKey()`，随后的 `applyPlayback()` 就把新集的 4K
+   * 记到**上一集**名下 —— 之后切回去会显示一个错的画质，不报错、不崩溃。
+   * 这正是 `content.ts` 那句 `if (cid && s.result)` 要挡的东西（见那里的注释），
+   * 所以这里主动不发：宁可这一条路上画质卡继续「等待取流…」，
+   * 也不要往页面状态里写一条归属错的能力。
+   *
+   * ## 成功出口不走这里
+   *
+   * 两个成功出口发的是**换进去的** `full`（`sanitizeForCapability(full)`），
+   * 与这里的 `vi` 不是同一份对象，且已各自发过 —— 不许重复发。
+   *
+   * @param {string} cid 本集 `data.arc.cid`（调用点保证已过 `/^\d+$/`，
+   *   这里再判一次是为了照抄 `pgcPatchPlayinfo` 那个先例的防御形状）
+   * @param {object} holder 播放器真正拿到的那份 `video_info`（**只读**）
+   */
+  function postPlayviewStream(cid, holder) {
+    if (!/^\d+$/.test(cid)) return;
+    safePost({
+      __ns: NS,
+      type: 'pgc-playview-stream',
+      token: token,
+      cid: cid,
+      result: sanitizeForCapability(holder),
+    });
+  }
+
+  /**
    * 把 `/ogv/player/playview` 响应里的流换成**完整集的 durl**。
    *
    * ## 这是 SPA 切集唯一的可用方案（ADR 0023，2026-10-28 真机连续 3 集验证）
@@ -5158,14 +5466,72 @@
    * @returns Promise<string|null> 换好的 JSON 文本；`null` 表示不动
    */
   function pgcSwapPlayviewBody(body, fetchImpl) {
-    if (!body) return Promise.resolve(null);
+    /**
+     * ## 取证埋点（2026-11-23，PLAN §3-G「PCDN 漏过滤」）
+     *
+     * 用户真机报「屏蔽开着，时间轴还有 P2P」。这个函数有 **13 个返回出口**，
+     * 而其中 9 个**一个字节都不上报** —— 恰恰是"查不下去"的地方：
+     * 早退意味着原始响应原样交给播放器，界面上却还显示"屏蔽已开"。
+     *
+     * `probe` 记录**这一次调用**的真实状态，每个出口各报一条 `pcdn-probe`：
+     *
+     * | 字段 | 含义 |
+     * | --- | --- |
+     * | `ready` | 闸门是否通（开关开着且两份规则都到齐） |
+     * | `ran` | 这次**真的**调过 `filterDashOf()` |
+     * | `left*` | 交给播放器的那份容器里**还剩几条** PCDN 候选 |
+     *
+     * 三种组合的修法完全不同，之前**只凭日志分不开**：
+     *
+     * - `ready && !ran` → 闸门通却没过滤 = 调用点漏接
+     * - `ran && leftDash > 0` → 过滤跑过但没改干净
+     * - `!ready` → 开关没开 / 规则没到齐
+     *
+     * ## 为什么 `ready` 推迟到「拿到 `vi`」之后才算
+     *
+     * `pcdnFilterReady()` 兼做「规则缺失」的一次性上报。前三个出口（`body` 缺失 /
+     * `data` 缺失 / `video_info` 缺失）根本拿不到流 —— 那时报"过滤没就绪"
+     * 是噪音，还会把那条一次性上报提前烧掉。所以 `ready: null` = **本次没判**。
+     *
+     * ## 为什么用 `pcdnFilterReady()` 而不是自己拼条件
+     *
+     * `check-patch-scope.mjs` 第 ⑥ 条靠"五处都调同一个函数"断言没人漏接；
+     * 自己拼 `pcdnFilterOn && rules !== null` 会绕过那条守卫，也会绕过一次性上报。
+     * 同一次调用内开关与规则不会中途变化，所以入口问一次就够。
+     */
+    var probe = { ready: null, ran: false, rewritten: 0, proxied: 0, fallbackKept: 0 };
+
+    if (!body) {
+      reportPcdnProbe('early-no-body', null, probe);
+      return Promise.resolve(null);
+    }
     var data = body && body.data;
-    if (!data || typeof data !== 'object') return Promise.resolve(null);
+    if (!data || typeof data !== 'object') {
+      reportPcdnProbe('early-no-data', null, probe);
+      return Promise.resolve(null);
+    }
 
     var vi = data.video_info;
-    if (!vi || typeof vi !== 'object') return Promise.resolve(null);
+    if (!vi || typeof vi !== 'object') {
+      reportPcdnProbe('early-no-video-info', null, probe);
+      return Promise.resolve(null);
+    }
+
+    /**
+     * cid 就在响应自己里（实测 `data.arc.cid` 一定存在）。
+     *
+     * ⚠️ **读取提前到这里**（2026-11-23，本轮 BugFix）：`early-not-truncated`
+     * 那条早退在原来的位置**之前**，而它也要把「本集播放器真正拿到的流」
+     * 报给 ISOLATED（见 `postPlayviewStream`）。
+     *
+     * ⚠️ 只**读**，**不挪判据**：`/^\d+$/` 的校验仍在原位（下方 `early-no-cid`），
+     * 所以 13 个出口的 `pcdn-probe` stage 一个都没有变 ——
+     * 那是上一轮真机取证埋点的对外契约，动了就没法跟旧日志对照。
+     */
+    var cid = data.arc && data.arc.cid ? String(data.arc.cid) : '';
 
     pgcTrace.swapCount += 1;
+    probe.ready = pcdnFilterReady();
 
     /**
      * ## ⚠️ 「本来就完整 → 不碰」这条判据**只判了时长，没判画质**（2026-10-29 修）
@@ -5189,6 +5555,8 @@
      * 这里先只放宽"进入函数"的条件，画质比较在取流之后做（省一次网络往返：
      * 本来就要取，取回来再比）。
      */
+    /**
+     */
     var truncated = pgcPlayviewIsTruncated(vi);
     if (!truncated) {
       /**
@@ -5211,7 +5579,111 @@
       }
       if (curMaxId <= 0 || acceptMaxId <= curMaxId) {
         pgcTrace.swapSkip = 'not-truncated-and-no-higher-qid(cur=' + curMaxId + ',accept=' + acceptMaxId + ')';
-        return Promise.resolve(null);
+        /**
+         * ## ⚠️ 这条出口现在**会过滤**了（2026-11-23 第三轮，ADR 0044）
+         *
+         * 在此之前，这一行只有 `reportPcdnProbe()` + 原样 `return` ——
+         * 真机 8/8 次切集全停在这里，探针每次都如实报
+         * `闸门=通 过滤=没跑 … 剩 dash=N`：**闸门是通的、过滤压根没跑**。
+         * 这是"屏蔽开着、时间轴还有 P2P"的结构性成因（不是没撞上 PCDN）。
+         *
+         * ### 为什么不能只加 `filterDashOf(vi)`（上一轮实测结论）
+         *
+         * 调用方是 `rebuildResponse(resp, swapped !== null ? swapped : t)`：
+         * 返回 `null` → 用**原始文本 `t`**，零重建。而 `vi` 是 `JSON.parse(t)` 出来的
+         * **副本**，改了它也回不到 `t`。实测（构造 1 条 PCDN 候选命中本出口）：
+         * 在出口补一行 `filterDashOf(vi)` 后，探针 `leftDash` 从 1 变 0，
+         * 但交给播放器的文本与原始响应**逐字节相同**、PCDN host 仍在
+         * —— 那就是一段"看起来在过滤"的死代码。
+         *
+         * ⇒ 必须**连交付形态一起改**：真改了候选时返回重序列化的文本。
+         *
+         * ### 为什么是「条件重建」而不是无条件
+         *
+         * `filterDashOf()` 一条都没改时（`changed === false`）连 `holder.dash`
+         * 的引用都不换（`filterDashOf()` 末尾 `if (!stats.changed) return stats;`），
+         * 此时 `JSON.stringify(body)` 等于把原文重新序列化一遍 ——
+         * 零收益、纯风险（重建 Response 会影响 `url` / `redirected` / `type` 的还原，
+         * 见 `rebuildResponse()`）。所以**只在 `changed === true` 时重建**。
+         * 真机那 8 次（`leftDash=0`，本集压根没分配 PCDN）走的就是 `return null`
+         * 这条零重建老路 —— 行为与本轮改动前**逐字节一致**。
+         *
+         * ### 为什么重建是安全的（灰屏回归的排除依据）
+         *
+         * 重建走同一个 `rebuildResponse()`，且**形态不变**（换进去的还是 dash）。
+         * 本函数文档注释里记的那两次灰屏事故，根因是"把 dash 换成 durl / 形态不一致"
+         * （"重建 Response 破坏了响应语义"那个归因后来被实测**推翻**为误判：
+         * 换成 durl 之后重建 Response 完全正常）。这里只改候选 URL 的 authority，
+         * 四个容器、轨数、`height` / `quality` 一个都不动（ADR 0039 边界 2/3）。
+         *
+         * ### 写集边界
+         *
+         * 只经 `filterDashOf()` 改 `dash` 四个容器里的候选 URL；
+         * `durl` / `durls` **一个字节都不碰**（`filterDashOf()` 根本不看它们）。
+         * `quality` / `support_formats` / 轨数 / `height` / `codecid` / 带宽一字不动。
+         *
+         * ### `reportPcdnProbe` 为什么挪到过滤**之后**
+         *
+         * 本出口的 `ran` 字段现在**有意义了**（以前恒 `false`，早报等于报一个
+         * 永远是假的字段），而 `leftDash` 的语义是"**交给播放器的**那份里还剩几条" ——
+         * 过滤之后才有这个数。所以先过滤、置 `probe`、再报。stage 名与载荷字段
+         * 一个都没变，13 个出口的对外契约不受影响（变的只是本出口的取值）。
+         *
+         * ⚠️ `var earlyFilterStats = null;` 必须留在**块外**风格的裸声明处、
+         * 不许并进下方 `playviewFilterStats` 那个六行块（`check-patch-scope.test.ts`
+         * 的 `PLAYVIEW_CALL` 夹具按整块精确匹配，多一行都会让夹具失效）。
+         */
+        var earlyFilterStats = null;
+        /**
+         * ⚠️ 用 `probe.ready === true` 而不是再调一次 `pcdnFilterReady()`：
+         * 本函数文档注释已写明「同一次调用内开关与规则不会中途变化，
+         * 所以入口问一次就够」。再问一次不算"自己拼条件"（不绕过守卫、
+         * 也不会重复烧掉那条 `rulesMissing` 一次性上报），但纯属多余。
+         */
+        if (probe.ready === true) {
+          earlyFilterStats = filterDashOf(vi);
+          if (earlyFilterStats.changed || earlyFilterStats.fallbackKept > 0) {
+            reportPcdnFilter(earlyFilterStats, 'playview');
+          }
+          /**
+           * 判据用 `!== null` —— **不用** `typeof ... !== 'undefined'`：
+           * `var` 有提升，块没进时值也是 `undefined`，后者会造出假的 `ran=true`。
+           * 同款陷阱见下方 `playviewFilterStats` 那段说明。
+           */
+          if (earlyFilterStats !== null) {
+            probe.ran = true;
+            probe.rewritten = earlyFilterStats.rewritten;
+            probe.proxied = earlyFilterStats.proxied;
+            probe.fallbackKept = earlyFilterStats.fallbackKept;
+          }
+        }
+        reportPcdnProbe('early-not-truncated', vi, probe);
+        /**
+         * **本集流已完整、无需接管 —— 但必须把它报给 ISOLATED**（2026-11-23）。
+         *
+         * 这条是本轮真机缺陷的**主因**：8 次切集全部停在这里，一条流都不发 →
+         * `pageState.playback` 恒 `null` → 画质卡永远「等待取流…」，
+         * 而画面其实已经是 2160p。详见 `postPlayviewStream()` 的文件头。
+         *
+         * ⚠️ 顺序：`reportPcdnProbe` 在前是为了让日志里的出口与既有埋点对得上；
+         * 两条消息互不依赖。放在过滤之后，报的才是"播放器真正拿到的那份"能力
+         * （过滤不动 `height` / `quality`，所以只是口径上更准确，数值不变）。
+         */
+        postPlayviewStream(cid, vi);
+        /**
+         * 真改了候选 → 重序列化交付（播放器才会拿到换过的 authority）；
+         * 一条没改 → `null`，调用方用原始文本，**零重建**（与改动前逐字节一致）。
+         *
+         * ⚠️ **两条都必须裹 `Promise.resolve()`** —— 本函数是 `async` 形状的契约：
+         * 调用方是 `pgcSwapPlayviewBody(body, origFetch).then(...)`（`main-world.js`
+         * 的 playview 分支）。直接 `return JSON.stringify(body)` 会得到
+         * `TypeError: pgcSwapPlayviewBody(...).then is not a function`，
+         * 被外层 `.catch` 吞成 `new Response('')` —— 页面拿到**空 body**，
+         * 播放器直接黑屏。这个坑是写这条时实测踩到的（先写成裸字符串，红了才改）。
+         */
+        return earlyFilterStats !== null && earlyFilterStats.changed === true
+          ? Promise.resolve(JSON.stringify(body))
+          : Promise.resolve(null);
       }
       pgcTrace.swapSkip = '';
       pgcPost(
@@ -5220,10 +5692,19 @@
       );
     }
 
-    // cid 就在响应自己里（实测 `data.arc.cid` 一定存在）
-    var cid = data.arc && data.arc.cid ? String(data.arc.cid) : '';
+    /**
+     * ⚠️ `cid` 的**读取**已上移到函数前段（`early-not-truncated` 早退要用），
+     * 这里只剩**校验**。不要把它挪回来 —— 挪回去就等于那条早退又发不出流。
+     */
     if (!/^\d+$/.test(cid)) {
       pgcPost('playview', '响应里没有 arc.cid，跳过换流');
+      reportPcdnProbe('early-no-cid', vi, probe);
+      /**
+       * ⚠️ 这一条**故意不发** `pgc-playview-stream`。
+       *
+       * `cid` 是 ISOLATED 侧换 `pageKey` 的唯一依据，没有它就只能把能力记到
+       * 上一集名下（静默错、不报错）。理由与取舍见 `postPlayviewStream()` 的文件头。
+       */
       return Promise.resolve(null);
     }
 
@@ -5263,6 +5744,12 @@
         var full = j && j.result;
         if (!full) {
           pgcPost('playview', 'cid=' + cid + ' 取流结果为空，跳过换流');
+          reportPcdnProbe('early-empty-result', vi, probe);
+          /**
+           * 早退 → 播放器拿到的仍是**原始的** `vi`，把它报上去（本轮 BugFix）。
+           * 不发的话 ISOLATED 侧的画质卡会停在上一集 / 「等待取流…」。
+           */
+          postPlayviewStream(cid, vi);
           return null;
         }
 
@@ -5280,6 +5767,9 @@
           // dash 时长不够 = 拿到的不是完整集（权益不足）→ 不动，宁可播试看
           if (dashDur < 600) {
             pgcPost('playview', 'cid=' + cid + ' dash 时长太短(' + dashDur + 's)，跳过换流');
+            reportPcdnProbe('early-dash-short', vi, probe);
+            // 早退 → 播放器拿到的仍是原始 `vi`（本轮 BugFix，理由见 postPlayviewStream）
+            postPlayviewStream(cid, vi);
             return null;
           }
 
@@ -5302,6 +5792,9 @@
                 'playview',
                 'cid=' + cid + ' 取到的画质不更高(' + curH + '→' + newH + ')，不换',
               );
+              reportPcdnProbe('early-not-better', vi, probe);
+              // 早退 → 播放器拿到的仍是原始 `vi`（本轮 BugFix，理由见 postPlayviewStream）
+              postPlayviewStream(cid, vi);
               return null;
             }
           }
@@ -5322,11 +5815,38 @@
            * 不删轨也不改 `height`，所以不会把"画质更高"判成"不高"（ADR 0038 边界 3）。
            * 顺序上放在比较之后只是为了不让人误以为过滤会影响那个判据。
            */
+          /**
+           * 埋点用的**前置声明**（见下方 `probe.ran` 那段）。
+           *
+           * 为什么必须先声明成 `null`：`var` 有提升，但块没进时值是 `undefined`，
+           * 与"进了块、真的拿到 stats"分不开。先给 `null`，块内赋值成对象，
+           * 于是"块后判 `!== null`"就等价于"真的跑过过滤"。
+           *
+           * ⚠️ 下面那个 `if` 块里的六行**一个字都不许动** ——
+           * `check-patch-scope.test.ts` 的夹具按整块精确匹配它（`PLAYVIEW_CALL`）。
+           * 这也是我不把埋点塞进块里的原因。
+           */
+          var playviewFilterStats = null;
+
           if (pcdnFilterReady()) {
             var playviewFilterStats = filterDashOf(full);
             if (playviewFilterStats.changed || playviewFilterStats.fallbackKept > 0) {
               reportPcdnFilter(playviewFilterStats, 'playview');
             }
+          }
+
+          /**
+           * 埋点：把「这一次真的跑过过滤」记进 `probe`。
+           *
+           * 判据用上面那个前置声明的 `null` —— **不用** `typeof ... !== 'undefined'`：
+           * 后者在块没进时也成立（`var` 提升），会造出假的 `ran=true`，
+           * 而 `ran` 恰恰是本埋点唯一要回答的问题。
+           */
+          if (playviewFilterStats !== null && playviewFilterStats !== undefined) {
+            probe.ran = true;
+            probe.rewritten = playviewFilterStats.rewritten;
+            probe.proxied = playviewFilterStats.proxied;
+            probe.fallbackKept = playviewFilterStats.fallbackKept;
           }
 
           vi.dash = full.dash;
@@ -5420,6 +5940,13 @@
           );
 
           /**
+           * 埋点：**成功出口**。`vi` 已经是改写后的容器（`dash` 换成了 `full.dash`、
+           * `durl` / `durls` 已 delete），所以 `leftDash` 描述的就是播放器真正拿到的
+           * 那份 —— 如果能过滤却没过滤，这里会露出来。
+           */
+          reportPcdnProbe('swap-dash', vi, probe);
+
+          /**
            * ## 把这次切集拿到的流告诉 ISOLATED（2026-10-29 加，ADR 0024 的配套）
            *
            * ## 为什么必须有这一条
@@ -5476,11 +6003,17 @@
          */
         if (!Array.isArray(full.durl) || full.durl.length === 0) {
           pgcPost('playview', 'cid=' + cid + ' 既无 dash 也无 durl，跳过换流');
+          reportPcdnProbe('early-no-stream', vi, probe);
+          // 早退 → 播放器拿到的仍是原始 `vi`（本轮 BugFix，理由见 postPlayviewStream）
+          postPlayviewStream(cid, vi);
           return null;
         }
         var fullLen = typeof full.durl[0].length === 'number' ? full.durl[0].length : 0;
         if (fullLen < 600000) {
           pgcPost('playview', 'cid=' + cid + ' 完整流太短(' + fullLen + 'ms)，跳过换流');
+          reportPcdnProbe('early-durl-short', vi, probe);
+          // 早退 → 播放器拿到的仍是原始 `vi`（本轮 BugFix，理由见 postPlayviewStream）
+          postPlayviewStream(cid, vi);
           return null;
         }
 
@@ -5530,10 +6063,61 @@
         reportExtPatch();
 
         pgcPost('playview', '已换流 durl(降级) cid=' + cid + ' len=' + fullLen);
+        /**
+         * 埋点：**第二个成功出口**（durl 降级）。
+         *
+         * ⚠️ 这条最值得盯：`filterDashOf()` **一个字节都不碰 durl**（ADR 0039 边界），
+         * 所以 `ready: true` + `leftDurl > 0` 是**完全合法**的组合 ——
+         * 它说明"屏蔽开着、过滤跑了、但交给播放器的是 durl，里面全是 PCDN"。
+         * 这正是"界面显示已开、时间轴还有 P2P"的其中一条真实路径。
+         */
+        reportPcdnProbe('swap-durl', vi, probe);
+        /**
+         * ## 补发「本集流」—— durl 降级这个成功出口原先一条都不发（2026-11-23 第三轮）
+         *
+         * ⚠️ 先说清来龙去脉，免得下一个人以为是重复粘贴：
+         * 上一轮任务书写的是「成功出口（`swap-dash` / `swap-durl`）**原本就发**」，
+         * 实测并非如此 —— 只有 dash 出口发，这一条**压根没发**。
+         * `src/content/isolated/ep-identity.ts` 文件头第 3 条早就记过同一件事
+         * （"durl 降级那条成功出口压根不发那条消息 → 老番 / 限免集换集后 BV 永远是上一集"）。
+         *
+         * ### 不发的后果与 `early-not-truncated` 完全同类
+         *
+         * 老番 / 限免集（ADR 0023 那批只拿得到 durl 的集数）换集后
+         * `pageState.playback` 同样恒为 `null` → 画质卡同样停在「等待取流…」，
+         * 而画面其实已经换好了。**静默错、不报错**，与主缺陷同一个形状。
+         *
+         * ### 为什么报的是「换好的那一份」
+         *
+         * 走到这一行，`vi.durl = full.durl` / `delete vi.dash` / `vi.is_preview = 0`
+         * 都已落地（上方那段），所以 `vi` 就是播放器真正拿到的东西 ——
+         * 与 dash 出口报 `vi`（那里 `vi.dash = full.dash` 也已落地）口径一致。
+         * `cid` 同样早已过 `/^\d+$/`（本函数前段 `early-no-cid` 那道）。
+         *
+         * ### 顺序：埋在前的先发
+         *
+         * `reportPcdnProbe` 在上、这条在下，与 `early-not-truncated` 一致 ——
+         * 让诊断日志里的出口与既有埋点对得上。两条消息互不依赖。
+         */
+        postPlayviewStream(cid, vi);
         return JSON.stringify(body);
       })
       .catch(function (e) {
         pgcPost('playview', '取完整流失败：' + (e && e.message ? e.message : 'throw'));
+        /**
+         * 埋点：**第四个必须报的出口** —— 取流失败时回退到原始响应，
+         * 播放器拿到的是**完全没过滤的** `vi`。这条以前连 `pgcPost` 之外的痕迹都没有。
+         */
+        reportPcdnProbe('error-fetch', vi, probe);
+        /**
+         * 取流失败 → 播放器拿到的仍是原始 `vi`，所以**要报**（本轮 BugFix）。
+         *
+         * ⚠️ 与 `reportExtPatch()` / `pgcPost` 的取舍不同：那两处说的是
+         * 「扩展改了什么」，这里说的是「播放器拿到了什么」。取流失败时
+         * 前者一个字都不该报（什么都没改），但后者恰恰必须报 ——
+         * 否则 ISOLATED 侧会以为这一集从来没取到流。
+         */
+        postPlayviewStream(cid, vi);
         return null;
       });
   }

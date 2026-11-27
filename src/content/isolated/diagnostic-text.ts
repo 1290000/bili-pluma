@@ -59,6 +59,55 @@ export function describePgcStage(p: { stage?: string; detail?: string }): string
 }
 
 /**
+ * `pcdn-probe`：PGC 换流函数**每一个出口**的过滤实况（2026-11-23 取证埋点）。
+ *
+ * ## 为什么需要这条（这条文案本身就是一个判据）
+ *
+ * 用户报「屏蔽开着，时间轴还有 P2P」。原来 13 个出口里 9 个一个字节都不上报，
+ * 于是三种**完全不同**的病因在日志里长得一模一样：
+ *
+ * | 组合 | 含义 | 修法 |
+ * | --- | --- | --- |
+ * | `ready=false` | 开关没开 / 规则没到齐 | 修配置下发 |
+ * | `ready=true, ran=false` | 闸门通却没调过滤 | 修调用点 |
+ * | `ran=true, left>0` | 过滤跑了但没改干净 | 修过滤判据 |
+ *
+ * 所以文案**必须把这四个数全部写出来**，少一个就退化成"看起来像没过滤"。
+ *
+ * ## 三态纪律：`ready === null` 是"本次没判"，不是"没就绪"
+ *
+ * 前三个出口（`body` / `data` / `video_info` 缺失）拿不到流，`ready` 无从判断，
+ * 主世界明确发 `null`。这里渲染成 `未判`，**绝不**写成 `false` ——
+ * 把"不知道"画成"没开"正是硬约定 22 禁的那件事。
+ *
+ * ## ⚠️ 只含枚举与计数
+ *
+ * 载荷里没有 URL / host / query（写入侧纪律，与 `pcdn-filter-stats` 同一口径）。
+ * 文案里也不许拼任何 URL —— 这行日志会被用户截图贴出来。
+ */
+export function describePcdnProbe(p: {
+  stage?: string;
+  ready?: boolean | null;
+  ran?: boolean;
+  rewritten?: number;
+  proxied?: number;
+  fallbackKept?: number;
+  leftDash?: number;
+  leftDurl?: number;
+  leftDurls?: number;
+}): string {
+  const stage = p.stage ?? '?';
+  const ready = p.ready === true ? '通' : p.ready === false ? '未开' : '未判';
+  const ran = p.ran === true ? '跑过' : '没跑';
+  const num = (v: number | undefined): number =>
+    typeof v === 'number' && Number.isFinite(v) ? v : 0;
+  const left = `剩 dash=${num(p.leftDash)} durl=${num(p.leftDurl)} durls=${num(p.leftDurls)}`;
+  return `[PCDN探针] ${stage} 闸门=${ready} 过滤=${ran} 改=${num(p.rewritten)} 代理=${num(
+    p.proxied,
+  )} 保底=${num(p.fallbackKept)} ${left}`;
+}
+
+/**
  * `festival`：活动页取流链路的阶段（`resp` / `firstWave` / `gate-timeout`）。
  *
  * 载荷的 `detail` 由主世界 `festivalPost()` 保证只含枚举 / 数字 / 短字符串

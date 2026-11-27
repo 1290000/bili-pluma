@@ -19,6 +19,25 @@
  * | 数据到了 | 画出自检行与日志 |
  * | 点返回 | 弹栈回净化 Tab |
  * | 角标开关 | 懒读 + 写入 |
+ *
+ * ## ⚠️ 2026-11-21 入口重排（C-2）后，"点「诊断」"这一步怎么走
+ *
+ * 诊断入口原来在「显示」Tab 里（一个 `.sub-entry` 按钮），所以旧用例都是
+ * `c.showTab('display')` 之后在 `c.root` 里找 `.sub-entry`。
+ *
+ * 现在它是 `sheet-head` 上的**全局图标按钮**（`sidebar.ts` 的 `.diag-open`），
+ * 那颗按钮**不在 `c.root` 里** —— 它在 sidebar 的壳上。
+ *
+ * 所以分两种走法：
+ *
+ * | 用例关心什么 | 怎么进 |
+ * | --- | --- |
+ * | 诊断页的取数 / 渲染 / 弹栈（绝大多数） | `c.openDiagnostics()` —— 就是那颗按钮的接线终点 |
+ * | "点按钮之后面板还在不在"（钉住态） | 必须**真的点那颗按钮**，见那个 describe |
+ *
+ * ⚠️ 为什么前者可以用 `openDiagnostics()`：那颗按钮的 `click` 回调**只做一件事**
+ * —— 调 `onOpenDiagnostics()`，而它接的就是 `controller.openDiagnostics()`。
+ * 按钮本身的接线由 `ui-class-contract.test.ts`（类名）+ 下面那个端到端用例守着。
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -142,6 +161,7 @@ function model(): PanelModel {
     pageKind: 'other',
     pageStateKind: 'ok',
     pageView: null,
+    bv: { kind: 'not-play-page' },
   };
 }
 
@@ -187,8 +207,22 @@ afterEach(() => {
   document.body.textContent = '';
 });
 
+/**
+ * 进诊断浮层。
+ *
+ * ⚠️ 2026-11-21（入口重排 C-2）后**不再**从 `c.root` 里找 `.sub-entry` ——
+ * 诊断入口搬到了 `sheet-head` 的全局图标按钮，它不在 `c.root` 里（在 sidebar 的壳上）。
+ *
+ * `c.openDiagnostics()` 就是那颗按钮 `click` 回调的**唯一一件事**
+ * （`onOpenDiagnostics()` → `controller.openDiagnostics()`）。
+ * "点按钮之后面板还在不在"转移到了下面那个端到端 describe —— 那里必须真的点按钮。
+ */
+function enterDiag(c: ReturnType<typeof mountPanelBody>): void {
+  c.openDiagnostics();
+}
+
 describe('★ 诊断浮层接线', () => {
-  it('★ 点「诊断」进入二级浮层，并懒加载 collectFacts', async () => {
+  it('★ 进诊断浮层后压栈，并懒加载 collectFacts', async () => {
     const c = mountPanelBody(ACTS);
     c.setModel(model());
     c.showTab('display');
@@ -196,11 +230,7 @@ describe('★ 诊断浮层接线', () => {
     // 进入前**不应**拉数据（懒加载）
     expect(mocks.collectFacts).not.toHaveBeenCalled();
 
-    // 找「诊断」入口并点
-    const entries = [...c.root.querySelectorAll('.sub-entry')];
-    const diagEntry = entries.find((e) => e.textContent?.includes('诊断'));
-    expect(diagEntry, '没找到诊断入口').toBeDefined();
-    diagEntry?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    enterDiag(c);
 
     expect(c.depth()).toBe(1);
     await flush();
@@ -217,10 +247,7 @@ describe('★ 诊断浮层接线', () => {
     const c = mountPanelBody(ACTS);
     c.setModel(model());
     c.showTab('display');
-    const diagEntry = [...c.root.querySelectorAll('.sub-entry')].find((e) =>
-      e.textContent?.includes('诊断'),
-    );
-    diagEntry?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    enterDiag(c);
     await flush();
 
     expect(mocks.collectFacts).toHaveBeenCalledTimes(1);
@@ -235,10 +262,7 @@ describe('★ 诊断浮层接线', () => {
     const c = mountPanelBody(ACTS);
     c.setModel(model());
     c.showTab('display');
-    const diagEntry = [...c.root.querySelectorAll('.sub-entry')].find((e) =>
-      e.textContent?.includes('诊断'),
-    );
-    diagEntry?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    enterDiag(c);
     await flush();
 
     expect(c.root.textContent).toContain('InPrivate 权限');
@@ -248,14 +272,11 @@ describe('★ 诊断浮层接线', () => {
     expect(c.root.querySelector('[title*="panel/page-state"]')).toBeNull();
   });
 
-  it('★ 点返回弹栈，回到净化 Tab', async () => {
+  it('★ 点返回弹栈，回到原 Tab', async () => {
     const c = mountPanelBody(ACTS);
     c.setModel(model());
     c.showTab('display');
-    const diagEntry = [...c.root.querySelectorAll('.sub-entry')].find((e) =>
-      e.textContent?.includes('诊断'),
-    );
-    diagEntry?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    enterDiag(c);
     await flush();
     expect(c.depth()).toBe(1);
 
@@ -273,9 +294,7 @@ describe('★ 诊断浮层接线', () => {
     const c = mountPanelBody(ACTS);
     c.setModel(model());
     c.showTab('display');
-    [...c.root.querySelectorAll('.sub-entry')]
-      .find((e) => e.textContent?.includes('诊断'))
-      ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    enterDiag(c);
     await flush();
 
     /**
@@ -310,12 +329,6 @@ describe('★ 诊断浮层接线', () => {
    *
    * 后果：**一次失败后永远显示旧结果**。诊断工具最要紧的就是"现在这一刻"。
    */
-  function enterDiag(c: ReturnType<typeof mountPanelBody>): void {
-    [...c.root.querySelectorAll('.sub-entry')]
-      .find((e) => e.textContent?.includes('诊断'))
-      ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-  }
-
   it('★★ 第二次进入诊断浮层会**重新**取数（不是只拉一次）', async () => {
     const c = mountPanelBody(ACTS);
     c.setModel(model());
@@ -400,11 +413,19 @@ describe('★ 端到端：点「诊断」后不会收起（2026-11-10 真机 bug
    *
    * ## 这条测什么
    *
-   * `panel.ts` 的 `openDiag()` 只负责压栈 + 重取，**它不管"面板是否还开着"**；
+   * `panel.ts` 的 `openDiagnostics()` 只负责压栈 + 重取，**它不管"面板是否还开着"**；
    * 开合由 `sidebar.ts` 的钉住态决定。两者分属不同文件，所以需要一条
    * **把它们接起来**的测试 —— 单测各自绿、真机不可用，正是上一轮的教训。
+   *
+   * ## ⚠️ 2026-11-21（入口重排 C-2）后这条更重要了
+   *
+   * 诊断入口从「显示」Tab 的 `.sub-entry` 搬到了 `sheet-head` 的 `.diag-open` 图标。
+   * 新按钮**自己也要 `stopPropagation()`**（否则点击冒泡到 B站 页面），
+   * 而它**不能**因为拦冒泡而让面板在鼠标离开时收起 —— 钉住靠 `panel` 上的
+   * 捕获阶段监听，早于按钮自己的冒泡拦截，所以这条必须**真的点那颗按钮**才测得出来。
+   * 用 `controller.openDiagnostics()` 绕过按钮的用例覆盖不到这一点。
    */
-  it('★★ 点「诊断 ▸」后：进入二级浮层，且面板仍在钉住态（不会因鼠标离开收起）', () => {
+  it('★★ 点头部诊断图标后：进入二级浮层，且面板仍在钉住态（不会因鼠标离开收起）', () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
     const shadow = host.attachShadow({ mode: 'open' });
@@ -413,7 +434,18 @@ describe('★ 端到端：点「诊断」后不会收起（2026-11-10 真机 bug
       ...ACTS,
     });
     controller.setModel(model());
-    const sidebar = mountSidebar(shadow, { body: controller.root });
+    /**
+     * ⚠️ 接线必须与 `entrypoints/content-panel.content.ts` 一致：
+     * `onOpenDiagnostics: () => controller.openDiagnostics()`。
+     * 少了这一项，`sidebar.ts` 压根不渲染 `.diag-open`（不传就不画），
+     * 下面那句 find 会拿到 undefined —— 那时报的是"没有诊断入口"，而不是"按钮坏了"。
+     */
+    const sidebar = mountSidebar(shadow, {
+      body: controller.root,
+      onOpenDiagnostics: () => {
+        controller.openDiagnostics();
+      },
+    });
     controller.showTab('display');
 
     const panel = shadow.querySelector('.panel') as HTMLElement;
@@ -421,12 +453,10 @@ describe('★ 端到端：点「诊断」后不会收起（2026-11-10 真机 bug
     panel.dispatchEvent(new MouseEvent('mouseenter'));
     expect(sidebar.isPinned()).toBe(false);
 
-    // 点「诊断 ▸」—— 按钮在显示 Tab 里
-    const diagEntry = [...controller.root.querySelectorAll('.sub-entry')].find((e) =>
-      e.textContent?.includes('诊断'),
-    );
-    expect(diagEntry, '显示 Tab 里没有诊断入口').toBeDefined();
-    diagEntry?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    // 点 `sheet-head` 里的诊断图标
+    const diagBtn = shadow.querySelector('.diag-open');
+    expect(diagBtn, 'sheet-head 里没有诊断图标按钮').not.toBeNull();
+    diagBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
 
     // 进入了二级浮层
     expect(controller.depth()).toBe(1);
@@ -436,6 +466,52 @@ describe('★ 端到端：点「诊断」后不会收起（2026-11-10 真机 bug
     panel.dispatchEvent(new MouseEvent('mouseleave'));
     expect(sidebar.isOpen(), '点完诊断，鼠标一离开面板就消失了 —— 正是用户报的 bug').toBe(true);
 
+    sidebar.dispose();
+  });
+
+  it('★ 任何 Tab 都能进诊断（不只「显示」）', () => {
+    /**
+     * C-2 的全部意义就在这一条：诊断入口是**全局**的。
+     *
+     * 旧位置（「显示」Tab 里的 `.sub-entry`）要求用户先切 Tab 才能排查 ——
+     * 用户在「画质」页发现画质不对，得先切到「显示」才找得到入口。
+     *
+     * 反例：把 `.diag-open` 的渲染条件改回"只在 display Tab 时画" → 本条红。
+     */
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const shadow = host.attachShadow({ mode: 'open' });
+    const controller = mountPanelBody({ ...ACTS });
+    controller.setModel(model());
+    const sidebar = mountSidebar(shadow, {
+      body: controller.root,
+      onOpenDiagnostics: () => {
+        controller.openDiagnostics();
+      },
+    });
+
+    for (const tab of ['quality', 'clean', 'display', 'account', 'about'] as const) {
+      controller.showTab(tab);
+      expect(
+        shadow.querySelector('.diag-open'),
+        `在「${tab}」Tab 上找不到诊断图标入口`,
+      ).not.toBeNull();
+    }
+
+    sidebar.dispose();
+  });
+
+  it('★ 不传 `onOpenDiagnostics` 时**不渲染**按钮（不许有死控件）', () => {
+    /**
+     * handoff §2.3 第 9 条：渲染一个点了没反应的图标比没有更糟。
+     * 单测与"面板还没接上"的路径都不传这一项，那时头部只该有标题与 ×。
+     */
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const shadow = host.attachShadow({ mode: 'open' });
+    const sidebar = mountSidebar(shadow);
+    expect(shadow.querySelector('.diag-open')).toBeNull();
+    expect(shadow.querySelector('.close'), '× 必须还在').not.toBeNull();
     sidebar.dispose();
   });
 });
@@ -495,9 +571,13 @@ describe('★ 角标开关接线', () => {
 describe('★★ 日志读失败 vs 真的没有日志（task-26）', () => {
   /** 进诊断浮层并等数据回来 */
   async function enterDiagAndFlush(c: ReturnType<typeof mountPanelBody>): Promise<void> {
-    [...c.root.querySelectorAll('.sub-entry')]
-      .find((e) => e.textContent?.includes('诊断'))
-      ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    /**
+     * ⚠️ 2026-11-21（入口重排 C-2）：原来这里在「显示」Tab 里找 `.sub-entry`。
+     * 诊断入口现在是 `sheet-head` 的全局图标按钮（不在 `c.root` 里），
+     * 所以改用 `c.openDiagnostics()` —— 那就是那颗按钮 `click` 回调的全部内容。
+     * 这是本文件第三处同类改动（另两处在文件头部与「诊断浮层接线」那个 describe）。
+     */
+    c.openDiagnostics();
     await flush();
   }
 
@@ -816,6 +896,111 @@ describe('★★ 概览卡四指标跳转', () => {
     Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
     pane.remove();
   });
+
+  it('★★ informational 行不进任何一档的跳转候选（否则「未知」会跳到空组）', () => {
+    /**
+     * ## 2026-11-23 真机：点「未知」跳到「环境自检」，那里一个未知项都没有
+     *
+     * `computeOverview()` 早就 `if (row?.informational === true) continue;`，
+     * 但 `bucketOfRow()` 没跳过 —— 于是纯展示行（「对比结论」「主账号昵称」
+     * 「可见窗口数」「manifest incognito」「代理路径白名单」…）被算成
+     * `unknown` 候选，`OVERVIEW_TARGET_ORDER.unknown` 首位是 `diag-group-facts`
+     * → 第一个命中就是它 → **一次空跳转**。
+     *
+     * 这条用例的数据里**没有任何真 unknown 行**，只有一个 informational 行
+     * 和一条 `adClean` 的 unknown（净化格）。所以：
+     *   - 修复后「未知」目标只能是 `diag-group-adclean`（净化那一格）
+     *   - 未修复时会跳到 `diag-group-facts` ← 就是把 informational 算进去了
+     *
+     * 反向验证：把 `bucketOfRow()` 的 `if (row?.informational === true) return null;`
+     * 注掉 → 本条必红（跳到 facts）。
+     */
+    const pane = diagnosticsPane(
+      {
+        rows: [
+          { label: '正常行', value: 'a', ok: true },
+          // 纯展示行：无 ok、显式 informational —— 概览不计它，跳转也不许算它
+          { label: '对比结论', value: '无提升（画质相同）', informational: true },
+          { label: '主账号昵称', value: 'u_220af459', informational: true },
+        ],
+        logs: [],
+        version: 'test',
+        logsMeta: { ok: true, err: null, count: 0, limit: 500, instanceId: 'x', readAt: 0 },
+        // ⚠️ 用 'unanswered' 而不是 'ok'/'absent'：'absent' 会自己贡献一个 unknown，
+        // 让「未知」变成 2，本条就分不清多出来那个是 informational 还是 loading；
+        // 'ok' 要带完整 snapshot；'unanswered' 只落 bad 一档，**不污染 unknown**。
+        loading: { kind: 'unanswered' },
+        // 唯一的 unknown 来源：非播放页的 suspect → unknown。
+        // 这样「未知」有且只有一个真实目标，且它不在 facts 组。
+        adClean: { candidates: 3, marked: 0, containerMissing: false, verdict: 'suspect' },
+      },
+      actions,
+    );
+    document.body.appendChild(pane);
+
+    const unknownButton = pane.querySelector<HTMLButtonElement>('.diag-overview-unknown');
+    expect(unknownButton, '未知指标卡不存在').not.toBeNull();
+    expect(unknownButton?.textContent).toContain('1');
+
+    unknownButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    const landed = (document.activeElement as HTMLElement | null)?.id;
+    expect(
+      landed,
+      'informational 行被算成了 unknown 候选 → 跳到没有未知项的环境自检（空跳转）',
+    ).toBe('diag-group-adclean');
+    pane.remove();
+  });
+
+  it('★★ pgc 页净化格不进跳转候选：「未知」必须落到真有未知项的分组', () => {
+    /**
+     * ## 净化器在 pgc / festival 页没启动 → 计数和跳转**都要**排除
+     *
+     * `computeOverview()` 里 `adsNotRun` 已把那一格排除出计数；
+     * 若 `bucketsByGroup` 不跟着排除，就会出现「概览说有 1 个未知、
+     * 点下去跳到净化组、但净化组里一个未知项都没有」—— 与上一条同源的另一种空跳转。
+     *
+     * ## ⚠️ 为什么这条 fixture 必须让「未知」> 0
+     *
+     * 计数为 0 的档位在 `overviewCard` 那层就被挡住了（`diag-overview-empty`
+     * + `aria-disabled`），点击**根本走不到** `jumpTo()`。
+     * 用 `unknown === 0` 去测 `bucketsByGroup`，等于什么都没测 —— 这条用例
+     * 的第一版就是这么写的，注掉 `adCleanNotRun` 之后**照样全绿**。
+     *
+     * 所以这里让 `loading: absent` 自己贡献 1 个 unknown（它是真未知，
+     * 该计数），于是按钮可点、`jumpTo()` 一定会执行；区别只在于查到哪个分组：
+     *   - 正确：`diag-group-facts` 没有 unknown → `diag-group-adclean` 被排除 → 落到 **playback**
+     *   - 有 bug：`diag-group-adclean` 挂着 'unknown' → 落到 **adclean**
+     *
+     * 反向验证：把 ④ 的 `adCleanNotRun` 从条件里去掉 → 本条必红。
+     */
+    const pane = diagnosticsPane(
+      {
+        rows: [{ label: '正常行', value: 'a', ok: true }],
+        logs: [],
+        version: 'test',
+        logsMeta: { ok: true, err: null, count: 0, limit: 500, instanceId: 'x', readAt: 0 },
+        // absent → 贡献 1 个 unknown（真未知，必须计数；同时让按钮可点）
+        loading: { kind: 'absent' },
+        // pgc 页 + dead → adCleanBucket 返回 unknown，但净化器没启动 → 计数与跳转都不许算
+        adClean: { candidates: 0, marked: 0, containerMissing: false, verdict: 'dead' },
+        playPageKind: 'pgc',
+      },
+      actions,
+    );
+    document.body.appendChild(pane);
+
+    // 概览里「未知」= 1，且**只**来自 loading（净化格没启动，不计数）
+    const unknownButton = pane.querySelector<HTMLButtonElement>('.diag-overview-unknown');
+    expect(unknownButton?.textContent, '未知只剩 loading 那 1 个').toContain('1');
+    expect(unknownButton?.classList.contains('diag-overview-empty'), '按钮必须可点').toBe(false);
+
+    unknownButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+
+    const landed = (document.activeElement as HTMLElement | null)?.id;
+    expect(landed, '净化器没启动的页，那一格不许成为跳转目标').toBe('diag-group-playback');
+    expect(landed).not.toBe('diag-group-adclean');
+    pane.remove();
+  });
 });
 
 /**
@@ -844,5 +1029,198 @@ describe('★★ 自检异常 vs 日志异常：文案口径分离', () => {
     expect(summary).toContain('日志异常 0');
     expect(summary).toContain('日志信息 1');
     expect(summary).toContain('按日志等级计数，不同于上方自检状态');
+  });
+});
+
+/**
+ * ★★ 净化卡在**播放页**的误报（2026-11-23，用户截图「需处理 1」）。
+ *
+ * ## 症状
+ *
+ * 番剧播放页恒挂 1 个「需处理」：`adClean = {candidates:0, verdict:'dead'}` ——
+ * 而番剧页**本来就没有信息流广告位**。用户裁决：「改成不报警（中性）」。
+ *
+ * ## 这个 describe 守什么（三条都必须同时成立）
+ *
+ * | # | 断言 | 反例 |
+ * | --- | --- | --- |
+ * | 1 | 传 `playPageKind:'pgc'` → 概览「需处理」= 0 | 只改了 `overview.ts`、忘了 `diagnostics.ts` 传参 |
+ * | 2 | 传 `playPageKind:'pgc'` → 卡片上**两处**都没有 `warn` 类 | 只改了结论句、忘了计数行（同一段里有两个 `classList.add('warn')`） |
+ * | 3 | 不传 `playPageKind` → 仍然 warn（既有行为一个字节都没变） | 把降级写成"只要 dead 就中性" → 首页信息流的真失效被静默放过 |
+ *
+ * 反向验证：把 `diagnosticsPane()` 里 `computeOverview(...)` 的第 5 参
+ * `data.playPageKind` 删掉 → 第 1、2 条必红（概览会回到 1，卡片重新带 warn）。
+ */
+describe('★★ 净化档位：播放页 dead 不再报「需处理」', () => {
+  const actions = {
+    back: () => undefined,
+    exportJson: () => undefined,
+    refresh: () => undefined,
+  };
+
+  /** 真机那条观测，逐字段照抄（`pluma-log-20261121-043952.json`） */
+  const DEAD = { candidates: 0, marked: 0, containerMissing: false, verdict: 'dead' } as const;
+
+  /**
+   * 最小可用数据；每个用例只覆盖自己关心的那一两个字段（避免 fixture 漂移）。
+   *
+   * ## ⚠️ 2026-11-23 第五轮：`loading` 从 `absent` 换成 `unanswered`
+   *
+   * 原先用 `absent`（本页没有这条通道）。它在 `computeOverview()` 里落
+   * `unknown` —— 那是一个**真未知**，必须计数。于是本组用例的「未知」计数
+   * 恒等于「`absent` 那 1 个 +（若净化格没被排除）净化那 1 个」，只能写成
+   * `toContain('1')` + `not.toContain('2')` 这种**间接**表达，
+   * 而「净化格整格不计数」这件事从来没有被直接断言成 `0`。
+   *
+   * 换成 `unanswered`（取流请求没应答）之后：它落 **bad**（`bad=1`），
+   * **不污染 unknown**。于是「未知」的期望值天然就是 `0` ——
+   * 只要净化格被正确排除。这样断言 `'0'` 是可直接承重的：
+   * 注掉 `overview.ts` 的 `adsNotRun` → 未知立刻变 1 → 本条红。
+   *
+   * `absent → unknown` 那条口径**没有被丢掉**：
+   * 下一个 describe 的「pgc 页净化格不进跳转候选」用的就是 `absent`
+   * （它需要「未知」> 0 才能让按钮可点），那里钉着。
+   *
+   * ⚠️ 不用 `ok`：`ok` 分支要读 `outcome.snapshot.actual`，得配一份十几字段的快照。
+   */
+  function paneData(kind?: 'pgc' | 'video' | 'festival'): Parameters<typeof diagnosticsPane>[0] {
+    return {
+      rows: [
+        { label: '正常行', value: 'a', ok: true },
+        /**
+         * ## 第五处改动的面板侧证据：中性基线行必须**不进四档**
+         *
+         * `collect.ts` 给 `pgc` / `festival` 的 `absent` 基线行打了
+         * `informational: true`（而不是只"不设 ok"）。本行逐字复刻那个形状：
+         * 无 `ok`、有 `informational`。
+         *
+         * 它在 `computeOverview()` 与 `bucketOfRow()` 两处都该被跳过 ——
+         * 若只在其中一处跳过，就会出现「概览说未知 0、点下去却跳到自检」，
+         * 或「概览说未知 1、跳转却说没有」这种分裂。
+         *
+         * 反向验证：把 `collect.ts` 的
+         * `...(absentOnPlayPage ? { informational: true } : {})` 注掉
+         * （即本行变成 `{ label, value }` 无 ok）→ 本组三条用例的未知全部变 1 → 红。
+         */
+        {
+          label: '主账号基线 · ep:3854817 P1',
+          value: '不适用（番剧页不做对比）',
+          informational: true,
+        },
+      ],
+      logs: [],
+      version: 'test',
+      logsMeta: { ok: true, err: null, count: 0, limit: 500, instanceId: 'x', readAt: 0 },
+      // unanswered → bad=1；unknown 一格都不贡献，净化格是否计数因此可直读
+      loading: { kind: 'unanswered' },
+      adClean: DEAD,
+      ...(kind === undefined ? {} : { playPageKind: kind }),
+    };
+  }
+
+  it('★★ pgc 页：概览「需处理」计数为 0，两处纹理都不带 warn', () => {
+    const box = diagnosticsPane(paneData('pgc'), actions);
+    document.body.appendChild(box);
+
+    const warnButton = box.querySelector<HTMLButtonElement>('.diag-overview-warn');
+    expect(warnButton?.textContent, '播放页的 dead 必须降为中性').toContain('0');
+    /**
+     * ## 2026-11-23 用户第三轮裁决：净化器没启动的页**整格不计数**
+     *
+     * `pgc` 页的净化器**根本没启动**（`content-home.content.ts:93`
+     * `kind === 'other'` 早退，`applyAdClean()` / `installAdObserver()` 都没跑），
+     * 那一格不是"判不出"，是"没观测"—— 不产指标。
+     *
+     * ## 第五轮（2026-11-23）：断言从 `1` 收紧到 `0`
+     *
+     * 第五处改动给**中性基线行**打了 `informational`，那是另一个不再落
+     * `unknown` 的来源。本 fixture 的 `rows` 里没有基线行、`loading` 也换成了
+     * `unanswered`（不落 unknown），所以 fixture 里**已经没有任何 unknown 来源** ——
+     * 未知必须是 `0`。写成 `1` 会变成"替一个已经不存在的来源背书"。
+     *
+     * 「不计数」≠「正常」：净化一格没进 good，good 仍是 2（logsMeta + rows），
+     * bad 是 1（`loading:unanswered`）。
+     */
+    const unknownButton = box.querySelector<HTMLButtonElement>('.diag-overview-unknown');
+    expect(unknownButton?.textContent, '净化器没启动的页整格不计数，且无其它未知来源').toContain(
+      '0',
+    );
+    expect(unknownButton?.textContent).not.toContain('1');
+    expect(unknownButton?.classList.contains('diag-overview-empty'), '0 档必须不可点').toBe(true);
+    const goodButton = box.querySelector<HTMLButtonElement>('.diag-overview-good');
+    expect(goodButton?.textContent, '「没观测」不许被算成正常').toContain('2');
+
+    const verdict = box.querySelector('#diag-group-adclean .diag-ad-verdict');
+    const facts = box.querySelector('#diag-group-adclean .diag-ad-facts');
+    expect(verdict, '净化段必须还在（不是整段不画）').not.toBeNull();
+    expect(verdict?.textContent, '文案仍是既有的那一句，不许新造第二套说法').toBe(
+      '本页没有广告位（正常）。',
+    );
+    expect(verdict?.classList.contains('warn'), '结论句的 warn 色调必须撤掉').toBe(false);
+    /** 计数行是同一段里的**第二处** warn —— 漏改这一处就是"三处口径不一致"的老病 */
+    const markedRow = [...(facts?.querySelectorAll('.diag-row') ?? [])].find((r) =>
+      r.textContent?.includes('实际命中并标记'),
+    );
+    expect(markedRow?.classList.contains('warn'), '计数行的 warn 色调必须撤掉').toBe(false);
+
+    box.remove();
+  });
+
+  it('★★ 不传 playPageKind → 仍然 warn（既有行为一个字节都没变）', () => {
+    /**
+     * 这条守的是**向后兼容 + 纪律 1**：`playPageKind` 是可选参数，
+     * 不传时必须保留旧口径 —— 否则"类型未知"（首页 / 手工构造的数据）
+     * 会跟着一起降级，而那恰恰是判据真失效时唯一会报警的地方。
+     */
+    const box = diagnosticsPane(paneData(), actions);
+    document.body.appendChild(box);
+
+    const warnButton = box.querySelector<HTMLButtonElement>('.diag-overview-warn');
+    expect(warnButton?.textContent).toContain('1');
+    const verdict = box.querySelector('#diag-group-adclean .diag-ad-verdict');
+    expect(verdict?.classList.contains('warn'), '类型未知时维持旧警告口径').toBe(true);
+
+    box.remove();
+  });
+
+  it('★★ festival 页：与 pgc / video 同口径 —— 计数为 0、两处纹理都不带 warn', () => {
+    /**
+     * ⚠️ 2026-11-23 第三轮：这条原先钉的是「活动页维持 warn」（已知口径差），
+     * 用户补充裁决后**翻面**。
+     *
+     * 为什么当时会有口径差：正文侧 `adCleanVerdictText()` 早就把活动页算进
+     * 「播放页」（`playPageKind !== null && verdict !== 'working'` → 「本页没有广告位
+     * （正常）。」），而 `adCleanBucket()` 当时只降 `pgc` / `video` ——
+     * 于是活动页「文案说正常、计数仍 warn」。
+     * 活动页与番剧 / 普通视频播放页一样**本来就没有信息流广告位**，
+     * 那里的 `dead` 是结构性必然，不是证据。裁决：一并降级。
+     *
+     * 反例：把 `|| playPageKind === 'festival'` 从 `adCleanBucket()` 删掉 → 本条必红。
+     */
+    const box = diagnosticsPane(paneData('festival'), actions);
+    document.body.appendChild(box);
+
+    const warnButton = box.querySelector<HTMLButtonElement>('.diag-overview-warn');
+    expect(warnButton?.textContent, '活动页的 dead 也必须降为中性').toContain('0');
+
+    /**
+     * 与 pgc 那一组**同数**（`loading:unanswered` 不落 unknown，净化格被排除
+     * → 未知 = 0）。这正是"两侧同口径"的可执行表达；上一轮这里比的是 1。
+     */
+    const unknownButton = box.querySelector<HTMLButtonElement>('.diag-overview-unknown');
+    expect(unknownButton?.textContent, '与 pgc 页同口径（未知 = 0）').toContain('0');
+    expect(unknownButton?.textContent).not.toContain('1');
+
+    const verdict = box.querySelector('#diag-group-adclean .diag-ad-verdict');
+    expect(verdict?.textContent, '文案与 pgc 页完全一致').toBe('本页没有广告位（正常）。');
+    expect(verdict?.classList.contains('warn'), '结论句的 warn 色调必须撤掉').toBe(false);
+
+    const facts = box.querySelector('#diag-group-adclean .diag-ad-facts');
+    const markedRow = [...(facts?.querySelectorAll('.diag-row') ?? [])].find((r) =>
+      r.textContent?.includes('实际命中并标记'),
+    );
+    expect(markedRow?.classList.contains('warn'), '计数行的 warn 色调必须撤掉').toBe(false);
+
+    box.remove();
   });
 });

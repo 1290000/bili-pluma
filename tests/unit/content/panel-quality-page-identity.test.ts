@@ -92,6 +92,8 @@ function qualityPillFor(streamingIdentity: 'extension' | 'page' | null | undefin
     pageView: null,
     primary: PRIMARY,
     clean: null,
+    /** BV 四态的操作数之一（2026-11-23，PLAN §3-D）—— 本条不测它，但不能缺 */
+    playInfo: { kind: 'video', bvid: 'BV1xx411c7mD', p: 1 },
     pageKind: 'play',
     accountKnown: true,
     pageStateKind: 'not-ready',
@@ -132,6 +134,7 @@ describe('Bug B：page 模式下画质 Tab 不许说「已接管」', () => {
       pageView: null,
       primary: PRIMARY,
       clean: null,
+      playInfo: { kind: 'video', bvid: 'BV1xx411c7mD', p: 1 },
       pageKind: 'play',
       accountKnown: true,
       pageStateKind: 'not-ready',

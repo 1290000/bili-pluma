@@ -401,4 +401,19 @@ const BADGE_CSS = `
   line-height: 1.4;
   white-space: normal;
 }
+
+/* 系统级「减少动态效果」—— 角标自己挂在播放器上，不在面板的 shadow root 里，
+   所以 panel 那条 PANEL_CSS 的兜底管不到它（UI 规范 §6.3 是全局规则，
+   不是"面板规则"）。
+   ⚠️ 只归零 transition / animation，不动布局与颜色：用户关的是"动"，不是"样式"。
+   ⚠️ 本段在 CSS 模板字符串内部，注释里**不许出现反引号**（会提前终止模板，
+   整份 CSS 变成非法 TS）—— 这是本项目已经踩过四次的老坑。 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
 `;

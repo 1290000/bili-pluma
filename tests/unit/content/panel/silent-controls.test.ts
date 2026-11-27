@@ -210,8 +210,12 @@ describe('🔴 静默点 1：画质总开关失败必须有文字', () => {
     controller = mountPanelBody(acts() as never);
     controller.setModel(model());
     controller.showTab('quality');
-
-    const sw = controller.root.querySelector('input[type="checkbox"]') as HTMLInputElement;
+    /**
+     * ⚠️ 2026-11-21（入口重排 C-1）：`qualityTab` 现在有**两个**开关
+     * （屏蔽 PCDN 在前、总开关在后），所以"第一个 checkbox"已经不再指向总开关。
+     * 改成按标签找 —— 判据从"位置"变成"身份"，与控件顺序无关。
+     */
+    const sw = switchFor(controller.root, '自动接管取流') as HTMLInputElement;
     expect(sw, '画质 Tab 必须有总开关').not.toBeNull();
     sw.checked = false;
     sw.dispatchEvent(new Event('change', { bubbles: true }));
@@ -234,7 +238,8 @@ describe('🔴 静默点 1：画质总开关失败必须有文字', () => {
     controller.setModel(model());
     controller.showTab('quality');
 
-    const sw = controller.root.querySelector('input[type="checkbox"]') as HTMLInputElement;
+    /** 同上（C-1）：按标签找总开关，别数位置 */
+    const sw = switchFor(controller.root, '自动接管取流') as HTMLInputElement;
     sw.checked = false;
     sw.dispatchEvent(new Event('change', { bubbles: true }));
     await flush();
@@ -247,7 +252,8 @@ describe('🔴 静默点 1：画质总开关失败必须有文字', () => {
     controller.setModel(model());
     controller.showTab('quality');
 
-    const sw = controller.root.querySelector('input[type="checkbox"]') as HTMLInputElement;
+    /** 同上（C-1）：按标签找总开关 */
+    const sw = switchFor(controller.root, '自动接管取流') as HTMLInputElement;
     sw.checked = false;
     sw.dispatchEvent(new Event('change', { bubbles: true }));
     await flush();
@@ -414,6 +420,16 @@ describe('🟠 静默点 3：净化开关失败要可见（且**不加**乐观�
 
 // ───────────────────────── 静默点 4：诊断浮层 ─────────────────────────
 
+/**
+ * ## ⚠️ 2026-11-21（入口重排 C-2）：这两条原来靠「显示」Tab 里的 `.sub-entry` 进诊断
+ *
+ * 诊断入口搬到了 `sheet-head` 的全局图标按钮，它**不在 `controller.root` 里**
+ * （在 sidebar 的壳上）。所以这里改用 `controller.openDiagnostics()` ——
+ * 那正是那颗按钮 `click` 回调的唯一一件事。
+ *
+ * 这两条测的是"采集失败有没有说明"，进入方式与本意无关；
+ * 按钮本身的接线由 `panel-diag-wiring.test.ts` 的端到端用例守。
+ */
 describe('🟠 静默点 4：诊断采集失败不能只给空表', () => {
   it('★★★ 采集抛错 → 有文字说明（旧实现渲染一张空表）', async () => {
     /**
@@ -424,12 +440,7 @@ describe('🟠 静默点 4：诊断采集失败不能只给空表', () => {
     controller = mountPanelBody(acts() as never);
     controller.setModel(model());
     controller.showTab('display');
-
-    const diagBtn = [...controller.root.querySelectorAll('.sub-entry')].find(
-      (b) => b.textContent?.startsWith('诊断') === true,
-    ) as HTMLElement | undefined;
-    expect(diagBtn, '找不到诊断入口').toBeDefined();
-    diagBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    controller.openDiagnostics();
 
     await flush();
     await flush();
@@ -442,11 +453,7 @@ describe('🟠 静默点 4：诊断采集失败不能只给空表', () => {
     controller = mountPanelBody(acts() as never);
     controller.setModel(model());
     controller.showTab('display');
-
-    const diagBtn = [...controller.root.querySelectorAll('.sub-entry')].find(
-      (b) => b.textContent?.startsWith('诊断') === true,
-    ) as HTMLElement | undefined;
-    diagBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    controller.openDiagnostics();
 
     await flush();
     await flush();

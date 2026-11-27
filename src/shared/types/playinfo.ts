@@ -284,6 +284,42 @@ export interface PageTracksView {
   /** 两侧都拿到才有；否则 `null`，UI 必须显示"未知" */
   diff: CapabilityDiff | null;
   /**
+   * 当前这一集的 **BV 号**（2026-11-23，PLAN 3-A/3-D）。
+   *
+   * ## 只有 PGC 页会有值 —— 而且**这不是缺陷，是刻意的**
+   *
+   * 普通视频页 / 活动页的 BV 在 URL 里，`parsePlayPage()` 每取数一次都能**现派生**。
+   * 存进这里反而会出错：`report()` 一次页面生命周期只跑两次，SPA 换片后不重跑，
+   * 于是这个字段会与 `pageKey` 一起漂 —— 界面把**上一片**的 BV 显示成"确定值"，
+   * 而且没有任何东西能标 stale（PLAN §3-A）。
+   *
+   * PGC 不行：URL 里只有 `ep…`/`ss…`，BV 只存在于页面数据里
+   * （首屏 `__playinfo__.result.arc.bvid`；SPA 换集时 `/ogv/player/playview`
+   * 响应的 `data.arc.bvid` —— 换集时 `__playinfo__` **完全不重新赋值**，
+   * 见 EVIDENCE §A-3-b ④）。所以只有这一类页面需要在这里落一份。
+   *
+   * ## ⚠️ `undefined` 与 `''` **语义不同**（硬约定 22 的三态纪律）
+   *
+   * | 值 | 含义 | 界面必须画成 |
+   * | --- | --- | --- |
+   * | 合法 `BV…` 串 | 读到了，且确定是这一集的 | 真值 |
+   * | **`''`** | 读到了，且确定是**空**（这一页确实没有 BV） | 「这个页面没有 BV 号」 |
+   * | **`undefined`**（字段缺席） | **还没读到** | 「BV 号读取中…」，**不可点** |
+   *
+   * 把"还没读到"画成"没有"是这个项目反复踩过的错（`loggedIn` 的三态、
+   * `QualityView.loading` 的 `absent` vs `unanswered` 都是同一类）。
+   * 所以**绝不许**写 `bvid ?? ''` 之类的兜底 —— 那正好把未知说成确定的空。
+   *
+   * ## ⚠️ 渲染模型**不许**放这里
+   *
+   * `BvState`（`ready` / `loading` / `absent` / `not-play-page`）在
+   * `panel-data.ts` 里算 —— 它是**渲染模型**，需要 `PageTracksView` 之外的输入
+   * （URL 里的 epId、页面类型）。本接口是**跨 world 的事实契约**
+   * （`page-snapshot` / `page-session-*` 都直接透传它），把渲染模型塞进来
+   * 会让"事实"和"怎么画"混在一个类型里。
+   */
+  bvid?: string;
+  /**
    * 最近一次 `page/activate` 的结果（`'unknown'` = 还没收到 / 本次不知道）。
    *
    * ## 它是 `'same-identity'` 这条链路的**唯一证据**

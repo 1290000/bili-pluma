@@ -88,6 +88,24 @@ describe('画质 Tab', () => {
   const QUALITY_ACTS_EXTRA = {
     proxyUsable: true,
     proxyDisabledReason: null,
+    /**
+     * 屏蔽 PCDN（2026-11-21 从「显示」Tab 迁来，入口重排 C-1）：
+     * 默认给"已读到、关着" —— 让不关心它的用例拿到可点控件。
+     * 「还没读到」与「读失败」两个态在下面各有专门用例。
+     */
+    pcdnFilterEnabled: false as boolean | null,
+    pcdnFilterReadFailed: false,
+    togglePcdnFilter: () => undefined,
+    /**
+     * 复制 BV（2026-11-23，第 4 步）：**必填**，不给就编不过。
+     *
+     * 为什么不设成可选：可选会让"忘了接"的调用点静默变成死控件
+     * （点了没反应），而 handoff §2.3 第 9 条明确"死控件比没有更糟"。
+     *
+     * 本文件只测渲染形状，不关心复制行为 —— 复制接线与三结局在
+     * `tests/unit/content/panel/bv-chip.test.ts` 与 `panel-write.test.ts`。
+     */
+    copyBv: () => undefined,
   } as const;
 
   it('★ 非播放页不渲染解锁卡，也不补一句"当前页不是播放页"', () => {
@@ -246,6 +264,34 @@ describe('净化 Tab', () => {
     expect(box.querySelector('.sub-entry-hint')?.textContent).toBe('已隐藏 2 类');
   });
 
+  /**
+   * 没隐藏过任何分类时，hint 必须说清**二级页里有什么**（2026-11-20 UI 审计）。
+   *
+   * 旧文案只写「9 个分类」，用户在一级页读不出那 9 个是"9 个开关"还是
+   * "9 个已隐藏的东西"，也不知道二级页里还有「隐藏顶部大图」这一项。
+   *
+   * ⚠️ 断言**不许**写死 '9'：分类数是 `OBSERVED_CATEGORIES.length`，
+   * B站 加一个分类时就该跟着变。写死一个数字等于让测试和实现一起撒谎。
+   */
+  it('没隐藏过分类时，二级入口 hint 说明二级页里有什么', () => {
+    const box = cleanTab(prefs(), {
+      toggleOption: () => undefined,
+      openSub: () => undefined,
+    });
+    const hint = box.querySelector('.sub-entry-hint')?.textContent ?? '';
+    expect(hint).toContain(`${String(OBSERVED_CATEGORIES.length)} 个分类`);
+    expect(hint, '二级页里还有「隐藏顶部大图」，一级页必须能看出来').toContain('顶部大图');
+    /**
+     * ⚠️ **不要**再加一条 `not.toContain('9 个分类')`。
+     *
+     * 分类数现在**正好是 9**（`home-selectors.ts` 里那 9 项），所以
+     * "9 个分类"是**正确输出**，断言它不出现是自相矛盾 —— 本用例第一版就写错了。
+     *
+     * 真正要防的"写死数字"，靠上面那条 `toContain(OBSERVED_CATEGORIES.length …)`
+     * 来保证：实现若改成硬编码 `'9 个分类'`，把数组加一项后这条就会红。
+     */
+  });
+
   it('点二级入口会调 openSub', () => {
     const spy = vi.fn();
     const box = cleanTab(prefs(), {
@@ -277,72 +323,17 @@ describe('★ 显示 Tab（2026-11-10 新增，真机反馈）', () => {
   });
 
   /**
-   * ## 屏蔽 PCDN 开关（ADR 0038 授权 → ADR 0039 换 authority）
+   * ## ⚠️ 2026-11-21（入口重排）从这里搬走了两组用例
    *
-   * **在**、**读不到时不画成关**、**hint 一句话说清能干什么**。
+   * | 搬走的 | 搬到哪 | 为什么 |
+   * | --- | --- | --- |
+   * | 「屏蔽 PCDN」三条（在不在 / 读不到 / 读失败提示） | 上面「画质 Tab」那个 describe | 开关搬到了画质 Tab（它是**取流质量**，不是"页面显示什么"） |
+   * | 「诊断入口在那里」「点诊断会回调 `openDiag`」两条 | **删除** | 诊断入口从 Tab 里提到了 `sheet-head` 的全局图标按钮，`displayTab()` 已经没有 `openDiag` 参数 |
    *
-   * 文案在 2026-11-18 按用户要求精简过：原来那句 60 多字塞了「候选条数不变」
-   * 「经官方代理」「资源标记为 mcdn」三处开发视角的解释，普通用户看不完。
-   *
-   * 2026-11-19 **再删一处**：原来第二句是「部分起播会变慢」，三轮实测后撤掉了
-   * （见 ADR 0039「proxy 代价的结案」）。理由是那句话建立在 TTFB 上，而 TTFB
-   * 是两档波动值（同一批候选测出 949 / 220 / 297 ms），48 小时里三改结论；
-   * 可靠口径是吞吐 —— 36 对配对 stall 0/36、proxy 中位 7.78 MB/s 高于直连 5.27，
-   * 且慢的是某个官方镜像本身（`mirrorcoso1` 1.21 MB/s），与代理无关。
-   * 所以这个开关现在**没有可陈述的代价**，写"变慢"属于编造。
-   *
-   * 用一个 `NEGATIVE_PHRASES` 数组把"不许出现的词"集中起来：以后再有人想把
-   * 代价塞回去，会在这里撞墙，而不是靠人记得。
+   * 诊断入口的接线断言改成由两处守：
+   * - `panel-diag-wiring.test.ts` 的「任何 Tab 都能进诊断」+「点头部图标后钉住」
+   * - `ui-class-contract.test.ts` 的 `.diag-open` / `.sheet-actions` 类名契约
    */
-  it('★ 屏蔽 PCDN 开关在「显示」Tab 里，hint 一句话说清能干什么', () => {
-    const box = display();
-    const cb = checkboxFor(box, '屏蔽 PCDN 线路');
-    expect(cb, '开关必须在').not.toBeNull();
-    expect(cb?.disabled, '已读到设置 → 可点').toBe(false);
-    // 从开关往上找它自己那一行的 hint（不能用 querySelector 取第一个，那是"页内角标"的）
-    const ownRow = cb?.closest('.row');
-    const hint = ownRow?.querySelector('.row-hint')?.textContent ?? '';
-    expect(hint, '必须说清能干什么：换成官方线路').toContain('官方线路');
-    /**
-     * ## 不许出现的词（两类：作废的旧代价 + 开发视角的解释）
-     *
-     * | 词 | 为什么不许 |
-     * | --- | --- |
-     * | `更容易卡` | 删时代的代价，ADR 0039 换 authority 后不再成立 |
-     * | `会变慢` / `略慢` / `首块` | TTFB 两档波动，吞吐实测无劣化 —— 已撤，见 ADR 0039 |
-     * | `候选条数不变` / `资源标记为 mcdn` | 开发视角，属诊断面板 |
-     */
-    for (const banned of [
-      '更容易卡',
-      '会变慢',
-      '略慢',
-      '首块',
-      '代理',
-      '候选条数不变',
-      '资源标记为 mcdn',
-    ]) {
-      expect(hint, `开关描述不许出现「${banned}」`).not.toContain(banned);
-    }
-    expect(hint.length, '开关描述必须精简（60 字 → 20 字量级）').toBeLessThan(40);
-  });
-
-  it('★ 还没读到设置 → 开关禁用（不猜成"用户关了"）', () => {
-    const box = displayTab(null, { ...DISPLAY_ACTS, pcdnFilterEnabled: null });
-    const cb = checkboxFor(box, '屏蔽 PCDN 线路');
-    expect(cb?.disabled, '读不到设置时不可点').toBe(true);
-    // ⚠️ 不断言 checked === false：禁用态的 checkbox 天然是 false，
-    // 断它等于断言"禁用"本身，看不出"有没有被当成用户关的"。
-    // "读不到"与"用户关了"的区分由 `pcdnFilterReadFailed` 那条提示负责 —— 见下一条用例。
-  });
-
-  it('★ 读不到设置 → 说明原因（不许只留一个灰开关）', () => {
-    const box = displayTab(true, {
-      ...DISPLAY_ACTS,
-      pcdnFilterEnabled: null,
-      pcdnFilterReadFailed: true,
-    });
-    expect(box.textContent).toContain('读不到这个开关的当前设置');
-  });
 
   /**
    * ## 「开关打开了却没有角标」（2026-11-16，用户报）
@@ -384,18 +375,16 @@ describe('★ 显示 Tab（2026-11-10 新增，真机反馈）', () => {
     expect(box.textContent).not.toContain('扫码登录');
   });
 
-  it('★★ 诊断入口在「显示」Tab 里', () => {
-    const box = display();
-    const entry = [...box.querySelectorAll('.sub-entry')].find((e) =>
-      e.textContent?.includes('诊断'),
-    );
-    expect(entry, '显示 Tab 里没有诊断入口').toBeDefined();
-  });
-
-  it('★★ 净化 Tab 里**不再**有角标开关和诊断入口', () => {
+  it('★★ 净化 Tab 里**不再**有角标开关', () => {
     /**
-     * 反例：把角标/诊断放回 `cleanTab` → 本条必红。
+     * 反例：把角标开关放回 `cleanTab` → 本条必红。
      * 两个 Tab 同时有同一个控件，会让用户以为其中一个是坏的。
+     *
+     * ⚠️ 2026-11-21（入口重排）：这条原来还断言"净化里没有诊断入口"。
+     * 现在诊断入口**哪个 Tab 里都没有**（它提到了 `sheet-head`），
+     * 所以"净化里没有它"成了一件恒真的事 —— 恒真断言守不住任何东西，删掉。
+     * 真正该守的两件事由 `panel-diag-wiring.test.ts` 覆盖：
+     * 「任何 Tab 都能进诊断」+「点头部图标后面板仍钉住」。
      */
     const box = cleanTab(prefs(), {
       toggleOption: () => undefined,
@@ -404,11 +393,6 @@ describe('★ 显示 Tab（2026-11-10 新增，真机反馈）', () => {
 
     // 角标不在净化里
     expect(checkboxFor(box, '页内角标')).toBeNull();
-    // 诊断不在净化里
-    const diag = [...box.querySelectorAll('.sub-entry')].find((e) =>
-      e.textContent?.includes('诊断'),
-    );
-    expect(diag, '净化 Tab 里不该有诊断入口').toBeUndefined();
     // 但首页净化入口还在
     const home = [...box.querySelectorAll('.sub-entry')].find((e) =>
       e.textContent?.includes('首页净化'),
@@ -428,15 +412,6 @@ describe('★ 显示 Tab（2026-11-10 新增，真机反馈）', () => {
     cb.checked = false;
     cb.dispatchEvent(new Event('change', { bubbles: true }));
     expect(spy).toHaveBeenCalledWith(false);
-  });
-
-  it('点诊断入口会回调 openDiag', () => {
-    const spy = vi.fn();
-    const box = displayTab(true, { ...DISPLAY_ACTS, openDiag: spy });
-    [...box.querySelectorAll('.sub-entry')]
-      .find((e) => e.textContent?.includes('诊断'))
-      ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    expect(spy).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -541,10 +516,19 @@ const ACTS = {
  *
  * 默认 `feedAccountEnabled: false` + `hasCredential: false`
  * → 开关**灰着**（这是"没配置扩展账号"的真实形态），大多数用例不关心它。
+ *
+ * ## ⚠️ 2026-11-21（入口重排）从这里删掉了两组字段
+ *
+ * | 删掉的 | 去哪了 | 为什么 |
+ * | --- | --- | --- |
+ * | `pcdnFilterEnabled` / `pcdnFilterReadFailed` / `togglePcdnFilter` | `QUALITY_ACTS_EXTRA` | 开关搬到「画质」Tab（它是**取流质量**，不是"页面显示什么"） |
+ * | `openDiag` | **整个删掉**（`PanelController.openDiagnostics()` 接管） | 诊断入口提到 `sheet-head` 的全局图标按钮 |
+ *
+ * 保留它们会怎样：TS 直接报"未知属性"（`displayTab` 的参数类型已经收窄），
+ * 但**更早**的一层理由是"留着就等于在测试里假装这个 Tab 还有那个入口"。
  */
 const DISPLAY_ACTS = {
   toggleBadge: () => undefined,
-  openDiag: () => undefined,
   /** 默认按「已接管」的典型态：角标此刻可能出现（不可用态另有专门的用例） */
   badgeUsable: true,
   badgeDisabledReason: null,
@@ -553,13 +537,6 @@ const DISPLAY_ACTS = {
   hasCredential: false,
   /** 默认不是"读失败"态（大多数用例不关心角标读取结局） */
   badgeReadFailed: false,
-  /**
-   * 屏蔽 PCDN 开关：默认给"已读到、关着"—— 让不关心它的用例拿到可点控件。
-   * 「还没读到」与「读失败」两个态各有专门用例。
-   */
-  pcdnFilterEnabled: false,
-  pcdnFilterReadFailed: false,
-  togglePcdnFilter: () => undefined,
 } as const;
 
 describe('账号 Tab', () => {
@@ -674,6 +651,71 @@ describe('账号 Tab', () => {
       ACTS,
     );
     expect(box.querySelectorAll('.acct-btn').length).toBe(0);
+  });
+
+  // ────────────── 凭据健康行的上色判据（2026-11-20 QA 验收 P1）──────────────
+
+  /**
+   * ## 为什么加这两条（结论与 QA 的 P1 有出入，此处如实记录）
+   *
+   * QA 做了变异 M8：把 `tabs.ts` 的 `const bad = pb?.healthy === false` 改成
+   * `!pb?.healthy`，**72 个测试全绿**，因此判定"这个判据零覆盖"。
+   *
+   * 复跑后确认：M8 是**等价变异**，不是缺口 ——
+   *
+   *   - `bad` 只在 `if (healthText)` 内部求值（`tabs.ts`），而 `healthText` 来自
+   *     `describeHealth()`；
+   *   - `describeHealth()` 只会在 `healthy === false`，或 `healthy === true && checkedAt`
+   *     时返回非空串（`popup-state.ts`）；
+   *   - 所以进入那个 `if` 时 `healthy` **必然**是 `false` 或 `true`，
+   *     `!pb?.healthy` 与 `=== false` 在此处**结果相同**。
+   *
+   * 真正守三态纪律的是上游 `tests/unit/core/describe-health.test.ts:86-140`
+   * （三条真机假警报回归，含「`healthy` 为 `undefined` 但 `reason` 有值 → 仍然不报」）。
+   *
+   * 那这两条端到端断言还有没有必要？**有**，但理由变了：它们守的是
+   * 「**面板上的健康行**在两种输入下分别长什么样」，也就是 `describeHealth` 的判据
+   * 有没有被 `tabs.ts` **正确消费**（有没有传错形状、有没有把空串渲染出来）。
+   * 那一层上游测试覆盖不到。
+   */
+  it('healthy 缺失（未知）时**整行不渲染** —— 三态纪律', () => {
+    /**
+     * ## `healthy: undefined` 的正确处置是"什么都不说"
+     *
+     * `describeHealth()` 的判据同样是 `=== false`（`popup-state.ts` 那段注释记了
+     * 一次真机假警报：面板把嵌套的 `AccountSummary` 当扁平的 `PopupAccount` 传，
+     * `healthy` 变成 `undefined`，`!undefined === true` → 显示「凭据异常」，
+     * 而底层数据是 `{"healthy":true}`，代理完全正常）。
+     *
+     * 那条假警报"没有原因、没有动作"，比不显示更糟。所以 `undefined` 走"未知"分支
+     * → **整行不渲染**。这条测试把那个边界钉住：不是"染成灰"，是**根本不出现**。
+     *
+     * ⚠️ `healthy: undefined` 与类型不符（`AccountSummary.healthy: boolean`），
+     * 但**这正是要测的东西** —— 真机事故的输入本来就不符合类型。
+     * 所以必须 `as unknown as` 强转，写法照 `tests/unit/core/describe-health.test.ts:114`
+     * 的先例（同一个理由，那里也是"形状不对"的输入）。
+     */
+    const shapeMismatch = {
+      ...account().playback!,
+      healthy: undefined,
+    } as unknown as AccountView['playback'];
+    const box = accountTab(account({ playback: shapeMismatch }), Date.now(), 'play', ACTS);
+    expect(
+      box.querySelector('.acct-health'),
+      'healthy 缺失时不该有任何健康行（连灰的都不该有）',
+    ).toBeNull();
+  });
+
+  it('healthy === false 时必须染红（这是"凭据失效"唯一的红色入口）', () => {
+    const box = accountTab(
+      account({ playback: { ...account().playback!, healthy: false, reason: '凭据已失效' } }),
+      Date.now(),
+      'play',
+      ACTS,
+    );
+    const health = box.querySelector('.acct-health');
+    expect(health).not.toBeNull();
+    expect(health?.classList.contains('bad')).toBe(true);
   });
 
   // ────────────── 三种"看起来都像没配置"的状态必须分开说（2026-11-10）──────────────
