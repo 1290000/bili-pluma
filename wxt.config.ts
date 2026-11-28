@@ -36,7 +36,7 @@ export default defineConfig({
      * （ADR 0041）。权限与白名单**零变化**，所以不是 MAJOR。
      * 与白名单修订号（`ROUTES_REVISION`）**是两个号，不同步变化**。
      */
-    version: '1.4.0',
+    version: '1.5.0',
     minimum_chrome_version: '120',
     // ⚠️ 声明 action 是必须的，否则工具栏图标不绑定任何行为、点了毫无反应也不报错。
     // P2 起加了 default_popup：**有 popup 时 `chrome.action.onClicked` 不再触发**，
