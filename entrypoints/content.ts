@@ -1327,6 +1327,21 @@ function listenMainWorld(): void {
        * 依据是 B站服务端的 `dash.dolby.vision` 布尔值，不是推断。
        */
       badgeState.dolbyVisionAvailable = s.dolbyVision === true;
+      /**
+       * ## 视频轨清单 → 角标（2026-11-28）
+       *
+       * 角标要按**档位**报（`id=80` → 1080P），不能只按 `<video>.videoHeight` 猜
+       * （886 的裁切视频会被说成 720P）。这里把每条轨的 `{id, h}` 存下来供反查。
+       *
+       * ⚠️ 过滤 `id > 0 && h > 0`：主世界解析失败时会给 0，
+       * 那种行留着只会让"同高度取最小 id"选到 0（表外 id → 退回像素高度，白存）。
+       * ⚠️ **只存 id 与 h**，不要把 codecid / bw 也搬进来（见 `BadgeState.videoTracks`）。
+       * ⚠️ 换片重置**不新增路径**：这个字段跟着同一条 playurl 消息更新，
+       * 没收到新 playurl 前保持旧值 —— 与其它角标字段同一纪律。
+       */
+      badgeState.videoTracks = (s.video ?? [])
+        .filter((t) => t.id > 0 && t.h > 0)
+        .map((t) => ({ id: t.id, h: t.h }));
       paintBadge();
 
       // 一行日志：这次下发到底有哪些轨（拼接逻辑抽到 badge-input.ts，可单测）

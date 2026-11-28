@@ -7,7 +7,7 @@ import {
   unlockedBadges,
 } from '@core/playinfo/summary-view';
 import type { Capability, PageTracksView } from '@shared/types/playinfo';
-import { QUALITY_NAMES } from '@shared/utils/quality';
+import { QUALITY_NAMES, qualityLabels } from '@shared/utils/quality';
 
 /**
  * 守的是 §2.3 的文案不许越界。
@@ -300,8 +300,18 @@ describe('describeUnlock：主账号未登录（Q1 的 A 部分）', () => {
     expect(describeUnlock(guestView())?.anchor).toBe('主账号未登录，无对比基线');
   });
 
-  it('徽章仍按播放账号实际拿到的显示（不因为没登录就隐藏事实）', () => {
-    expect(describeUnlock(guestView())?.badges).toEqual(['480P']);
+  /**
+   * ⚠️ 口径变了（2026-11-28）：徽章只报**"这个身份额外拿到了什么"**，
+   * 而 480P 是免费档 —— 它不出徽章（`BADGE_QUALITY_NAMES` 从来没收过 32）。
+   *
+   * 旧断言 `['480P']` 是靠 `qualityLabels()` 的**错误兜底**（有 id 却退回像素高度）
+   * 撑出来的。那条兜底已删（真机 886p 被说成 720P 的根因）。
+   *
+   * "不隐藏事实"由**锚点**承担（`主账号未登录，无对比基线`），
+   * 以及未接管卡（那里报的是事实档位，走 `pageTierLabel()`）。
+   */
+  it('徽章只报"额外拿到"的档 —— 480P 是免费档，不出徽章（事实由锚点承担）', () => {
+    expect(describeUnlock(guestView())?.badges).toEqual([]);
   });
 
   it('若游客态真的拿到了提升，仍如实说「已解锁」（不被未登录盖掉）', () => {
@@ -523,8 +533,36 @@ describe('unlockedBadges：同高度多档（用 quality id 区分）', () => {
     expect(unlockedBadges(cap({ maxHeight: 1080, topQualityIds: [] }))[0]).toBe('1080P');
   });
 
-  it('id 全是表里没有的 → 退回高度标签，不编名字', () => {
-    expect(unlockedBadges(cap({ maxHeight: 1080, topQualityIds: [99999] }))[0]).toBe('1080P');
+  /**
+   * ## ★★★ 2026-11-28 真机回归：886p 裁切视频被说成 720P
+   *
+   * 现场（`pluma-log-20261128-010600.json`）：
+   * ```
+   * 轨道 886p/590p/394p/294p（id 80/64/32/16）· 画面 1920x886 · 档位 1080P
+   * 比例 886/1080=0.820 · 590/720=0.819 · 394/480=0.821 · 294/360=0.817
+   * ```
+   * 旧实现里 `qualityLabels()` 的第二处兜底把「有 id、但没有值得做徽章的档」
+   * 当成「没有 id」，于是 `heightLabel(886)` → **'720P'**（低一整档）。
+   *
+   * 反例：把那处 `if (out.length === 0) return [heightLabel(maxHeight)]` 加回去
+   * → 本条必红（得到 `['720P']`）。
+   */
+  it('★★★ `qualityLabels([80,64,32,16], 886)` → `[]`（不许退回高度猜成 720P）', () => {
+    expect(qualityLabels([80, 64, 32, 16], 886)).toEqual([]);
+  });
+
+  it('★★ 无 id 时仍按高度兜底（这条**不变**）', () => {
+    expect(qualityLabels([], 886)).toEqual(['720P']);
+  });
+
+  it('★ id 全是表外的 → `[]`（有 id 就以 id 为权威，不猜高度）', () => {
+    /**
+     * ⚠️ 旧断言是 `'1080P'`（退回高度）。现在返回 `[]` —— 见上面 886 那条的注释。
+     * 这里额外断言"别的徽章照常出现"（`60fps`），证明只是**画质档**不再乱猜。
+     */
+    const badges = unlockedBadges(cap({ maxHeight: 1080, topQualityIds: [99999] }));
+    expect(badges).not.toContain('1080P');
+    expect(badges).toContain('60fps');
   });
 
   it('4K 场景不受影响：120 → 4K', () => {
@@ -686,17 +724,24 @@ describe('describeUnlock：PGC 页不显示试看就能看的档位', () => {
   });
 
   it('普通视频页**不**做这个过滤（那里 1080P 是有意义的对比锚点）', () => {
+    /**
+     * ⚠️ 2026-11-28：`topQualityIds` 改成**空**。
+     *
+     * 原因是"空 id 兜底"现在是**唯一**还能产出 `1080P` 这条标签的路径
+     * （有 id 时 `qualityLabels()` 不再退回高度，见 886 那条回归）。
+     * 用 `[80]` 的话 `badges` 恒为空 —— 那这条用例就测不到"过不过滤"了。
+     */
     const r = describeUnlock(
       view({
         primary: {
           usable: true,
           reason: 'ssr',
-          capability: cap({ maxHeight: 480, maxFrameRateAtTopHeight: 30, topQualityIds: [32] }),
+          capability: cap({ maxHeight: 480, maxFrameRateAtTopHeight: 30, topQualityIds: [] }),
           user: { uname: 'p', face: null, level: 1 },
           mid: null,
           loggedIn: 'yes',
         },
-        playback: { capability: cap({ maxHeight: 1080, topQualityIds: [80] }) },
+        playback: { capability: cap({ maxHeight: 1080, topQualityIds: [] }) },
         diff: {
           heightGain: 600,
           frameRateGain: 0,
@@ -846,7 +891,12 @@ describe('describeUnlock：未接管 / 状态未知（ADR 0046）', () => {
       const r = describeUnlock(PLAY_VIEW, false);
       expect(r).not.toBeNull();
       expect(r?.title).toBe('未接管');
-      expect(r?.badges).toEqual(['4K', '60fps', 'Hi-Res']);
+      /**
+       * ⚠️ 2026-11-28：未接管卡报**事实档位**（`pageTierLabel`），不再报
+       * `unlockedBadges()` 那套"额外拿到了什么"（其中 60fps/Hi-Res 是价值徽章，
+       * 事实卡上不出现 —— 它们仍在 `unlockedBadges()` 里给"已解锁"卡用）。
+       */
+      expect(r?.badges).toEqual(['4K']);
       expect(r?.anchor).toBe('浏览器当前账号提供');
       expect(r?.improved).toBe(false);
     });
@@ -894,11 +944,50 @@ describe('describeUnlock：未接管 / 状态未知（ADR 0046）', () => {
     });
   });
 
+  /**
+   * ## 真机现场单独一条：**视频页**的 886p 裁切（2026-11-28）
+   *
+   * 这条原本被误放在 PGC 那个 describe 里（它用的是视频页数据 `BV1jt421t7XH`，
+   * pageKey 不是 `pgc`）—— 位置会误导下一个读的人。
+   */
+  it('★★★ 真机现场（886p 裁切）→ 徽章是「1080P」，不是「720P」', () => {
+    /**
+     * `pluma-log-20261128-010600.json`：`id=80`（1080P）+ 画面 1920x886。
+     * 未接管卡必须报 **1080P** —— 这条把"旧实现会说 720P"钉死。
+     *
+     * 反例：把 `guestSummary()` 改回 `unlockedBadges(playback)` → 本条必红
+     * （`unlockedBadges` 给出 `[]`，因为 80 不在 `BADGE_QUALITY_NAMES` 里）。
+     */
+    const v = view({
+      pageKey: 'BV1jt421t7XH',
+      playback: {
+        capability: cap({ maxHeight: 886, topQualityIds: [80, 64, 32, 16] }),
+      },
+    });
+    const r = describeUnlock(v, false);
+    expect(r?.title).toBe('未接管');
+    expect(r?.badges).toEqual(['1080P']);
+    expect(r?.anchor).toBe('浏览器当前账号提供');
+    expect(r?.improved).toBe(false);
+  });
+
   describe('PGC 页（番剧 / 国创 / 电影）', () => {
-    it('★ false → 标题「未接管」，徽章照实报', () => {
+    it('★★ false → 标题「未接管」，徽章是**单一事实档位**（PGC 也不过个滤）', () => {
+      /**
+       * ⚠️ 2026-11-28：未接管卡改用 `pageTierLabel()` —— 它报的是"这一页现在是哪一档"，
+       * 是**事实陈述**，所以：
+       *
+       * - 只有**一条**（不是徽章列表）
+       * - **不经过** `PGC_HIDDEN_BADGES`。那条过滤的理由是"试看本来就能看 1080P，
+       *   标出来是废话" —— 那是**价值判断**，只对"额外拿到了什么"成立。
+       *   在一张标题就叫「未接管」、锚点写「浏览器当前账号提供」的事实卡上
+       *   把真实档位滤掉，用户反而不知道自己在看什么。
+       *
+       * `PGC_VIEW` 的 id 是 `[125,112,80,64,32,16]` → 最大 id 125 → `HDR`。
+       */
       const r = describeUnlock(PGC_VIEW, false);
       expect(r?.title).toBe('未接管');
-      expect(r?.badges).toEqual(['HDR', '1080P+']);
+      expect(r?.badges).toEqual(['HDR']);
       expect(r?.anchor).toBe('浏览器当前账号提供');
     });
 
@@ -931,16 +1020,16 @@ describe('describeUnlock：未接管 / 状态未知（ADR 0046）', () => {
       },
     };
 
-    it('★★★ false → PGC 的**高度兜底**徽章同样被过滤掉（这条才承重）', () => {
+    it('★★★ false → PGC 的高度兜底档**不**被过滤（事实陈述，这条与旧口径相反）', () => {
       /**
-       * `unlockedBadges()` 会给出 `['1080P']`，而番剧页试看本来就能看 1080P，
-       * 所以未接管态必须把它滤掉。
+       * 旧断言是 `[]`（把 `1080P` 滤掉）。**2026-11-28 起反过来了**：
+       * 未接管卡是事实陈述，`PGC_HIDDEN_BADGES` 那套"价值判断"不适用。
        *
-       * 反例：把 guest 分支里的 `filter((b) => !PGC_HIDDEN_BADGES.has(b))` 删掉
-       * （直接 `badges: observed`）→ 本条必红（得到 `['1080P']`）。
+       * 反例：把 `guestSummary()` 改回 `unlockedBadges()` + PGC 过滤
+       * → 本条必红（得到 `[]`）。
        */
       const r = describeUnlock(PGC_HEIGHT_FALLBACK, false);
-      expect(r?.badges).toEqual([]);
+      expect(r?.badges).toEqual(['1080P']);
     });
 
     it('★★★ 对照：同一份数据在**视频页**不过滤（证明上面那条不是恒真）', () => {
@@ -1015,6 +1104,66 @@ describe('describeUnlock：未接管 / 状态未知（ADR 0046）', () => {
       const r = describeUnlock(NO_DATA, null);
       expect(r?.anchor).toBe('本页画质未知');
       expect(r?.title).toBe('状态未知');
+    });
+  });
+
+  /**
+   * ## 2026-11-28 18:58 真机：`playback` 缺失但 **SSR 基线可用** → 必须报档位
+   *
+   * 现场（`pluma-log-20261128-185850.json`）：
+   * ```
+   * 取流账号（页面 playurl 响应） = 尚未收到 playurl 响应
+   * 主账号基线 · BV1gn1xz9EyU P1 = SSR，可用 · 最高 1080P
+   * 界面：未接管 · 本页画质未知        ← 用户看到的
+   * ```
+   * 用户关掉总开关 → 主世界不装取流观察钩子（预期）→ `playback` 恒 null。
+   * 但这一页的 SSR `__playinfo__` 一直都在，它记载的就是"浏览器当前账号在这一页
+   * 拿到的画质"。让卡片因为一条通道缺失就沉默，是把"没观测"说成"不知道"。
+   *
+   * 反例：把 `guestSummary` 的取数改回 `view.playback?.capability ?? null`
+   * → 第一条必红（徽章变空、锚点变「本页画质未知」）。
+   */
+  describe('未接管 + playback 缺失但 SSR 基线可用（2026-11-28 真机）', () => {
+    const SSR_ONLY: PageTracksView = {
+      pageKey: 'BV1gn1xz9EyU',
+      p: 1,
+      updatedAt: 0,
+      primary: {
+        usable: true,
+        reason: 'ssr',
+        capability: cap({ maxHeight: 1080, topQualityIds: [80] }),
+        user: null,
+        mid: null,
+        loggedIn: 'yes',
+      },
+      playback: null,
+      diff: null,
+    };
+
+    it('★★★ 关掉总开关后仍报本页档位（1080P），不是「本页画质未知」', () => {
+      const r = describeUnlock(SSR_ONLY, false);
+      expect(r?.title).toBe('未接管');
+      expect(r?.badges).toEqual(['1080P']);
+      expect(r?.anchor).toBe('浏览器当前账号提供');
+    });
+
+    it('★ 基线 `usable === false`（PGC / 活动页形态）时**不退回**，仍写「本页画质未知」', () => {
+      const r = describeUnlock(
+        {
+          ...SSR_ONLY,
+          primary: {
+            usable: false,
+            reason: 'client-written',
+            capability: cap({ maxHeight: 1080, topQualityIds: [80] }),
+            user: null,
+            mid: null,
+            loggedIn: 'yes',
+          },
+        },
+        false,
+      );
+      expect(r?.anchor).toBe('本页画质未知');
+      expect(r?.badges).toEqual([]);
     });
   });
 

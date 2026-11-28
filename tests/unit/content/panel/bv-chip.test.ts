@@ -47,7 +47,7 @@ function acts(copyBv: (chip: HTMLElement, bvid: string) => void) {
   return {
     toggleProxy: () => undefined,
     proxyUsable: true,
-    /** 2026-11-27（ADR 0046）：没账号时开关"可点 → 跳账号页"。本文件与它无关 */
+    /** 2026-11-27 23:06：没账号时开关"可点 → 跳账号页"。本文件与它无关 */
     gotoAccount: () => undefined,
     pcdnFilterEnabled: false as boolean | null,
     pcdnFilterReadFailed: false,

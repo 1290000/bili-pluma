@@ -25,12 +25,12 @@ import {
   type BvState,
   type QualityView,
 } from './panel-data';
-import { el, iconChevron, iconSwap, pill, switchRow } from './dom';
+import { el, iconChevron, iconScan, iconSwap, pill, switchRow } from './dom';
 import { buildLoadingQuick, loadingQuickRow } from './loading-pane';
 import { describeExpiry, describeHealth } from '@core/ui/popup-state';
 import { describeStreamingIdentity } from '@core/ui/streaming-pill';
 import { isNewerThan } from '@core/update/state';
-import { isStreamingReady, type StreamingIdentity } from '@shared/constants/streaming-identity';
+import type { StreamingIdentity } from '@shared/constants/streaming-identity';
 import type { UpdateStatusView } from '@shared/types/update';
 import { CONTRIBUTORS } from '@/src/generated/contributors';
 import { primaryPlaceholder } from '@shared/utils/primary-card';
@@ -116,16 +116,6 @@ function bvChip(
 }
 
 /**
- * 「把用户送到「账号」Tab」的**原因**（2026-11-27，ADR 0046）。
- *
- * 现在只有一个值，而且**它决定的不是"去不去"，是"那边高亮哪个入口"**。
- * 抽成联合类型而不是 `() => void`：将来若「显示」Tab 也要一条同样的路
- * （例如推荐流开关），高亮目标会不同 —— 那时加成员即可，
- * 而**调用点必须表态**（编译器会点一遍所有 `gotoAccount(...)`）。
- */
-export type AccountFocusReason = 'proxy';
-
-/**
  * 画质 Tab：状态胶囊 + BV 号 + 线路速览 + 解锁画质卡 + 屏蔽 PCDN + 总开关。
  *
  * ## 结构（自上而下）
@@ -140,7 +130,7 @@ export type AccountFocusReason = 'proxy';
  * │ [4K] [60fps] [Hi-Res]        │
  * └─────────────────────────────┘
  * 屏蔽 PCDN 线路            [开关]   ← 2026-11-21 从「显示」Tab 迁来
- * 自动接管取流              [开关]   ← 没账号时"可点 → 跳账号页"，不是灰
+ * 自动接管取流              [开关]   ← 没账号时**灰掉**（值保留）
  * ```
  *
  * ⚠️ 解锁卡那一行在 2026-11-27 之前是「非播放页 / 开关关着时不渲染」。
@@ -151,20 +141,33 @@ export function qualityTab(
   actions: {
     toggleProxy: (next: boolean) => void;
     /**
-     * ── 总开关这一次**能不能真的切换**（2026-11-12 task-10 → 2026-11-27 改口径）──
+     * ── 总开关这一次**能不能真的切换**（2026-11-12 task-10）──
      *
      * ## 用户裁决（原话，2026-11-12）
      *
      * > 「可以保留这个开关原本的状态，但是因为退出了扩展账号所以这个开关
      * > 即便是开着也是没有用了，所以整个开关应变为灰色不可点击」
      *
-     * ## ⚠️ 2026-11-27 **后半句被推翻**（ADR 0046 §三）
+     * ## ⚠️ 2026-11-27 23:06 **第三版（定稿）：改回"可点 → 跳「账号」Tab"**
      *
-     * 「保留状态」仍然成立（值不许改）。但「灰掉」不成立了 —— 用户后来的反馈是：
-     * 一个点不动的开关只会被读成"坏了"，而旁边那句红字没人读。
+     * 这一天里它变过三次，**每一次都有明确理由**，轨迹见 ADR 0046 §三：
      *
-     * 现在的行为：**可点 → 不翻转值 → 跳「账号」Tab 并高亮扫码入口**。
-     * 判据仍是本参数（`!proxyUsable`），只是结果从"禁用"变成"换个动作"。
+     * | 时间 | 行为 |
+     * | --- | --- |
+     * | 19:xx 第一版 | 可点 → 跳「账号」Tab |
+     * | 21:xx 第二版 | 改回灰掉（用户复看："一眼看出这个开关现在没用"） |
+     * | **23:06 第三版** | **再次改回可点跳转**，且**推荐流开关同样处理**（两个开关一致） |
+     *
+     * 现行行为：
+     *
+     * - **保留状态**：`checked` 照旧反映用户设的值（不许为了"看起来一致"画成关）
+     * - **可点**：`!proxyUsable` 时点下去**不翻转值、不写存储**，直接跳「账号」页
+     * - **不 disabled、不 dim** —— 它现在是一个**能用的导航入口**，不是死控件
+     * - 那句长红字**仍然不回来**（用户 19:xx 那一轮明确要求删除，至今有效）；
+     *   这一行的 `hint`（说明这个功能做什么）保留
+     *
+     * ⚠️ **`proxyEnabled === null`（读不到状态）仍然 `disabled`**：那是真故障，
+     * 与"没登录"性质不同 —— 跳账号页对它没有任何帮助。
      *
      * ## 判据**不许在本函数里写**
      *
@@ -172,9 +175,9 @@ export function qualityTab(
      *
      * | 取流身份 | 有凭据 | 能用吗 | 开关 |
      * | --- | --- | --- | --- |
-     * | `page` | 无 | **能**（本就不需要扩展参与） | **照常切换** |
+     * | `page` | 无 | **能**（本就不需要扩展参与） | 照常切换 |
      * | `extension` | 有 | 能 | 照常切换 |
-     * | `extension` | 无 | 不能（真的没配） | **可点 → 跳账号页** |
+     * | `extension` | 无 | 不能（真的没配） | **可点 → 跳「账号」Tab** |
      *
      * ⚠️ **`page` 身份下 `hasCredential` 恒为 `false`** —— 只看 `hasCredential`
      * 会把一个**完全可用**的配置误判成"没账号"（这正是 `isStreamingReady()`
@@ -182,13 +185,12 @@ export function qualityTab(
      */
     proxyUsable: boolean;
     /**
-     * ── 「这里做不了，去账号页做」的唯一出口（2026-11-27，ADR 0046）──
+     * ── 「这里做不了，去账号页做」的出口（2026-11-27 23:06，ADR 0046 §三）──
      *
-     * 由编排层实现：切 `tab = 'account'` + 一次性高亮扫码按钮。
-     *
-     * @param reason 为什么送去 —— 决定那边高亮哪个入口（目前只有 `'proxy'`）
+     * 两个使用者：本 Tab 的总开关、显示 Tab 的推荐流开关。**不带参数** ——
+     * 它们去的是同一个地方，不需要"为什么来"的枚举。
      */
-    gotoAccount: (reason: AccountFocusReason) => void;
+    gotoAccount: () => void;
     /**
      * ── 加载时间轴速览的「详情 ›」入口（T5）──
      *
@@ -237,6 +239,20 @@ export function qualityTab(
   const head = el('div', 'pane-head');
   head.appendChild(pill(q.pill, q.tone));
   /**
+   * ## 行内注脚（2026-11-28）
+   *
+   * `lineInline === true` 时（目前只有「还没配置取流账号」），那句解释是
+   * **胶囊的注脚** —— 它回答"「未配置」是什么意思"，跟着胶囊读才通顺。
+   * 另起一行会把同一件事读成两件事，还白占一行高度（用户真机反馈）。
+   *
+   * 位置：pill 之后、BV chip 之前。`head` 是 flex 且**允许换行**
+   * （`.pane-head { flex-wrap: wrap }`），所以窄屏时它自己折到第二行，
+   * 不会把 BV chip 挤出面板。
+   *
+   * ⚠️ 文案两个字都没改，只改位置；别的状态仍走下面那个 `<p class="pane-line">`。
+   */
+  if (q.line && q.lineInline === true) head.appendChild(el('span', 'pane-line-inline', q.line));
+  /**
    * BV 号 chip：胶囊之后、靠右（`margin-left: auto`）。
    *
    * `not-play-page` 时**整块不渲染** —— 与 `unlock: null`、`loading: absent`
@@ -246,7 +262,8 @@ export function qualityTab(
   if (bv !== null) head.appendChild(bv);
   box.appendChild(head);
 
-  if (q.line) box.appendChild(el('p', 'pane-line', q.line));
+  // 行内注脚已经塞进 head 了，这里只处理"独立成行"的其它状态
+  if (q.line && q.lineInline !== true) box.appendChild(el('p', 'pane-line', q.line));
 
   /**
    * ── 加载时间轴速览（T5，2026-11-17）──
@@ -350,29 +367,40 @@ export function qualityTab(
    * ⚠️ `proxyEnabled === null`（读不到 `proxy/status`）时**禁用**，而不是画成"关"。
    * 把"未知"画成"关"，用户会以为功能自己关掉了 —— 与角标开关同一个纪律。
    *
-   * ## 2026-11-27：**只剩一种禁用**（ADR 0046 §三）
+   * ## 2026-11-27 23:06 **第三版（定稿）**
    *
-   * | 情况 | 禁用？ | 点击效果 |
-   * | --- | --- | --- |
-   * | 状态读不到（`proxyEnabled === null`） | ✅ | 不可点（真故障，下方给一句原因） |
-   * | **没有可用账号**（`!proxyUsable`） | ❌ | **不翻转值 → 跳「账号」Tab** |
+   * | 情况 | 禁用？ | 整行淡？ | 点击效果 |
+   * | --- | --- | --- | --- |
+   * | 状态读不到（`proxyEnabled === null`） | ✅ | ❌ | 不可点 + 「状态读取失败，暂时无法切换」 |
+   * | **没有可用账号**（`!proxyUsable`） | ❌ | ❌ | **不翻转值 → 跳「账号」Tab** |
    *
-   * 旧的第二行是「✅ 由 `proxyDisabledReason` 解释」。**推翻理由**：
-   * 用户面对的是一个点不动的控件 + 一句没人读的红字，实测反馈"以为坏了"；
-   * 而"去扫码"本来就是他自己能做的一步 —— 让控件直接把他送过去更短。
+   * ### 为什么"没账号"这一档又变回可点（一天里第三次改）
    *
-   * ⚠️ **"状态读不到"不并进这条路**：它是真故障（读不到 `proxy/status`，
-   * 不是"没登录"）。跳账号页对它是错的，那里没有任何东西能修好它。
+   * 完整轨迹见 ADR 0046 §三。一句话：**两个开关要一致** ——
+   * 推荐流开关在无凭据时本来就没法用，若它可点而总开关灰着，同一个面板里
+   * 两套规则；而"能点 → 去登录"比"灰着 + 不解释"更能让人继续往下走。
+   *
+   * ### 它不算"点了没反应"，也不算"假开关"
+   *
+   * - **有明确的导航结果**：页面真的切到「账号」页，扫码按钮被高亮
+   * - **不翻转值、不写存储**：`navigateInstead` 在 `change` 里当场把 `checked`
+   *   复位（见 `dom.ts`），所以"看起来被开启了"这件事不会发生
+   * - **值的真实生效条件没有放松**：仍由 `isStreamingReady()` 决定要不要装规则
+   *
+   * ### 那句长红字**不回来**
+   *
+   * 「还没有可用的取流账号 —— 到「账号」Tab 扫码登录取流账号后就能打开」
+   * 在 19:xx 那一轮已由用户要求删除，**至今有效**。这一行保留 `hint`
+   * （"只替换取流接口的身份…"）—— 它说明**功能是什么**，不是催登录。
    */
-  const proxyReadFailed = q.proxyEnabled === null;
   /**
-   * 「可点但换个动作」只在**状态读得到**的时候挂。
+   * 「可点但换个动作」只在**状态读得到 + 账号不可用**时挂。
    *
-   * 读不到状态时 `disabled` 已经挡掉了 change 事件，这里传 `undefined`
-   * 是为了让代码本身也说清"此刻没有第二个动作"，而不是靠 disabled 兜。
+   * - 状态读不到 → `disabled` 已经挡掉 change，不需要第二个动作
+   * - 账号可用 → 正常切换，`onToggle` 生效
    */
   const navigateInstead =
-    proxyReadFailed || actions.proxyUsable ? undefined : () => actions.gotoAccount('proxy');
+    q.proxyEnabled === null || actions.proxyUsable ? undefined : () => actions.gotoAccount();
 
   box.appendChild(
     switchRow({
@@ -386,14 +414,14 @@ export function qualityTab(
        * 包括"没账号但原来是开"的那一种：值不变、功能不生效，界面照样说"开"。
        */
       checked: q.proxyEnabled === true,
-      disabled: proxyReadFailed,
+      /** 只剩"状态读不到"这一种禁用（真故障） */
+      disabled: q.proxyEnabled === null,
       /**
-       * ⚠️ **不再传 `dim`**（2026-11-27）。
+       * ⚠️ **不传 `dim`**（2026-11-27 23:06）。
        *
-       * 整行淡原本表示"本质不可用（没账号）"。可现在没账号时开关是**可点**的
-       * —— 按暗一个能点的控件，比不禁用更让人困惑。
-       * 剩下唯一会淡的形态是"状态读不到"，而那只该淡表盘（`disabled` 已给），
-       * 整行暗会读成"这功能坏了"，它其实是会自己恢复的。
+       * 整行淡表示"本质不可用"，而没账号时它现在是**可点**的 ——
+       * 给一个能点的控件按暗，比不禁用更让人困惑。剩下的禁用形态（读不到状态）
+       * 只该淡表盘，因为那种灰会自己恢复。
        */
       ...(navigateInstead === undefined ? {} : { navigateInstead }),
       onToggle: actions.toggleProxy,
@@ -401,16 +429,14 @@ export function qualityTab(
   );
 
   /**
-   * ## 只剩"状态读不到"这一句（ADR 0046）
+   * ## 只剩"状态读不到"这一句
    *
-   * 「还没有可用取流账号 —— 到「账号」Tab 扫码登录取流账号后就能打开」**已删除**：
-   * 它说的那件事已经由开关本身完成（点击直接跳过去）。留着的常驻红字
-   * 只是噪音，而且与"其余功能照常好用"的裁决冲突。
+   * 「状态读取失败，暂时无法切换」**必须保留** —— 那是真故障（读不到
+   * `proxy/status`），与"没登录"性质不同，用户也确实需要知道该重开面板重读。
    *
-   * ⚠️ 「状态读取失败，暂时无法切换」**必须保留** —— 那是真故障，
-   * 与"没登录"性质不同，用户也确实需要知道该重开面板重读。
+   * ⚠️ **不要再加回"没有可用账号"的长红字**：它已由用户裁决删除（ADR 0046 §三）。
    */
-  if (proxyReadFailed) {
+  if (q.proxyEnabled === null) {
     box.appendChild(el('p', 'pane-note', '状态读取失败，暂时无法切换'));
   }
 
@@ -640,8 +666,17 @@ export function displayTab(
      */
     feedAccountEnabled: boolean;
     toggleFeedAccount: (next: boolean) => void;
-    /** 有没有扫码登录过扩展账号 —— 决定推荐流开关能否点 */
+    /** 有没有扫码登录过扩展账号 —— 决定推荐流开关**是切换**还是**跳「账号」Tab** */
     hasCredential: boolean;
+    /**
+     * ── 「这里做不了，去账号页做」的出口（2026-11-27 23:06，ADR 0046 §三）──
+     *
+     * 本 Tab 的推荐流开关在无凭据时调它；画质 Tab 的总开关也调同一件事。
+     *
+     * ⚠️ **不带参数**：两个开关去的是同一个地方（「账号」页），
+     * 不需要"为什么来"的枚举 —— 那种只剩一个取值的枚举是纯噪音。
+     */
+    gotoAccount: () => void;
     /**
      * 角标开关**读失败**（`true` 时禁用态必须说明原因）。
      *
@@ -721,7 +756,9 @@ export function displayTab(
    *
    * ### 已知副作用（用户已明确接受）
    *
-   * 无凭据时这个开关是**灰的且没有原因说明**。用户看过这条取舍并要求删除。
+   * ~~无凭据时这个开关是**灰的且没有原因说明**~~ → **2026-11-27 23:06 取消**：
+   * 无凭据时它**不再灰**，改成"可点 → 跳「账号」Tab"（见下面的 `navigateInstead`）。
+   * 那个副作用是"灰 + 不解释"时代的问题，现在不适用了。
    *
    * 机制细节（首屏藏 / 滚动换 Cookie）在 [ADR 0035] 里给维护者，**不在界面上**。
    */
@@ -754,22 +791,22 @@ export function displayTab(
        */
       checked: actions.hasCredential && actions.feedAccountEnabled,
       /**
-       * 没有托管账号 → 灰掉。
+       * ## 没有托管账号 → **可点，点了跳「账号」Tab**（2026-11-27 23:06 定稿）
        *
-       * ⚠️ **只判 `hasCredential`**，不判任何身份相关的值 ——
-       * 那是"两个功能独立"在代码上的落地（原判据，迁 Tab 时原样保留）。
+       * 判据**一个字没改**（仍是 `!hasCredential`，不掺任何身份相关值 ——
+       * 那是"两个功能独立"在代码上的落地），改的只是"没有前置条件时给什么动作"：
+       *
+       * | 旧 | 现在 |
+       * | --- | --- |
+       * | `disabled` + `dim`，且没有原因说明 | **不禁用、不淡**，点击**不翻转值**、跳「账号」Tab |
+       *
+       * ⚠️ **不许顺手把 `disabled` / `dim` 加回来**：用户明确要求"两个开关都可点"。
+       * ⚠️ **`checked` 的与逻辑不许动**：它渲染的是**生效状态**，无凭据时恒 `false`
+       * （2026-11-12 修过真机 bug：旧写法渲染成"开 + 灰"，陈述了一件没发生的事）。
+       * 现在"可点"与"值是关"同时成立，这不矛盾 —— 值说的是"生效了吗"，
+       * 可点说的是"点一下能去哪"。
        */
-      disabled: !actions.hasCredential,
-      /**
-       * `dim` = **本质不可用**（依赖不满足），不是"此刻不可操作"。
-       *
-       * 没有托管账号是**根本缺条件**：用户做什么都不会让它变得可点，
-       * 所以整行（含标签）一起淡，与净化子项「保留活动横幅」同一个观感。
-       * 只表盘淡（`disabled` 单独）是留给"读取中 / 读失败"的 —— 那种灰会自己恢复。
-       *
-       * 用户原话：没登录扩展账号时这里"灰得不明显"（2026-11-17）。
-       */
-      dim: !actions.hasCredential,
+      navigateInstead: actions.hasCredential ? undefined : () => actions.gotoAccount(),
       onToggle: actions.toggleFeedAccount,
     }),
   );
@@ -1007,9 +1044,6 @@ export interface AccountActions {
  * @param now   当前时刻（算到期日）
  * @param pageKind 页面类型（决定主账号占位文案）
  * @param actions 见 `AccountActions`
- * @param focus 一次性高亮目标（2026-11-27，ADR 0046）。`'login'` = 用户是被
- *   「自动接管取流」那个开关送过来的（见 `PanelController` 的 `gotoAccount`）。
- *   **不是状态**，只决定这一次渲染把视觉重点放哪。
  */
 export function accountTab(
   a: AccountView,
@@ -1023,115 +1057,46 @@ export function accountTab(
   /**
    * 播放账号摘要（`null` = 没配置或读不出资料）。
    *
-   * ⚠️ 提到函数开头（2026-11-27）：未登录引导卡与「主账号无需配置」那行小字
-   * 都要**排在 A 卡之前**（ADR 0046 §五 的结构：引导卡 → 小字 → 账号卡），
-   * 而它们都需要它。下面 B 卡那段**原样使用同一个别名** —— 不是第二份判据。
+   * ⚠️ 提到函数开头：下面「主账号无需配置」那行小字要用它，
+   * 而它排在 A 卡之前。B 卡那段**原样使用同一个别名** —— 不是第二份判据。
    */
   const pb = a.playback;
 
   /**
-   * ## 未登录账号页的排版（2026-11-27，ADR 0046 §五）
+   * ## ❌ 这里曾有「尚未登录扩展账号」引导卡（`.acct-intro`，2026-11-27 23:14 删除）
    *
-   * ### 触发条件（**严格三态**，不许简化成 `!hasCredential`）
+   * 它 2026-11-27 白天做的，内容是一张卡：标题「尚未登录扩展账号」+ 一句
+   * "不登录也能…登录后可解锁更高画质" + 两个按钮（扫码 / 改用浏览器账号）。
    *
-   * | 条件 | 为什么必须 |
+   * **用户看过真机截图后要求整块删掉**：那张卡把"未登录"当成一件需要被解释的事，
+   * 而他的判断是——账号页本来就只有一个动作（扫码），卡片只是把按钮又包了一层。
+   *
+   * 删掉之后**没有丢功能**：
+   *
+   * | 原来靠引导卡承担的 | 现在由谁承担 |
    * | --- | --- |
-   * | `!streamingReady` | 判据走 `isStreamingReady()`。**自己写 `!hasCredential` 会在 `page` 身份下误报**（那身份本来就不需要凭据） |
-   * | `streamingIdentity !== 'page'` | `page` 是**正常配置**（用户主动选的），不显示引导卡 |
-   * | `!a.unknown` | 读失败时"有没有账号"根本不知道 —— 那时给按钮等于劝用户白扫一次 |
+   * | 「扫码登录取流账号」入口 | 动作区的 `loginBtn`（未登录时**实心主操作** `acct-btn accent`） |
+   * | 「改用浏览器账号取流」入口 | **有意去掉** —— 它是高级选项，已有一处入口（B 卡下方的切换行，配过号后才出现） |
+   * | "不登录也有功能可用"的解释 | 删掉。用户不想在这里读说明 |
    *
-   * ### 为什么它取代了那句「还没有配置取流账号」
-   *
-   * 那句话只说"你没有"，不说"那你现在还能干什么"。而新裁决是
-   * **不登录也是正常用法** —— 用户需要知道的是"我没损失什么，以及登录能多什么"。
-   * 引导卡按 [归因 → 后果 → 动作] 说全：状态（尚未登录）、
-   * 不登录仍然有的（画质信息 / 角标 / 净化）、登录后多的（更高画质）、
-   * 两个可点的动作。
-   *
-   * ⚠️ **`streamingIdentity` 的计算口径与下面 `streamingReady` 保持一致**：
-   * 本地镜像优先，`null`（还没读到）时走保守判据 —— 与 popup 的
-   * "缺参数不改口"同一纪律。
+   * ⚠️ 随之删除的还有 `showIntro` 判据与 `sidebar.ts` 的 `.acct-intro*` 三条 CSS；
+   * `.acct-btn.primary` 因此没有任何使用者，收敛回只剩 `.accent`（ADR 0046 §五）。
    */
-  const streamingIdentity = actions.streamingIdentity ?? null;
+
   /**
-   * ⚠️ `streamingIdentity === null`（还没读出来）时**走保守判据**（有资料或有密文
-   * 就算"配过了"）—— 与 popup 的"缺参数不改口"同一纪律：不知道就别替他下结论。
+   * ## 「被送过来」时的一句说明（2026-11-27 23:06）
+   *
+   * 两个开关（画质 Tab 的「自动接管取流」/ 显示 Tab 的「首页推荐流」）
+   * 在没有前置条件时都会把用户送到这里。用户需要一个**"为什么我到了这页"**的答案。
+   *
+   * ⚠️ **一句通用文案，不按来源分两条**：两个开关说的是同一件事
+   * （"扫码登录后那个开关就能用了"），分两条只会制造两套术语。
+   *
+   * ⚠️ 它是**动作残留不是状态**：`accountFocus` 在 `showTab()` 里切走即复位，
+   * 所以用户自己点进「账号」时看不到它。
    */
-  const streamingReady =
-    streamingIdentity === null
-      ? a.playback !== null || a.hasCredential
-      : isStreamingReady(streamingIdentity, a.hasCredential);
-  const showIntro = !streamingReady && streamingIdentity !== 'page' && !a.unknown;
-
-  if (showIntro) {
-    const intro = el('div', 'acct-intro');
-    intro.appendChild(el('p', 'acct-intro-title', '尚未登录扩展账号'));
-    intro.appendChild(
-      el(
-        'p',
-        'acct-intro-text',
-        '不登录也能查看画质信息、使用页内角标与净化；登录后可解锁更高画质',
-      ),
-    );
-
-    /**
-     * 按钮**等宽两列**（复用 `.acct-actions`，不新造一套并排规则）。
-     *
-     * ## 宽度基准取 **272**，不是 295（2026-11-27 校正）
-     *
-     * `.sheet` 是 `width: 300px; padding: 12px 14px` → 内容区 **272**
-     * （`sidebar.ts` 的 `.sheet` 与 `.acct-actions` 两处注释都是这个数）。
-     * 第一版这里写的是"295（311 − 16）"—— 那个 311 是 `.acct-pill-row` 那条
-     * **2026-11-11 的真机实测记录**（另一处上下文），不能拿来当本卡的基准：
-     * 错基准会让下一个人重算时得出相反结论。
-     *
-     * 逐层算下来：
-     *
-     * | 层 | 宽 |
-     * | --- | --- |
-     * | 面板内容区 | 272 |
-     * | 卡内左右内边距 10×2 | → 按钮区 **252** |
-     * | 等宽两格 + gap 6 | 各 **123** |
-     * | `.acct-btn` 左右 padding 6×2 | 每格文案可用 **≈111** |
-     *
-     * 最长文案 9 字（11px ≈ 99）→ 余量约 12px。**够用，但不许再加字**：
-     * 加字会先挤断账号昵称（`tabs.ts` 的 `.acct-pill-row` 段记过 154.3 → 229 那次），
-     * 而不是挤断这里。
-     */
-    const row = el('div', 'acct-actions');
-    const loginIntroBtn = el('button', 'acct-btn primary', '扫码登录取流账号');
-    loginIntroBtn.type = 'button';
-    loginIntroBtn.addEventListener('click', (ev) => {
-      ev.stopPropagation();
-      ev.preventDefault();
-      actions.login();
-    });
-    row.appendChild(loginIntroBtn);
-
-    const pageBtn = el('button', 'acct-btn ghost', '改用浏览器账号取流');
-    pageBtn.type = 'button';
-    pageBtn.addEventListener('click', (ev) => {
-      ev.stopPropagation();
-      ev.preventDefault();
-      actions.toggleStreamingIdentity('page');
-    });
-    row.appendChild(pageBtn);
-
-    intro.appendChild(row);
-    box.appendChild(intro);
-
-    /**
-     * ## 一次性说明（只在被 `gotoAccount()` 送过来时出现）
-     *
-     * 用户是从画质 Tab 的开关点过来的，需要一个**为什么我到这里来了**的答案。
-     * 它挂在引导卡下面（不是页面最顶），因为它解释的是"这张卡为什么在这"。
-     *
-     * ⚠️ 措辞与开关那边的动作是同一句话的两半：开关说"自动接管取流"，
-     * 这里说"扫码登录后即可开启自动接管取流"。**不要**改成"请先登录"那种命令式。
-     */
-    if (focus === 'login') {
-      box.appendChild(el('p', 'pane-note', '扫码登录后即可开启自动接管取流'));
-    }
+  if (focus === 'login') {
+    box.appendChild(el('p', 'pane-note', '扫码登录取流账号后即可开启'));
   }
 
   /**
@@ -1387,23 +1352,27 @@ export function accountTab(
       const button = el('button', `acct-identity-btn${known ? '' : ' unknown'}`);
 
       /**
-       * ## 为什么不再显示「取流：扩展账号」这行字（2026-11-16）
+       * ## 2026-11-27 23:10：**从"孤零零的 ⇄ 图标"改成有名字的动作行**
        *
-       * 用户原话：「取流：扩展账号这几个字可以删了」。
+       * 用户给了一张登录后的账号页截图：卡片下方一个蓝色的 ⇄ 离卡片很远、
+       * 没有任何文字，读不出那是"切换账号"。
        *
-       * 那行字当时有三个问题，都不是"再多写几个字能解决"的：
-       *   1. 与 B 卡里的「仅取流」重复 —— 同一件事说两遍
-       *   2. 在「已停用」状态下照样显示，读起来自相矛盾：
-       *      面板说停用了，这行却说用扩展账号取流（它显示的是**设置值**，
-       *      不是**当前生效值**）
-       *   3. 它真正承载的信息只有"点我能切"，那是图标该干的活
+       * 现在可见文字是 **「切换取流账号」**（6 字 ≈ 66px + 图标 12 + gap 4 = 82px，
+       * 右对齐在 272 内绰绰有余），整行是一个 `.acct-identity-btn`（命中区 ≥24px）。
        *
-       * 现在只留一个 12px 的双向箭头，命中区 24px（`.acct-identity-btn`）。
-       * 当前用谁取流、点了会变成谁，全放 `title` / `aria-label` 里 ——
-       * 想知道的用户悬停或读屏都能拿到，不想看的用户不必每眼都扫一遍。
+       * ### 为什么原来只有图标（那段理由仍然成立，只是被推翻了）
+       *
+       * 2026-11-16 用户说「取流：扩展账号这几个字可以删了」，于是把语义全塞进
+       * `title` / `aria-label`。**那次删的是错的字**（与 B 卡「仅取流」重复的
+       * 身份陈述），但删完之后连"这是什么动作"也没了。
+       *
+       * 所以现在的口径是：**可见文字只说动作**（「切换取流账号」），
+       * **完整语义仍在 `title` / `aria-label`**（当前用谁、点了变成谁）——
+       * 读屏与悬停拿到的信息一个字没少。
        */
       button.type = 'button';
       button.appendChild(iconSwap(12));
+      button.appendChild(el('span', 'acct-identity-text', '切换取流账号'));
 
       if (known) {
         /**
@@ -1565,13 +1534,45 @@ export function accountTab(
   const actionsRow = el('div', 'acct-actions');
 
   /**
-   * **重新登录**。
+   * **重新登录 / 扫码登录取流账号**。
    *
    * 已配置时是"换一个号"，未配置时它就是登录入口 —— 两种情况同一个动作。
    * 所以文案按状态变，行为不变。
+   *
+   * ## ⚠️ 未登录时它是**实心主操作**（2026-11-27 23:14）
+   *
+   * `acct-btn accent`（实心蓝 + 600 字重）+ 一个 14px 扫码图标。
+   *
+   * 理由：引导卡删掉之后，**它是这个页面上唯一的下一步**。用户 23:07 的反馈是
+   * 上一版那个 `ghost`（无边框 + muted 文字 + 11px）"看起来不像一个真的可点击控件"，
+   * 读起来像一段带框的灰字。主操作不该长成那样。
+   *
+   * ⚠️ **已配置时保持 `ghost`**：那时"重新登录"只是换号，不是主任务；
+   * `accent` 留给真正需要用户立即做的那一件事。
+   *
+   * ⚠️ 图标只挂在**未登录**那一态：已配置态的「重新登录」不是"扫码"语义
+   * （它走同一个登录流程，但用户的心智是"换号"），给扫码图标会误导。
    */
-  const loginBtn = el('button', 'acct-btn ghost', pb ? '重新登录' : '扫码登录取流账号');
+  const loginBtn = el(
+    'button',
+    pb ? 'acct-btn ghost' : 'acct-btn accent',
+    pb ? '重新登录' : '扫码登录取流账号',
+  );
   loginBtn.type = 'button';
+  if (!pb) {
+    /**
+     * ⚠️ 图标要插在**文字前面**，而 `el()` 的第 3 个参数已经把文字塞进去了 ——
+     * 所以这里重排：先 `textContent = ''`，再 append 图标 + 文字。
+     *
+     * 用 `prepend()` 也行，但显式重排更清楚"文本是唯一真相、图标只是装饰"。
+     */
+    const label = '扫码登录取流账号';
+    loginBtn.textContent = '';
+    loginBtn.appendChild(iconScan(14));
+    loginBtn.appendChild(el('span', undefined, label));
+    /** 读屏靠 aria-label 拿完整意思（图标 aria-hidden，textContent 也能读，但显式更稳） */
+    loginBtn.setAttribute('aria-label', label);
+  }
   loginBtn.addEventListener('click', (ev) => {
     ev.stopPropagation();
     ev.preventDefault();

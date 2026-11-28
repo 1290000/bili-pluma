@@ -44,6 +44,8 @@ function acts(overrides: Record<string, unknown> = {}) {
     feedAccountEnabled: false,
     toggleFeedAccount: () => undefined,
     hasCredential: false,
+    /** 2026-11-27 23:06：无凭据时推荐流开关"可点 → 跳账号页"。本组只查文案 */
+    gotoAccount: () => undefined,
     badgeReadFailed: false,
     ...overrides,
   };
@@ -176,9 +178,17 @@ describe('★ 诊断入口**已搬走**（2026-11-21 入口重排 C-2）', () =>
 });
 
 describe('★★ task-5 的判据**一个字都没回退**', () => {
-  it('★★★ 无凭据 → 开关仍然**灰掉**（disabled 判据不变）', () => {
+  /**
+   * ⚠️ 2026-11-27 23:06：无凭据时这个开关**不再灰掉**，改成"可点 → 跳「账号」Tab"
+   * （ADR 0046 §三）。判据（`!hasCredential`）没变，变的是"做不了的时候给什么"。
+   *
+   * 本文件的主语是"删掉的文案"，这条顺手守住"可点"这件事 ——
+   * 它**不是**在说文案，所以只断言 `disabled === false`。
+   * 跳转行为的端到端用例在 `panel/proxy-usable-wiring.test.ts`。
+   */
+  it('★★ 无凭据 → 开关**可点**（不是灰掉，点了去账号页）', () => {
     const row = feedRow(displayTab(null, acts({ hasCredential: false })));
-    expect(row?.querySelector('input')?.disabled).toBe(true);
+    expect(row?.querySelector('input')?.disabled).toBe(false);
   });
 
   it('★★★ 无凭据 + 开关原为开 → 仍然渲染成**关**（task-5 的生效状态逻辑）', () => {

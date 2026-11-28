@@ -636,11 +636,25 @@ export async function rebuildRulesIfEnabled(): Promise<{ rebuilt: number; cleare
   // 开关是开的 → 需要 Cookie 重建
   const credential = await readPersistedCredential().catch(() => null);
   if (!credential) {
-    // 配置丢了但开关还开着 —— 关掉，避免不一致
+    // 配置丢了但开关还开着 —— 关掉，避免"开着却没规则"的不一致
     await chrome.storage.local.set({ [ENABLED_KEY]: false });
-    void diag('dnr/rebuild', `开关开但无凭据 → 关开关 path10000 cleared=${cleared} rebuilt=0`, {
-      level: 'W',
-    });
+    /**
+     * ## ⚠️ 2026-11-28：`W` → `I`
+     *
+     * 真机反馈：用户在**未登录扩展账号**的状态下打开过总开关，这条每次重建都打一次，
+     * 诊断页就常驻「2 条警告」—— 而他没有任何可执行的动作。
+     *
+     * 没登录是**合法形态**（双账号已降级为「功能之一」，见 ADR 0046），
+     * 这种自愈属预期，不该以 warning 呈现。**行为不变**（仍关掉开关以避免
+     * "开着但没规则"的不一致），只降日志等级。
+     */
+    void diag(
+      'dnr/rebuild',
+      `开关开但无凭据 → 关开关（未配置取流账号，属预期） path10000 cleared=${cleared} rebuilt=0`,
+      {
+        level: 'I',
+      },
+    );
     return { rebuilt: 0, cleared };
   }
 

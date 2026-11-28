@@ -128,15 +128,16 @@ const CONTRACT: Record<string, readonly string[]> = {
     'acct-btn',
     'acct-result',
     /**
-     * 2026-11-27（ADR 0046 §五）：未登录引导卡。
-     *
-     * 它取代了原来那句「还没有配置取流账号」 —— 三个类都是当轮新加的，
-     * 登记在这里让"改 DOM 漏 CSS"或"改 CSS 漏 DOM"在 CI 当场红。
-     * 卡内按钮**没有新类**：复用 `.acct-actions` / `.acct-btn`（等宽两列已有规则）。
+     * 2026-11-27 23:10：切换取流账号那行现在**有文字**（不再是一个孤儿图标），
+     * 文字用独立的 `span.acct-identity-text` 包着 —— 它与图标分开排版、
+     * hover 时整体变色。登记在此让"改 DOM 漏 CSS"当场红。
      */
-    'acct-intro',
-    'acct-intro-title',
-    'acct-intro-text',
+    'acct-identity-text',
+    /**
+     * ⚠️ `acct-intro` / `acct-intro-title` / `acct-intro-text` **已随引导卡删除**
+     * （2026-11-27 23:14，用户要求整块删掉）。不要为了"以后可能要用"再加回来：
+     * 这三个类名现在在 DOM 与 CSS 里都不存在，加回来会立刻被反向断言抓住。
+     */
   ],
   关于: [
     'about-meta',
@@ -291,14 +292,10 @@ const COMPOUND = [
   '.row.dim',
   '.acct-btn.accent',
   /**
-   * 2026-11-27（ADR 0046 §五）：未登录引导卡的主按钮。
-   *
-   * 它与 `.acct-btn.accent` **共用一条规则**（两个选择器、一份声明）：
-   * 一个是历史名（关于 Tab 的「立即更新」），一个是语义名（账号 Tab 的扫码）。
-   * 登记在这里是为了让"把两个选择器拆开、只改其中一个"当场红 ——
-   * 那会让两个 Tab 的主按钮长得不一样。
+   * ⚠️ `.acct-btn.primary` **已删除**（2026-11-27 23:14）—— 引导卡删掉后它没有任何
+   * 使用者，收敛回只剩 `.accent`。不要加回来：一个没人用的主按钮名会让
+   * 下一次改版以为它还在某处生效。
    */
-  '.acct-btn.primary',
   '.acct-btn.danger',
   /**
    * 2026-11-20（UI 审计）：次要按钮的视觉降级。

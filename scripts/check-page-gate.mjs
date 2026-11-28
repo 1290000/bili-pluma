@@ -181,12 +181,19 @@ const NON_PLAY_PAGE_ENTRIES = [
    * 视觉清理入口（ADR 0031 决定二：边界按**能力**划，不按站点划）。
    *
    * 它注入 `www.bilibili.com` 全站，**但不是"第二个播放页入口"**：
-   * 不做取流、不调 `parsePlayPage()`、不碰播放器节点，
-   * 内部按 URL 分支只对首页 / 视频页动作。
+   * 不做取流、不碰播放器内核节点，内部按 URL 分支决定动作。
    *
    * ⚠️ 它**会**注入视频页（为了清广告），这是 ADR 0031 明确批准的。
    * 下面规则 2c 的反向断言仍要求它**不准含 `bangumi/play/*`** ——
-   * 番剧页不在视觉清理范围内，多注入一类页面就是无谓扩大暴露面。
+   * `matches` 保持全站一条即可，路径分支在运行时收窄；多写一项域/模式
+   * 就是无谓的注入面扩大（本规则的判据是 `matches`，与运行时分支无关）。
+   *
+   * ⚠️ **2026-11-28 变更（ADR 0047）**：它现在**运行时也认番剧页**，
+   * 但只做一件事 —— 注入一条 CSS 藏掉「本片是大会员专享内容」提示条
+   * （`pgc-pay-tip-css.ts`），**不跑** `ensureAdStyle` / `applyAdClean` /
+   * `installAdObserver`。上面那句"不调 `parsePlayPage()`"已作废：
+   * 识别 pgc 必须走它（那是"哪一类播放页"的唯一真相源）。
+   * 判据仍然是**能力**而非站点：多出来的能力只有一条 CSS，不碰取流、不扫 DOM。
    */
   {
     file: 'entrypoints/content-home.content.ts',
@@ -213,13 +220,19 @@ const NON_PLAY_PAGE_ENTRIES = [
    */
   {
     file: 'entrypoints/content-panel.content.ts',
-    requires: ['*://www.bilibili.com/*', '*://live.bilibili.com/*', '*://search.bilibili.com/*'],
+    requires: [
+      '*://www.bilibili.com/*',
+      '*://live.bilibili.com/*',
+      '*://search.bilibili.com/*',
+      '*://space.bilibili.com/*',
+    ],
     onlyMatch: false,
     why:
-      '面板要在首页 / 视频页 / 直播页 / 搜索页都能唤起（ADR 0033 决定二），三个域缺一不可：' +
+      '面板要在首页 / 视频页 / 直播页 / 搜索页 / UP 主空间都能唤起（ADR 0033 决定二、ADR 0048），四个域缺一不可：' +
       '缺 www → 首页和视频页没有面板；缺 live → 直播页没有面板；' +
-      '缺 search → 搜索页（search.bilibili.com 独立子域）没有面板入口。' +
-      '三种情况都是**构建不报错、单测不覆盖**的静默失效 —— 只有这条断言会发现',
+      '缺 search → 搜索页（search.bilibili.com 独立子域）没有面板入口；' +
+      '缺 space → UP 主主页 / 动态 / 投稿 / 合集（space.bilibili.com 独立子域）没有面板入口。' +
+      '四种情况都是**构建不报错、单测不覆盖**的静默失效 —— 只有这条断言会发现',
   },
   /**
    * ## ✅ 首页推荐流**顺序重排**入口（2026-11-11 重建）

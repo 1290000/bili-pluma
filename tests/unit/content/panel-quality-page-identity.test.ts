@@ -139,7 +139,7 @@ describe('Bug B：page 模式下画质 Tab 不许说「已接管」', () => {
       accountKnown: true,
       pageStateKind: 'not-ready',
     });
-    expect(model.quality.pill).toBe('已停用');
+    expect(model.quality.pill).toBe('未接管');
   });
 
   it('对照组：extension 身份 → 仍然是「已接管」（该说的要说）', () => {

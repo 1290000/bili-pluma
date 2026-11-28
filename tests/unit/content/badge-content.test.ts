@@ -6,6 +6,7 @@ import {
   heightLabel,
   hevcBitDepth,
   hevcHdrLevel,
+  tierLabelAtHeight,
   type BadgeInput,
 } from '../../../src/content/isolated/badge-content';
 
@@ -610,5 +611,92 @@ describe('「已接管」乱跳：穷举所有可能路径（第三轮修复）'
     // buildBadge 用的是入参 lastKnownHeight，只在 h=0 时才用它
     // 这里 h=1080 > 0，所以直接用 1080
     expect(r.label).toBe('1080P');
+  });
+});
+
+/**
+ * ## 角标按**档位**报，不按像素高度猜（2026-11-28）
+ *
+ * 真机现场（`pluma-log-20261128-010600.json`）：1920×886 宽银幕裁切视频，
+ * 像素高度 886 ✈ `heightLabel(886)` → **720P**，而档位是 `id=80` → **1080P**。
+ *
+ * 判据：在本次 playurl 的轨里取 `h === 播放高度` 的那些轨，
+ * 再取其中**最小 id**（= 该高度上的基础档，不夸大）。
+ */
+describe('★★★ 角标档位：`tierLabelAtHeight` + `buildBadge`', () => {
+  it('★★★ 886p 裁切视频 → 「1080P」（旧实现是 720P）', () => {
+    /**
+     * 反例：把 label 改回 `heightLabel(input.playingHeight)` → 本条必红。
+     */
+    const tracks = [
+      { id: 80, h: 886 },
+      { id: 80, h: 886 },
+      { id: 80, h: 886 },
+    ];
+    expect(tierLabelAtHeight(tracks, 886)).toBe('1080P');
+
+    const badge = buildBadge({ ...base, proxying: false, playingHeight: 886, videoTracks: tracks });
+    expect(badge.label).toBe('1080P');
+  });
+
+  it('★★ 590 → `id=64` → 「720P」', () => {
+    expect(tierLabelAtHeight([{ id: 64, h: 590 }], 590)).toBe('720P');
+    expect(
+      buildBadge({
+        ...base,
+        proxying: false,
+        playingHeight: 590,
+        videoTracks: [{ id: 64, h: 590 }],
+      }).label,
+    ).toBe('720P');
+  });
+
+  it('★★★ 同高度 {125,112,80} → 取最小 id 80 → 「1080P」（**不报 HDR / 1080P+**）', () => {
+    /**
+     * `<video>` 无法证明它在放哪一条轨（同一高度下三条轨像素完全一样）。
+     * 取最大 id 会把 SDR 说成 HDR —— **那是夸大**。
+     *
+     * 反例：把"取最小 id"改成"取最大 id" → 本条必红（得到 `'HDR'`）。
+     */
+    const tracks = [
+      { id: 125, h: 1080 },
+      { id: 112, h: 1080 },
+      { id: 80, h: 1080 },
+    ];
+    expect(tierLabelAtHeight(tracks, 1080)).toBe('1080P');
+  });
+
+  it('★★ 没有轨（活动页 / 还没收到 playurl）→ 如实报像素高度「686P」', () => {
+    /**
+     * **不许瞎归档**：没有 id 就只能说像素。
+     */
+    expect(tierLabelAtHeight([], 686)).toBe('686P');
+    expect(
+      buildBadge({ ...base, proxying: false, playingHeight: 686, videoTracks: [] }).label,
+    ).toBe('686P');
+  });
+
+  it('★★ `playingHeight=0` 且无 `lastKnownHeight` → `visible:false`（既有判据不受影响）', () => {
+    /**
+     * 角标的"**有没有东西可说**"判据不能被本次改动带偏。
+     * 带上 tracks 也一样 —— tracks 不能凭空让它显示。
+     */
+    const badge = buildBadge({
+      ...base,
+      proxying: false,
+      playingHeight: 0,
+      videoTracks: [{ id: 80, h: 886 }],
+    });
+    expect(badge.visible).toBe(false);
+    expect(badge.label).toBe('');
+  });
+
+  it('★ 表外 id → 退回像素高度（时间 id 不能编名字）', () => {
+    expect(tierLabelAtHeight([{ id: 99999, h: 886 }], 886)).toBe('720P');
+  });
+
+  it('★ 只匹配**同高度**的轨：拿 1080 的 id 去说 886 是错的', () => {
+    // 高度不一致时宁可退回像素，也不能拿别的档位往上套
+    expect(tierLabelAtHeight([{ id: 80, h: 1080 }], 886)).toBe('720P');
   });
 });

@@ -12,7 +12,6 @@
 > **引用时请写"根 `README.md`"或 `docs/README.md`**，只写 `README.md` 会有歧义。
 
 ---
-
 ## 先读这三份（约 30 分钟，读完就能开工）
 
 > **不要从 01 开始按顺序读。** 四份主文档 + 30 个 ADR + 10 篇 guides 合计一万多行，
@@ -109,7 +108,9 @@
 | [0043](./decisions/0043-diagnostics-redesign-and-log-export-v2.md) | **诊断页改为概览卡 + 分组 + 二级日志页，导出升级 v2**：三态 fail-closed、日志 500 条按实例分 key 合并、schema=2 白名单导出与统一时间线；写入点扩充与 PII 脱敏一并收口；明确不处理页面侧 `postMessage('*')` 既有暴露面 |
 | [0044](./decisions/0044-pgc-early-not-truncated-filter.md) | **PGC 换集「未截断」出口补上 PCDN 过滤（条件重建）**：该出口此前结构性漏过滤（真机 8/8 次 `闸门=通 过滤=没跑`）。只补 `filterDashOf()` 是死代码（`vi` 是 `JSON.parse(t)` 的副本，返回 `null` 时调用方用原文），所以**真改了候选才重序列化**，`changed === false` 时输出与输入逐字节相同。不新增授权，补的是 ADR 0038「生效点」表缺的一行 |
 | [0045](./decisions/0045-diagnostic-overview-pgc-accounting.md) | **诊断概览在番剧页的两个假信号**：① 主账号基线在 `pgc`/`festival` 上「拿不到」是**整类**结构性现象（`absent` / `unparsable` / `client-written` 三种，后两种由 2026-11-27 真机 `ss:28747` 修正），此前只认活动页 `absent`，番剧页凭空多「异常」（ADR 0024 明文「不做」）；② 净化格观测的其实是**没启动的功能** —— `content-home.content.ts:93` 的 `kind === 'other'` 早退让 `applyAdClean()` / `installAdObserver()` 都没跑，`candidates: 0` 不是「本页没广告位」。中性行改标 `informational`，否则它会以「未知」形式换个位置出现。不新增授权，`adCleanBucket()` 一字未改 |
-| [0046](./decisions/0046-guest-mode-quality-card-and-badge.md) | **不登录扩展账号时照样能用（推翻 2026-10-29「开关关着不显示画质对比区」）**：① 画质卡常驻，`describeUnlock()` 的 `proxyEnabled` 扩成三态 —— 关着说「未接管」、读不到说「状态未知」，徽章报本页真实档位（PGC 过滤照旧），锚点「浏览器当前账号提供」（活动页无数据时「本页画质未知」），未接管态**绝不出现**「已解锁 / 已取得」；② 删掉三句常驻红字，「自动接管取流」开关在没有账号时**可点、值不翻转、跳「账号」Tab**（真故障「状态读取失败」仍禁用 + 说明）；③ 角标从「接管标记」改成「本页画质指示器」—— 没接管也画（只要确实观测到高度），圆点转中性色、详情前缀「未接管 · 」；④ 未登录账号页给引导卡（`page` 身份与 `unknown` 都不渲染）。不新增授权，不碰取流 / DNR / 白名单 |
+| [0046](./decisions/0046-guest-mode-quality-card-and-badge.md) | **不登录扩展账号时照样能用（推翻 2026-10-29「开关关着不显示画质对比区」）**：① 画质卡常驻，`describeUnlock()` 的 `proxyEnabled` 扩成三态 —— 关着说「未接管」、读不到说「状态未知」，徽章报**事实档位**（单一值，走 `pageTierLabel()`，不套 PGC 过滤），锚点「浏览器当前账号提供」（活动页无数据时「本页画质未知」），未接管态**绝不出现**「已解锁 / 已取得」；② 删掉三句常驻红字；**「自动接管取流」与「首页推荐流使用取流账号」在缺前置条件时都可点 → 不翻转值、跳「账号」Tab**（同日改过三次，轨迹见 §三 3.1；状态读不到仍禁用）；③ 角标从「接管标记」改成「本页画质指示器」，未接管也画、圆点转中性色、详情前缀「未接管 · 」；④ 未登录账号页**只剩实心扫码按钮 + 小字 + A 卡**（引导卡已删），按钮改版到 30px 高 / 有底色 / 有焦点环 / 带扫码图标，B 卡下方是「⇄ 切换取流账号」动作行；⑤ 状态胶囊「已停用」改名「未接管」，`page` 身份那句副文案删除。不新增授权，不碰取流 / DNR / 白名单 |
+| [0047](./decisions/0047-pgc-pay-tip-overlay-hidden.md) | **番剧 / 国创页藏掉「本片是大会员专享内容」提示条**（用户 2026-11-28「根治遮挡」）：只注入**一条** CSS（`.bpx-player-toast-item:has([class*="PromptBar_container"])`，用 CSS Modules 组件名前缀通配，避免 hash 随发版变），闸门只认 `pgc`（走 `parsePlayPage()`，不写番剧正则），随「删除广告」总开关注入/移除、幂等、关掉即摘。**明确的作用面扩大**（ADR 0045 §五 此前列为「不做」）：不扫 DOM、不装 MutationObserver、不跑整套净化；失效是**静默**的（前缀变了规则不生效），复测探针写在 ADR §四 |
+| [0048](./decisions/0048-panel-entry-on-space-subdomain.md) | **面板入口扩到 `space.bilibili.com`**（UP 主主页 / 动态 / 投稿 / 合集左侧贴边条不出现）：根因是 `content-panel.content.ts` 的 `matches` 只登记了 www / live / search 三个域，而 `space` 是独立子域 → **Chrome 根本不注入**（构建不报错、单测也不红）。加第四个域，并把 `check-page-gate.mjs` 规则 2c 的 `requires` 同步扩为四项（含"缺 space → 四类页面没有面板入口"）。只注入面板：不跑净化、不碰取流、不发请求、不扫 DOM；动态 / 投稿是前端路由，首次注入后常驻 |
 
 > ⚠️ **这张表必须与实际 `docs/decisions/` 对账** —— 2026-10-30 发现它漏了 0029/0030
 > （新增 ADR 时忘了登记）。现在由 `check-adr-index` 自动断言，漏登记会红。

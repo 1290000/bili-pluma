@@ -17,7 +17,7 @@
  */
 
 import type { Capability, PageTracksView } from '@shared/types/playinfo';
-import { QUALITY_NAMES, heightLabel, qualityLabels } from '@shared/utils/quality';
+import { QUALITY_NAMES, heightLabel, pageTierLabel, qualityLabels } from '@shared/utils/quality';
 
 /** 徽章上限。规范 §2.3：最多 6 个，超出收成 `+N`，不横向滚动 */
 export const MAX_BADGES = 6;
@@ -390,21 +390,66 @@ export const GUEST_NO_DATA_ANCHOR = '本页画质未知';
  * 调用点**不许**另写"开关关着就不画"或"没登录就说未配置"之类的判据 ——
  * 那正是 2026-11-12 那批「界面自相矛盾」缺陷的成因（一处判据两处实现）。
  *
- * ## 徽章照实报，但 PGC 过滤**同样适用**
+ * ## 报的是**事实档位**，所以既不过滤、也不挂价值徽章（2026-11-28 修正）
  *
  * 未接管时徽章来自**页面自己那次 playurl**（没有任何东西被替换）。
- * 番剧页仍然要滤掉试看就能看的档位：那个判据描述的是"这条流有没有额外价值"，
- * 与"谁在取流"无关（见 `PGC_HIDDEN_BADGES`）。
+ *
+ * - **不再用 `unlockedBadges()`**：那是"额外拿到了什么"的价值列表，
+ *   而这张卡要回答"这一页现在是哪一档"（真机 886p 被它说成 720P 的根因）
+ * - **不再套 `PGC_HIDDEN_BADGES`**：那条过滤的理由是"番剧试看本来就能看 1080P，
+ *   标出来是废话"—— 那是**价值判断**，只对能力/价值成立；在一张标题叫「未接管」、
+ *   锚点写「浏览器当前账号提供」的事实卡上把真实档位滤掉，用户就不知道自己在看什么
+ * - 因此 `badges` 恒为**一条**（`pageTierLabel()` 的结果），不是徽章列表
  *
  * @param view 当前页数据（**已保证非 null**）
  * @param proxyEnabled `false` = 用户关了开关；`null` = 状态读不到
  */
 function guestSummary(view: PageTracksView, proxyEnabled: boolean | null): UnlockSummary {
-  const playback = view.playback?.capability ?? null;
-  const observed = unlockedBadges(playback);
-  const badges = isVideoPage(view.pageKey)
-    ? observed
-    : observed.filter((b) => !PGC_HIDDEN_BADGES.has(b));
+  const playback =
+    view.playback?.capability ?? (view.primary.usable ? view.primary.capability : null);
+  /**
+   * ## 取数为什么要有这条退回（2026-11-28 18:58 真机）
+   *
+   * 现场（`pluma-log-20261128-185850.json`）：
+   * ```
+   * 取流账号（页面 playurl 响应） = 尚未收到 playurl 响应
+   * 主账号基线 · BV1gn1xz9EyU P1 = SSR，可用 · 最高 1080P
+   * 界面：未接管 · 本页画质未知
+   * ```
+   * 用户关掉总开关后主世界的取流钩子不工作 —— 那是**预期**（不代理就不观察），
+   * 但卡不该因此沉默：这一页的 SSR `__playinfo__` 一直都在，它记载的正是
+   * "浏览器当前账号在这一页拿到的画质"，与 `playback` 是同一件事的两个来源
+   * （同一账号、同一次取流）。
+   *
+   * ⚠️ 只在 `primary.usable`（`reason === 'ssr'`）时退回。PGC / 活动页的 SSR 是
+   * `client-written` / 纯 durl → `usable === false` → 仍走「本页画质未知」，
+   * 与 ADR 0024 / 0046 §六 一致。
+   */
+
+  /**
+   * ## 未接管卡报的是**事实档位**，不是"额外拿到了什么"（2026-11-28 修正）
+   *
+   * 原来这里用 `unlockedBadges(playback)` —— 那是**价值导向**的徽章
+   * （只报"这个身份额外拿到了什么"，所以 1080P 被 `BADGE_QUALITY_NAMES` 排除）。
+   * 而未接管卡要回答的是"**这一页现在是哪一档**"，那是事实。
+   *
+   * 真机现场（`pluma-log-20261128-010600.json`）：`id=80`（1080P）的裁切宽银幕，
+   * 像素高度 886，`unlockedBadges()` 因为"没有值得做徽章的档"退回了
+   * `heightLabel(886)` = 「720P」—— 比真实档位低一整档。
+   *
+   * 改用 `pageTierLabel()`（同一个 helper 也给诊断事实行用，只有一份判据）。
+   *
+   * ## ⚠️ 这里**不做** `PGC_HIDDEN_BADGES` 过滤 —— 这是有意的，不是漏了
+   *
+   * 那条过滤的理由是"番剧试看本来就能看 1080P，标出来是废话" —— 那是**价值判断**：
+   * 它问"这条信息对用户有没有增量"。
+   * 而未接管卡是**事实陈述**：标题就叫「未接管」、锚点写「浏览器当前账号提供」，
+   * 它要说的是"这一页在播 1080P"。在一张事实卡上把真实档位过滤掉，
+   * 就会变成"标题说未接管、徽章区空着"—— 用户反而不知道自己在看什么。
+   *
+   * 换句话说：**过滤只对"能力/价值"成立，不对"事实"成立。**
+   */
+  const badges = playback ? [pageTierLabel(playback)] : [];
 
   return {
     title: proxyEnabled === false ? GUEST_TITLE_NOT_PROXIED : GUEST_TITLE_UNKNOWN,

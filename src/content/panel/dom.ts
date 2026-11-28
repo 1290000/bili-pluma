@@ -61,10 +61,37 @@ export function onClick(node: HTMLElement, handler: () => void): void {
  * 判据一句话：**"用户做点什么，它就会变可用吗？"**
  * 会（等读出来就好）⇒ 只 `disabled`；不会（得先开父开关）⇒ 加 `dim`。
  *
- * ⚠️ **2026-11-27 新增第三种：`navigateInstead` ——「可点，点了去别处」**
- * （ADR 0046）。「没有账号」那一类**已经不在上表里**了：它原来靠
- * `dim` + 一句常驻说明，用户实测看不懂；现在是一个能点、点了跳「账号」Tab
- * 的入口。**"控件没有账号就不能用"不等于"控件不该可点"** —— 它只是该换个动作。
+ * ## ⚠️ 第三种：`navigateInstead` ——「可点，点了去别处」（2026-11-27）
+ *
+ * 有些控件**不是坏了，只是缺一个前置条件**（得先登录、先去配置）。
+ * 对它来说"灰掉"和"当开关用"都不对 —— 它是**一个导航入口**。
+ *
+ * 现有两个使用者（同一件事的两个面）：
+ *
+ * | 控件 | 什么时候走这条路 |
+ * | --- | --- |
+ * | 「自动接管取流」 | `!proxyUsable`（没有可用取流账号） |
+ * | 「首页推荐流使用取流账号」 | `!hasCredential`（没有托管账号） |
+ *
+ * 两者的共同点：**值本身是对的，只是现在不生效**。所以传了它的时候：
+ *
+ * | 行为 | 结果 |
+ * | --- | --- |
+ * | `disabled` | **必须为 `false`** —— 灰着就没法点了，白设 |
+ * | 点击 | **不翻转 `checked`**（值仍是用户设的那个），只调本回调 |
+ *
+ * ### 为什么不直接把 `onToggle` 写成"跳转"
+ *
+ * 那样用户点下去时 `<input>` 已经先翻成了相反值，`checked`/`.switch.on`
+ * 会跟着变 —— 点击后"开关看起来被开启了"，而功能并不会生效。
+ * 这里的复位是**在 change 事件里当场改回**，所以连一帧的错误状态都看不到。
+ *
+ * ### 它为什么不是"假开关"
+ *
+ * 点击有**明确的导航结果**（页面真的切到「账号」页），而且**不写存储、不改值** ——
+ * 值的真实生效条件仍由 `isStreamingReady()` / `hasCredential` 决定，一个字没放松。
+ *
+ * 完整轨迹（这个行为在 2026-11-27 改过三次）见 ADR 0046 §三。
  *
  * 两者可以同时传 —— 那时按 `dim` 渲染整行，表盘同时是 busy 态。
  *
@@ -76,7 +103,7 @@ export function onClick(node: HTMLElement, handler: () => void): void {
  * @param checked 当前值
  * @param disabled 是否禁用（`true` 时不可点，**且不显示为"关"**）
  * @param dim 是否**本质不可用**（整行淡）。见上表，别拿它表示"读取中"
- * @param navigateInstead 「可点，但点了**不翻转值**，而是去别处」
+ * @param navigateInstead 「可点，但点了**不翻转值**，而是去别处」——见上节
  * @param onToggle 切换回调
  */
 export function switchRow(input: {
@@ -87,28 +114,10 @@ export function switchRow(input: {
   /** **本质不可用**（依赖不满足）⇒ 整行淡。别拿它表示"读取中"，那是 `disabled` */
   dim?: boolean | undefined;
   /**
-   * ## 「可点 → 去别处」，而不是「灰掉」+ 一句红字（2026-11-27，ADR 0046）
+   * 「可点，但点了**不翻转值**，而是去别处」（2026-11-27，ADR 0046 §三）。
    *
-   * 给「自动接管取流」用：没有可用取流账号时，开关**不再是禁用态**，
-   * 而是变成一个"点了会把你送到账号页"的入口。传了它的时候：
-   *
-   * | 行为 | 结果 |
-   * | --- | --- |
-   * | `disabled` | **必须为 `false`** —— 灰着就没法点了，白设 |
-   * | 点击 | **不翻转 `checked`**（值仍是用户设的那个），只调本回调 |
-   *
-   * ### 为什么不直接把 `onToggle` 写成"跳转"
-   *
-   * 那样用户点下去时 `<input>` 已经先翻成了相反值，`checked`/`.switch.on`
-   * 会跟着变 —— 点击后"开关看起来被开启了"，而功能并不会生效。
-   * 这里的复位是**在 change 事件里当场改回**，所以连一帧的错误状态都看不到。
-   *
-   * ### 为什么不是 `dim` + 一句说明
-   *
-   * 那是旧实现（"灰掉 + 常驻红字"）。用户实测反馈是：文字没人读，
-   * 而一个点不动的控件只会被当成"坏了"。**一个能点的跳转比一句解释有用。**
-   *
-   * 详版理由与"为什么不违反『不许只灰不说』"见 ADR 0046 §三。
+   * 给"缺前置条件"的控件用：现有两个使用者（「自动接管取流」/「首页推荐流」）。
+   * 传了就**必须不传 `disabled`**，否则没人点得到它。详版见文件上方那节。
    */
   navigateInstead?: (() => void) | undefined;
   onToggle: (next: boolean) => void;
@@ -303,6 +312,74 @@ export function iconChevron(direction: 'left' | 'right', size = 12): SVGSVGEleme
  * 墨迹占 `x ∈ [4,20]`（左右各留 4 个网格单位），16px 显示时实际约 10.7px，
  * 落在按钮的 24px 命中区中央。
  */
+/**
+ * 扫码图标（2026-11-27，账号页主按钮的视觉锚点）。
+ *
+ * ## 为什么主按钮需要它
+ *
+ * 用户 23:07 的反馈：那个「扫码登录取流账号」按钮"看起来不像一个真的可点击控件"
+ * （当时它是 11px + 无底色 + 0.5px 框，读起来像一段带框的文字）。除了把它做实心
+ * （`.acct-btn.accent`）与加高（30px），还需要一个**图标** —— 图标是"这是个控件"
+ * 的通用信号，也是"点它会发生什么"（扫一扫）的象形提示。
+ *
+ * ## 形状：取景框 + 二维码
+ *
+ * 四个角各一个 L 形（取景框的角标）+ 中间一个 6×6 的小方块（二维码的示意）。
+ * 不用真实的二维码图案：12px 下任何真实的点阵都会糊成一团噪点。
+ *
+ * ## 口径照抄另外四个图标
+ *
+ * `fill="none"`、`stroke="currentColor"`、圆头圆角、`aria-hidden="true"`、
+ * `pointerEvents='none'`、`flex='0 0 auto'` —— 与 `iconClose` / `iconSwap` /
+ * `iconChevron` / `iconDiagnostics` 完全一致。14 网格配 `stroke-width 1.5`。
+ *
+ * ⚠️ 图标**不吃指针事件**：命中区交给按钮，否则按钮边缘的点击会打在图标上。
+ *
+ * @param size 图标边长（默认 14 —— 与 `.acct-btn` 的 11px 文字并排时视觉重量相当）
+ */
+export function iconScan(size = 14): SVGSVGElement {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 14 14');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.5');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  // 读屏用户靠按钮的 aria-label，图标本身没有语义 —— 不加这行会被念成"图形"
+  svg.setAttribute('aria-hidden', 'true');
+  svg.style.pointerEvents = 'none';
+  svg.style.flex = '0 0 auto';
+
+  /**
+   * 四个角的 L 形，每个角**一条 path**（两段折线）：
+   * 竖边 3 → 拐角 → 横边 3。内缩 1.5，让 1.5 的线宽不贴网格边缘。
+   */
+  for (const d of [
+    'M1.5 4.5V1.5h3', // 左上
+    'M12.5 4.5V1.5h-3', // 右上
+    'M1.5 9.5v3h3', // 左下
+    'M12.5 9.5v3h-3', // 右下
+  ]) {
+    const p = document.createElementNS(NS, 'path');
+    p.setAttribute('d', d);
+    svg.appendChild(p);
+  }
+
+  /** 中间的二维码示意：一个 5×5 的方框（用 rect 描边，不是填充） */
+  const code = document.createElementNS(NS, 'rect');
+  code.setAttribute('x', '4.5');
+  code.setAttribute('y', '4.5');
+  code.setAttribute('width', '5');
+  code.setAttribute('height', '5');
+  code.setAttribute('rx', '0.5');
+  svg.appendChild(code);
+
+  return svg;
+}
+
 export function iconDiagnostics(size = 16): SVGSVGElement {
   const NS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(NS, 'svg');

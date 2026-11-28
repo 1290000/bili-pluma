@@ -96,7 +96,7 @@ describe('步骤 6 段 1：取流身份 = page 的完整短路（2026-11-11）',
     expect(v.needsLogin).toBe(false);
   });
 
-  it('⚠️ page + **开关关着** → 「已停用」，不是「无需代理」', () => {
+  it('⚠️ page + **开关关着** → 「未接管」，不是「无需代理」', () => {
     const v = describePopup(
       snap({
         streamingIdentity: 'page',
@@ -112,9 +112,47 @@ describe('步骤 6 段 1：取流身份 = page 的完整短路（2026-11-11）',
      * 判据（engineer-b 交接时核实）：**`disabled` 必须赢过「无需代理」**——
      * 用户主动关开关是最能解释当前结果的事实。
      * 而原实现（`self` / `page-identity` 写在 `hasCredential` 分支内部）
-     * 恰恰让「关开关」永远走不到「已停用」，这个是顺带修的。
+     * 恰恰让「关开关」永远走不到这一支，这个是顺带修的。
+     *
+     * ⚠️ 2026-11-27 23:14 起这个胶囊叫「未接管」（原来叫「已停用」）——
+     * 下面注释里出现的「已停用」一律是**当时的名字**，保留原样以便查到当时发生了什么。
      */
-    expect(v.pill).toBe('已停用');
+    expect(v.pill).toBe('未接管');
+  });
+
+  it('★★ page 身份 → **没有第二行解释**（2026-11-27 23:14 删除）', () => {
+    /**
+     * 原来这里有一句「当前用浏览器账号取流，未使用取流账号」。用户看过真机截图后
+     * 要求删掉：**胶囊「无需代理」已经说清这件事**，第二行是同一件事的第二次叙述。
+     *
+     * 反例：把 `pageIdentity()` 的 `line` 加回来 → 本条必红。
+     *
+     * ⚠️ `self` 那句「取流账号与当前登录账号是同一个」**没有删**（用户只点了 page 这一条）。
+     */
+    const v = describePopup(
+      snap({
+        streamingIdentity: 'page',
+        proxy: { enabled: true, hasCredential: false, ruleCount: 0 },
+        configured: false,
+        account: null,
+      }),
+    );
+    expect(v.pill).toBe('无需代理');
+    expect(v.line).toBeUndefined();
+  });
+
+  it('★★★ 用户关掉开关 → 胶囊是「未接管」，且**不含「停用」二字**', () => {
+    /**
+     * 2026-11-27 23:14 改名（原来叫「已停用」）。三条理由写在 `popup-state.ts`：
+     * ① 它在 Tab 栏正下方，天然被读成**全局状态**；② §7 明令"把开关关闭表达成功能失败"
+     * 是反模式，「停用」正是那个读法；③ 画质卡/角标已经用「未接管」，同一事实不该两种叫法。
+     *
+     * 反例：把 `pill` 改回 `'已停用'` → 本条必红（第二种）。
+     */
+    const v = describePopup(snap({ proxy: { enabled: false, hasCredential: true, ruleCount: 0 } }));
+    expect(v.state).toBe('stopped'); // 内部标识**不改**
+    expect(v.pill).toBe('未接管');
+    expect(v.pill).not.toContain('停用');
   });
 
   it('page + 不在播放页 → 「未生效」', () => {
@@ -239,7 +277,7 @@ describe('describePopup —— 判定顺序', () => {
     expect(v.line).toContain('-101');
   });
 
-  it('用户主动关闭 → 已停用，不是故障，不触发扫码', () => {
+  it('用户主动关闭 → 未接管，不是故障，不触发扫码', () => {
     const v = describePopup(snap({ proxy: { enabled: false, hasCredential: true, ruleCount: 0 } }));
     expect(v.state).toBe('stopped');
     expect(v.tone).toBe('neutral');
@@ -405,7 +443,7 @@ describe('探测失败 ≠ 凭据失效（踩过的坑）', () => {
     expect(v.needsLogin).toBe(true);
   });
 
-  it('开关关掉时，即便 health=false 也只报已停用', () => {
+  it('开关关掉时，即便 health=false 也只报未接管', () => {
     const v = describePopup(
       snap({
         account: { ...healthyAccount, healthy: false },
@@ -459,7 +497,7 @@ describe('步骤 2：reason === self → 「无需代理」，绝不说「已接
     expect(v.line).toContain('同一个');
   });
 
-  it('self 排在「已停用」之后 —— 用户主动关开关时说的是「已停用」', () => {
+  it('self 排在「未接管」之后 —— 用户主动关开关时说的是「未接管」', () => {
     /**
      * 用户关掉开关时，那是当下最能解释"为什么没 4K"的事实。
      * 若 `self` 排在它前面，用户主动操作会被说成一种默认状态。
@@ -471,7 +509,7 @@ describe('步骤 2：reason === self → 「无需代理」，绝不说「已接
       }),
     );
     expect(v.state).toBe('stopped');
-    expect(v.pill).toBe('已停用');
+    expect(v.pill).toBe('未接管');
   });
 
   it('非播放页仍是「未生效」，不会被 self 抢走', () => {
@@ -575,7 +613,7 @@ describe('第一次点图标误报"凭据失效"（竞态）', () => {
     expect(v.state).toBe('credential-missing');
   });
 
-  it('⚠️ 开关关着 + 无密文 → 「已停用」优先（用户主动操作压过派生状态）', () => {
+  it('⚠️ 开关关着 + 无密文 → 「未接管」优先（用户主动操作压过派生状态）', () => {
     /**
      * 这是重排要修的那个 bug：用户明明自己关了开关，却先被告知「凭据失效」，
      * 于是跑去重扫一个本来就没问题的号 —— 扫完照旧（因为开关还是关的）。
@@ -586,7 +624,7 @@ describe('第一次点图标误报"凭据失效"（竞态）', () => {
     const v = describePopup(
       snap({ account: null, proxy: { enabled: false, hasCredential: false, ruleCount: 0 } }),
     );
-    expect(v.pill).toBe('已停用');
+    expect(v.pill).toBe('未接管');
     expect(v.state).not.toBe('credential-missing');
   });
 });
@@ -630,7 +668,7 @@ describe('状态 5：当前页不是视频页（2026-10-26 新增）', () => {
     expect(v.needsLogin).toBe(false);
   });
 
-  it('⚠️ 用户自己关掉开关时，「已停用」优先于「未生效」', () => {
+  it('⚠️ 用户自己关掉开关时，「未接管」优先于「未生效」', () => {
     // 排序依据：与用户操作相关的状态 > 与页面上下文相关的状态
     const v = describePopup(
       snap({
@@ -702,7 +740,7 @@ describe('被删掉的文案不许加回来', () => {
     expect(v.line).toBeUndefined();
   });
 
-  it('已停用状态没有解释文字', () => {
+  it('未接管状态没有解释文字', () => {
     const v = describePopup(snap({ proxy: { enabled: false, hasCredential: true, ruleCount: 2 } }));
     expect(v.state).toBe('stopped');
     expect(v.line).toBeUndefined();

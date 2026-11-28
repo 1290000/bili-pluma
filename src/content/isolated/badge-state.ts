@@ -64,6 +64,23 @@ export interface BadgeState {
    * 不能当主文案 —— 否则就成了"视频有 DV 轨"说成"你在看 DV"。
    */
   dolbyVisionAvailable: boolean;
+  /**
+   * 本次 playurl 下发的**视频轨**（只留 `id` 与高度 `h`）。
+   *
+   * ## 为什么角标需要它（2026-11-28）
+   *
+   * `<video>.videoHeight` 只是**像素**，而 B站 的档位是 `quality id`。
+   * 1920×886 的宽银幕裁切视频：像素高度 886 落进 `heightLabel()` 的 720P 区间，
+   * 但档位是 `id=80` → **1080P**。角标只读 videoHeight 就会说成 720P（真机报过）。
+   *
+   * 所以把 playurl 里每条轨的 `{id, h}` 存下来，让 `buildBadge()` 能按
+   * **"播放高度上的基础档"**反查档位（判据见 `badge-content.ts` 的 `tierLabelAtHeight`）。
+   *
+   * ⚠️ **只存 `id` 与 `h`**：`codecid` / `bw` 是诊断用的，塞进来只会让这个
+   * 状态对象变成"什么都往里放"的垃圾桶，而角标一个都用不上。
+   * 也**不要**存整个 `summary` —— 那里面还有音频/杜比，各自有专门的字段。
+   */
+  videoTracks: { id: number; h: number }[];
 }
 
 /** 一份全零初始状态。`proxying` 为 false —— 未接管前不画「已接管」 */
@@ -78,6 +95,7 @@ export function createBadgeState(): BadgeState {
     displayDynamicRange: null,
     hevcProfile: '',
     dolbyVisionAvailable: false,
+    videoTracks: [],
   };
 }
 

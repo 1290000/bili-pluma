@@ -1800,7 +1800,7 @@ describe('速览行 DOM', () => {
     const box = qualityTab(view, {
       toggleProxy: () => undefined,
       proxyUsable: true,
-      /** 2026-11-27（ADR 0046）：没账号时开关"可点 → 跳账号页"。本用例与它无关 */
+      /** 2026-11-27 23:06：没账号时开关"可点 → 跳账号页"。本用例与它无关 */
       gotoAccount: () => undefined,
       openLoading: () => undefined,
       /**
@@ -1834,7 +1834,7 @@ describe('速览行 DOM', () => {
     const otherBox = qualityTab(other, {
       toggleProxy: () => undefined,
       proxyUsable: true,
-      /** 2026-11-27（ADR 0046）：没账号时开关"可点 → 跳账号页"。本用例与它无关 */
+      /** 2026-11-27 23:06：没账号时开关"可点 → 跳账号页"。本用例与它无关 */
       gotoAccount: () => undefined,
       openLoading: () => undefined,
       /** 同上（2026-11-21，C-1）：与 PCDN 无关，给"已读到、关着" */

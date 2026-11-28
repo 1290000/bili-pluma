@@ -164,7 +164,7 @@ describe('★ 有完整资料时文案不受影响（不误伤正常路径）', 
    * ⚠️ **不要按旧口径"修回去"** —— 旧文案在别处还有两条 `not.toContain`
    * 断言（上面两组），它们仍然成立，因为那句话已经不存在于任何渲染结果里。
    */
-  it('★ 没有密文也没有资料 → 渲染引导卡，而不是「还没有配置取流账号」', () => {
+  it('★ 没有密文也没有资料 → 登录按钮是实心主操作，不是那句「还没有配置取流账号」', () => {
     const box = accountTab(
       {
         ...viewWithoutProfile(),
@@ -177,8 +177,15 @@ describe('★ 有完整资料时文案不受影响（不误伤正常路径）', 
     );
 
     const text = textOf(box);
-    expect(box.querySelector('.acct-intro'), '未登录时该有引导卡').not.toBeNull();
-    expect(text).toContain('尚未登录扩展账号');
+    /**
+     * ⚠️ 引导卡 `.acct-intro` 已于 2026-11-27 23:14 整体删除（用户要求）。
+     * 未登录这件事现在由**登录按钮的分量**表达：`acct-btn accent`（实心主操作）。
+     */
+    expect(box.querySelector('.acct-intro'), '引导卡已删除').toBeNull();
+    const login = [...box.querySelectorAll('.acct-btn')].find((b) =>
+      (b.textContent ?? '').includes('扫码登录取流账号'),
+    );
+    expect(login?.classList.contains('accent'), '未登录时它是唯一的主操作').toBe(true);
     // 旧那句必须不在（它是本轮删掉的三句之一）
     expect(text).not.toContain('还没有配置取流账号');
   });

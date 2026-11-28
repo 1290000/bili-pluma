@@ -41,6 +41,8 @@ function acts(overrides: Record<string, unknown> = {}) {
     feedAccountEnabled: false,
     toggleFeedAccount: () => undefined,
     hasCredential: false,
+    /** 2026-11-27 23:06：无凭据时推荐流开关"可点 → 跳账号页". 本组只查 dim/checked */
+    gotoAccount: () => undefined,
     badgeReadFailed: false,
     /** 屏蔽 PCDN 开关（ADR 0038）：本组不关心它，给"已读到、关着" */
     pcdnFilterEnabled: false,
@@ -76,11 +78,18 @@ describe('★★★ 无凭据 + 开关已开 → 控件必须渲染成「关」�
     expect(cb?.checked, '无凭据时功能没在生效，控件却显示"开"——陈述错误事实').toBe(false);
   });
 
-  it('★★ 同时仍然**禁用**（判据不改：无凭据不可点）', () => {
+  /**
+   * ⚠️ 2026-11-27 23:06：**"禁用"这一半被推翻了**，判据（`!hasCredential`）没变 ——
+   * 变的是"做不了的时候给什么"：现在可点、点了跳「账号」Tab（ADR 0046 §三）。
+   *
+   * 上面那条（值渲染成"关"）**一个字没改**，两件事互不影响：
+   * 值说的是"生效了吗"，可点说的是"点一下能去哪"。
+   */
+  it('★★ 但**不再禁用**（可点 → 跳账号页）', () => {
     const box = displayTab(null, acts({ feedAccountEnabled: true, hasCredential: false }));
     const cb = feedSwitch(box);
 
-    expect(cb?.disabled, '判据（无凭据禁用）不许改').toBe(true);
+    expect(cb?.disabled, '无凭据时它现在是导航入口，不该禁用').toBe(false);
   });
 
   it('★★ 下方那句提示**已删除**（2026-11-12 task-11 按用户要求）', () => {
@@ -164,7 +173,7 @@ describe('★★ 与取流身份**无关**（两个功能独立，不许回归�
  *
  * 断言 `.row.dim` 而不断 `opacity`：前者是语义，后者是实现细节。
  */
-describe('★★ 无凭据 ⇒ 整行淡（dim），不是只表盘淡', () => {
+describe('★★ 无凭据 ⇒ **不**整行淡（dim 已随"可点跳转"删除）', () => {
   /** 取推荐流那一行的**行元素**（不是开关） */
   function feedRowEl(root: HTMLElement): HTMLElement | null {
     for (const row of root.querySelectorAll('.row')) {
@@ -174,9 +183,13 @@ describe('★★ 无凭据 ⇒ 整行淡（dim），不是只表盘淡', () => {
     return null;
   }
 
-  it('★★ hasCredential=false ⇒ 这一行带 .dim', () => {
+  it('★★ hasCredential=false ⇒ 这一行**不**带 .dim', () => {
+    /**
+     * 反例：把 `dim: !actions.hasCredential` 加回 `displayTab`（2026-11-27 23:06 已删）
+     * → 本条必红。理由是"能点的控件不该按暗"。
+     */
     const box = displayTab(null, acts({ hasCredential: false }));
-    expect(feedRowEl(box)?.classList.contains('dim'), '整行淡才有"本质不可用"的观感').toBe(true);
+    expect(feedRowEl(box)?.classList.contains('dim'), '能点的控件不该整行淡').toBe(false);
   });
 
   it('★★ hasCredential=true ⇒ 没有 .dim（可用时不许发灰）', () => {

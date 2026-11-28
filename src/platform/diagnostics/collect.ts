@@ -20,8 +20,12 @@ import { ROUTES_CHECKED_AT, ROUTES_REVISION } from '@shared/constants/routes';
 import { readDiag, diag } from '@platform/storage/diag-store';
 import { readPrimaryProfile } from '@platform/storage/primary-profile-store';
 import { readStreamingIdentity } from '@platform/storage/streaming-identity-store';
-import { DEFAULT_STREAMING_IDENTITY, isStreamingReady } from '@shared/constants/streaming-identity';
+import {
+  DEFAULT_STREAMING_IDENTITY,
+  type StreamingIdentity,
+} from '@shared/constants/streaming-identity';
 import type { PageTracksView, PrimaryBaselineReason } from '@shared/types/playinfo';
+import { heightLabel, pageTierLabel } from '@shared/utils/quality';
 import type { DiagRow } from '@shared/types/diagnostics';
 import type { PlayPageInfo } from '@shared/utils/video-page';
 
@@ -183,6 +187,34 @@ async function pageTracksRows(
  * 从原 `pageTracksRows()` 的后半段**原样切出**（不重写逻辑），
  * 两条入口共用：options 走 `queryPageState()` 拿到的 view，面板走自己手里的 view。
  */
+/**
+ * 「最高 X」这一小段文案 —— 档位名 + （必要时）画面高度附注。
+ *
+ * ## 为什么需要附注
+ *
+ * 2026-11-28 真机日志里「最高 886p」被当成解析错误看了半天，实际是
+ * **1920×886 的宽银幕裁切**：B站 档位是 `id=80` → 1080P，只是去黑边后像素高度变了
+ * （886/1080 = 0.820）。
+ *
+ * 所以：**档位名与像素高度不一致时**，把画面高度也写出来，让下一个人一眼看出
+ * "这是裁切，不是解析错"。
+ *
+ * ⚠️ 判据只有 `pageTierLabel(cap) !== heightLabel(cap.maxHeight)` 一条，
+ * 且**两处调用点共用本函数** —— 不要在某一处手写第二份，否则两个行会给出不同说法。
+ */
+function tierWithHeightNote(cap: { topQualityIds: number[]; maxHeight: number }): string {
+  const tier = pageTierLabel(cap);
+  /**
+   * 只在"档位名 != 像素高度名"时附注。相等时不写 —— 那是绝大多数正常视频
+   * （1080 档 + 1080 像素），多一句纯噪音。
+   */
+  const note =
+    tier !== heightLabel(cap.maxHeight)
+      ? `（画面高度 ${String(cap.maxHeight)}p，裁切/非 16:9）`
+      : '';
+  return `${tier}${note}`;
+}
+
 async function pageTracksRowsFrom(
   v: PageTracksView,
   rows: DiagRow[],
@@ -298,7 +330,7 @@ async function pageTracksRowsFrom(
     label: `主账号基线 · ${v.pageKey} P${String(v.p)}`,
     value:
       REASON_TEXT[primary.reason] +
-      (primary.capability ? ` · 最高 ${String(primary.capability.maxHeight)}p` : '') +
+      (primary.capability ? ` · 最高 ${tierWithHeightNote(primary.capability)}` : '') +
       baselineNote,
     ...(baselineTitle === '' ? {} : { title: baselineTitle }),
     /**
@@ -325,13 +357,30 @@ async function pageTracksRowsFrom(
     label: '取流账号（页面 playurl 响应）',
     value:
       playback !== null
-        ? `最高 ${String(playback.maxHeight)}p · ${String(playback.videoCount)} 条视频轨` +
+        ? `最高 ${tierWithHeightNote(playback)} · ${String(playback.videoCount)} 条视频轨` +
           (playback.hasHiRes ? ' · Hi-Res' : '') +
           (playback.hasDolbyAudio ? ' · 杜比音频' : '')
         : v.playback === null
           ? '尚未收到 playurl 响应'
           : '收到但解析不出轨道',
     ...(playback !== null ? { ok: true } : {}),
+    /**
+     * ## 没收到 playurl → **纯信息**，不进四档（2026-11-28）
+     *
+     * 真机现场（`pluma-log-20261128-185850.json`）：用户关掉了总开关，
+     * 主世界不观察取流 → 这一行「尚未收到 playurl 响应」被算成 `unknown`，
+     * 概览上多一个用户无法处理的「未知」。
+     *
+     * 关着开关时"没有取流响应"是**预期**（不代理就不观察），与活动页那种
+     * 结构性缺失同类。真正有没有在取流由「总开关」「DNR 规则」两行回答，
+     * 这一行只回答"我们看到了什么数据"。
+     */
+    ...(playback === null ? { informational: true } : {}),
+    ...(playback === null
+      ? {
+          title: '关着总开关时不会观察取流响应（没有数据属正常）；开着仍为空可刷新一次再试',
+        }
+      : {}),
   });
 
   /**
@@ -711,17 +760,39 @@ export async function collectFacts(opts: CollectOptions = {}): Promise<DiagRow[]
    * 判据统一走 `isStreamingReady()`（与 `popup-state` / `account.handler` 同一处），
    * 不在这里另写一份。
    */
+  /**
+   * ⚠️ 这两项**提到函数作用域**，因为第 5) 与第 7) 两项都要用它们
+   * （2026-11-28）。**不许在两处各自再读一次** —— 两份读取必然漂移，
+   * 而漂移的表现是"凭据行说未配置、规则行却按有凭据说事"，比不判更糟。
+   */
+  let hasCredential = false;
+  /**
+   * `null` = 读取抛了（下面 `catch` 分支）。**与 `'extension'` 不是一回事**：
+   * 读不到时不能替用户下"他本该配号"的结论。
+   */
+  let credentialIdentity: StreamingIdentity | null = null;
+
   try {
     const bag = await chrome.storage.local.get('pluma:vault:blob');
-    const has = !!bag['pluma:vault:blob'];
-    const identity = await readStreamingIdentity().catch(() => DEFAULT_STREAMING_IDENTITY);
-    const ready = isStreamingReady(identity, has);
+    hasCredential = !!bag['pluma:vault:blob'];
+    credentialIdentity = await readStreamingIdentity().catch(() => DEFAULT_STREAMING_IDENTITY);
 
-    if (identity === 'page') {
+    if (credentialIdentity === 'page') {
       // 「不需要」而不是「未配置」—— 后者读起来像故障
       put('取流账号凭据', '不需要（取流使用浏览器登录身份）', true);
     } else {
-      put('取流账号凭据', has ? '已配置' : '未配置', ready);
+      /**
+       * ## 未登录（guest）→ **informational**，不标红（2026-11-28）
+       *
+       * 双账号已降级为「扩展的功能之一」之后，**没登录是合法形态**：
+       * 画质卡、角标、净化照常工作，只是拿不到更高画质。
+       * 给它一个红点等于把用户引去"修"一个正常状态 ——
+       * 而用户 2026-11-28 的真机日志里，这条红点正是 `bad: 2` 的其中一个。
+       *
+       * 文案「未配置」不变（它陈述事实），只是不再进 bad 档。
+       */
+      if (hasCredential) put('取流账号凭据', '已配置', true);
+      else put('取流账号凭据', '未配置', undefined, undefined, true);
     }
   } catch (e) {
     put('凭据状态', '读取失败: ' + String(e));
@@ -767,7 +838,6 @@ export async function collectFacts(opts: CollectOptions = {}): Promise<DiagRow[]
    */
   const proxy = await proxyState();
   const ruleCountKnown = proxy.ruleCount >= 0;
-  const consistent = proxy.enabled;
   /**
    * 文案如实报数；口径说明（"本实例视角"）移到 title，不占正文。
    */
@@ -775,8 +845,15 @@ export async function collectFacts(opts: CollectOptions = {}): Promise<DiagRow[]
   put(
     '播放代理总开关',
     proxy.enabled ? `已开启（${countText}）` : '已关闭',
-    consistent,
+    /**
+     * ⚠️ 2026-11-28：**「关着」不是故障**（用户真机报的 `bad 1` 就是它）。
+     *
+     * `02-ui-spec.md` §7 明令「把开关关闭表达成功能失败」是反模式 ——
+     * 用户主动关掉的开关，不该在体检里变成红点。开着 → good；关着 → informational。
+     */
+    proxy.enabled ? true : undefined,
     '规则数是本实例视角，不等于全局；无痕分区是独立实例',
+    proxy.enabled ? undefined : true,
   );
 
   // 7) DNR 规则 —— "取流是否生效"的直接证据
@@ -789,13 +866,37 @@ export async function collectFacts(opts: CollectOptions = {}): Promise<DiagRow[]
     const tabRules = facts.dnrRuleIds.tab;
 
     /**
-     * `ok` 的判据：数组长度 > 0。
+     * ## `ok` 的判据：0 条**只在「本可装却没装」时才算故障**（2026-11-28）
      *
-     * ⚠️ 注意"读到了 0 条"与"读不到"是两件事：
-     *   - 读到 0 条 → `ok: false` → `tipFor()` **允许报警**（规则确实没装上）
-     *   - 读不到   → **不产出行** → `tipFor()` 走中性分支
+     * 旧判据是 `pathRules.length > 0` —— 于是 guest 态（没登录、压根没装规则的
+     * 理由）也被标红。用户 2026-11-28 的日志里这条是 `bad: 2` 的另一个：
+     *
+     * ```
+     * NG | DNR 全局路径规则 = 0
+     * ```
+     * 而同一个日志里「播放代理总开关 = 已开启（0 条路径规则）」是 **OK** ——
+     * 两条相邻的行对同一件事给出相反判断，这才是真正的自相矛盾。
+     *
+     * | 情况 | 结论 |
+     * | --- | --- |
+     * | 读到 > 0 | good |
+     * | 读到 0，且**开关开 + 有凭据 + 用扩展身份** | **bad**（真故障：本该有规则却没有） |
+     * | 读到 0，其余（无凭据 / 开关关 / `page` 身份 / 身份读不到） | informational |
+     * | 读不到（`facts.dnrRuleIds === null`） | **不产行**（走 `tipFor()` 中性分支） |
+     *
+     * ⚠️ 判据复用的是第 5) 项**已经读到的** `hasCredential` / `credentialIdentity`，
+     * 不再读一次 vault / identity。
      */
-    put('DNR 全局路径规则', pathRules.length, pathRules.length > 0);
+    const canExpectRules = proxy.enabled && hasCredential && credentialIdentity === 'extension';
+    put(
+      'DNR 全局路径规则',
+      pathRules.length,
+      pathRules.length > 0 ? true : canExpectRules ? false : undefined,
+      ...(pathRules.length > 0 || canExpectRules
+        ? []
+        : ['本页没有需要换 Cookie 的理由（未登录 / 开关关 / 用浏览器身份），0 条属正常']),
+      pathRules.length > 0 || canExpectRules ? undefined : true,
+    );
     for (const id of pathRules.slice(0, 5)) put(`  ${String(id)}`, '(规则 id)', true);
 
     /**
@@ -826,8 +927,15 @@ export async function collectFacts(opts: CollectOptions = {}): Promise<DiagRow[]
     } else if (expectedTabRule) {
       put('DNR 标签页规则', '0（页面已装，这里读到 0）', false);
     } else {
-      // 读到 0，但当前页本就不需要标签页规则：如实报数，走三态里的"未知/中性"
-      put('DNR 标签页规则', '0（本页不需要，正常）');
+      /**
+       * 读到 0，但当前页本就不需要标签页规则：如实报数 + **informational**。
+       *
+       * ⚠️ 2026-11-28：这里原来**没打 informational**，于是它落进 `unknown` 一档
+       * （`computeOverview()` 里 `else add('unknown')`）。用户日志里
+       * `factCounts.unknown = 1` 的唯一来源就是这行 —— 一行本来就写着"正常"的行，
+       * 却让概览显示"1 项未知"。
+       */
+      put('DNR 标签页规则', '0（本页不需要，正常）', undefined, undefined, true);
     }
   }
 

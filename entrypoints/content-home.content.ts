@@ -37,10 +37,12 @@ import {
   type CleanPreferences,
 } from '@/src/content/site-clean/clean-options';
 import { applyHomeClean, installCleanObserver } from '@/src/content/site-clean/home-clean';
+import { syncPgcPayTipFor, type PayTipPageKind } from '@/src/content/site-clean/pgc-pay-tip-css';
 import { CLEAN_OPTIONS_CHANGED_KEY, readRawCleanOptions } from '@platform/storage/ui-prefs-store';
+import { parsePlayPage } from '@shared/utils/video-page';
 
-/** 本页要做什么 */
-type PageKind = 'home' | 'video' | 'other';
+/** 本页要做什么（类型由 `pgc-pay-tip-css.ts` 定义，与注入闸门共用一份） */
+type PageKind = PayTipPageKind;
 
 /**
  * 判断当前页属于哪一类。
@@ -68,7 +70,16 @@ function detectPage(url: string): PageKind {
   // 视频详情页
   if (u.pathname.startsWith('/video/')) return 'video';
 
-  // 其它（番剧、空间、搜索…）**不在本次范围**，直接不动作
+  /**
+   * 番剧 / 国创页（2026-11-28 新增，**只有一条 CSS**，见 `pgc-pay-tip-css.ts`）。
+   *
+   * ⚠️ 判据走 `parsePlayPage()`，**不在这里手写番剧路径正则**：
+   * 那是"是不是受支持的播放页 / 哪一类"的唯一真相源（ADR 0031 硬约束的同一道理）。
+   * 本文件**只用它回答"是不是 pgc"**，不用它做任何取流判断。
+   */
+  if (parsePlayPage(url)?.kind === 'pgc') return 'pgc';
+
+  // 其它（空间、搜索…）**不在本次范围**，直接不动作
   return 'other';
 }
 
@@ -97,8 +108,34 @@ export default defineContentScript({
      *
      * ⚠️ 用 `normalizeCleanPreferences` 而不是只读布尔项：
      * 首页净化要的是完整的 `{ options, hideCategories }`。
+     * 番剧页也复用这一份读取（**不新开第二条 prefs 通路**）。
      */
     let prefs: CleanPreferences = normalizeCleanPreferences(await readRawCleanOptions());
+
+    /**
+     * ## 番剧 / 国创页：**只做一件事，然后 return**（2026-11-28）
+     *
+     * 窄到什么程度（硬约束，别扩）：
+     * - **不**调 `ensureAdStyle` / `applyAdClean` / `installAdObserver` / `applyHomeClean`
+     *   —— 那是把整套净化搬到番剧页，不是用户要的
+     * - **不**扫 DOM、**不**装 MutationObserver
+     * - 只注入一条 CSS（藏掉「本片是大会员专享内容」提示条）
+     *
+     * 边界来源：[ADR 0047](../../docs/decisions/0047-pgc-pay-tip-overlay-hidden.md)
+     */
+    if (kind === 'pgc') {
+      syncPgcPayTipFor(kind, prefs.options.adEnabled);
+
+      // 设置页改偏好 → 立即生效。只切这一条 <style>，不触发任何扫描。
+      chrome.storage.onChanged.addListener((changes, area) => {
+        if (area !== 'local' || !changes[CLEAN_OPTIONS_CHANGED_KEY]) return;
+        prefs = normalizeCleanPreferences(changes[CLEAN_OPTIONS_CHANGED_KEY].newValue);
+        syncPgcPayTipFor(kind, prefs.options.adEnabled);
+      });
+
+      // ⚠️ 必须 return：下面那段会装上整套广告清理的样式与观察器
+      return;
+    }
 
     // 样式与 body 类名先就位（早于卡片渲染）
     ensureAdStyle();

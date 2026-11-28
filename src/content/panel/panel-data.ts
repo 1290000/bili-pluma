@@ -138,6 +138,15 @@ export interface QualityView {
    */
   line: string | null;
   /**
+   * 那句解释是否**跟在胶囊同一行**（2026-11-28）。
+   *
+   * 只在 `not-configured`（「还没配置取流账号」）时为 `true` —— 它是**胶囊的注脚**，
+   * 不是第二段结论。渲染层据此把它塞进 `head`，而不是另起一个 `<p>`。
+   *
+   * ⚠️ 文案与 `line` 是同一句，本字段**只改位置**。
+   */
+  lineInline?: boolean | undefined;
+  /**
    * 解锁画质卡。**`null` 时整块不渲染**。
    *
    * `null` 现在**只有一种来源**：非播放页（或 `view` 为 null，见下面的占位）。
@@ -462,7 +471,13 @@ export function buildBvState(input: {
 /** 组装画质 Tab */
 export function buildQualityView(input: {
   /** `describePopup()` 的产物；`null` = 拿不到 `proxy/status` */
-  view: { pill: string; tone: 'neutral' | 'good' | 'warn' | 'bad'; line?: string } | null;
+  view: {
+    pill: string;
+    tone: 'neutral' | 'good' | 'warn' | 'bad';
+    line?: string;
+    /** 见 `QualityView.lineInline` */
+    lineInline?: boolean;
+  } | null;
   /** `describeUnlock()` 的结果 */
   unlock: UnlockSummary | null;
   proxyEnabled: boolean | null;
@@ -496,6 +511,7 @@ export function buildQualityView(input: {
       pill: view?.pill ?? '未知',
       tone: view?.tone ?? 'neutral',
       line: view?.line ?? null,
+      lineInline: view?.lineInline === true,
       unlock: null,
       proxyEnabled,
       pageKind,
@@ -553,6 +569,7 @@ export function buildQualityView(input: {
     pill: view?.pill ?? '未知',
     tone: view?.tone ?? 'neutral',
     line: view?.line ?? null,
+    lineInline: view?.lineInline === true,
     unlock: unlockForPage,
     proxyEnabled,
     pageKind,
@@ -699,6 +716,14 @@ export function buildPanelModel(input: {
   pageStateKind: PageStateOutcome['kind'];
   /** 加载时间轴通道的结局，见 `PanelModel.loading`。缺省 = `absent` */
   loading?: LoadingOutcome | undefined;
+  /**
+   * 用户选的取流身份 —— 与 `loadPanelModel` / `buildPopupSnapshot` **同一份输入**
+   * （2026-11-28，画质卡判据要用）。
+   *
+   * ⚠️ **不许在这里再读一次存储**：唯一真相源是 `streaming/status` 消息，
+   * 由 `panel.ts` 传进来。缺省 `undefined` 当作"读不到" → 画质卡落「状态未知」。
+   */
+  streamingIdentity?: StreamingIdentity | null;
 }): PanelModel {
   const { snapshot, pageView, primary, clean, pageKind, accountKnown, pageStateKind } = input;
   const { playInfo } = input;
@@ -723,7 +748,49 @@ export function buildPanelModel(input: {
    *
    * 详版理由见 `summary-view.ts` 的 `describeUnlock()` 与 ADR 0046。
    */
-  const unlock = describeUnlock(pageView, snapshot ? snapshot.proxy.enabled : null);
+  /**
+   * ## 画质卡的第二个参数：从「用户开关」改成「**实际是否在替换取流**」（2026-11-28）
+   *
+   * ### 旧口径为什么会说谎
+   *
+   * 原来传的是 `snapshot ? snapshot.proxy.enabled : null` —— 那是**用户的意图**
+   * （开关开着没有），不是**事实**（有没有真的在换请求）。
+   *
+   * 真机现场（`pluma-log-20261128-173756.json`，guest 态）：
+   *
+   * ```
+   * OK | 播放代理总开关 = 已开启（0 条路径规则）   ← 开关是开的
+   * NG | 取流账号凭据 = 未配置                     ← 但没有号可用
+   * ·  | 对比结论 = 无提升（画质相同）
+   * ```
+   *
+   * 于是 `describeUnlock()` 走 `true` 分支：拿 SSR 基线跟"页面自己那次取流"比，
+   * 两侧相同 → 画质卡写「**无提升（源限制）**」。
+   * 而扩展**一个字节都没换** —— 这句话把"我们没干活"说成了"视频源就到这儿了"。
+   *
+   * ### 现在的判据（三态，输入是"实际是否替换"）
+   *
+   * | 情况 | `proxyActive` | 画质卡 |
+   * | --- | --- | --- |
+   * | 快照读不到（`snapshot === null`） | `null` | 「状态未知」 |
+   * | 身份读不到 | `null` | 「状态未知」 |
+   * | `page` 身份（本就不需要代理） | `false` | 「未接管」（正确：没替换） |
+   * | 开关开 **且** 有凭据 | `true` | 走原来的对比逻辑（可能说「无提升」/「已解锁」） |
+   * | 其余（开关关 / 没凭据） | `false` | 「未接管」+ 本页档位 |
+   *
+   * ⚠️ 判据本身仍然只在 `summary-view.ts` 一处，本文件只负责**把事实算对**。
+   */
+  const identity = input.streamingIdentity ?? null;
+  const proxyActive: boolean | null =
+    snapshot === null
+      ? null
+      : identity === null
+        ? null
+        : identity === 'page'
+          ? false
+          : snapshot.proxy.enabled && snapshot.proxy.hasCredential;
+
+  const unlock = describeUnlock(pageView, proxyActive);
 
   /**
    * BV 四态。**只在这一处调用** `buildBvState()` —— 判据集中在那个纯函数里，
@@ -1310,6 +1377,11 @@ export async function loadPanelModel(input: {
     accountKnown: replies.account !== null,
     /** ⚠️ 结局**原样**传下去（`unanswered` 与 `absent` 表现必须不同） */
     loading,
+    /**
+     * 画质卡的「实际是否在替换」判据要用身份（2026-11-28）。
+     * **原样透传上面那一份**，不在这里再读一次。
+     */
+    ...(streamingIdentity !== undefined ? { streamingIdentity } : {}),
   });
 }
 

@@ -12,6 +12,8 @@
  * 两份实现意味着这个 bug 有机会只在一处复发。
  */
 
+import type { Capability } from '@shared/types/playinfo';
+
 /**
  * 高度 → 画质短语。
  *
@@ -174,12 +176,58 @@ export function qualityLabels(ids: readonly number[], maxHeight: number): string
   }
 
   /**
-   * 一个可做徽章的档都没有（比如只有 720/480，或 id 全是表外的）
-   * → 退回高度标签，**不猜档位、也不让徽章区空着**。
+   * ## ⚠️ 有 id、但一个都不值得做徽章 → **返回 `[]`，不许退回高度**
+   *
+   * 这里原来是"退回 `heightLabel(maxHeight)`，不让徽章区空着"。
+   * **那条兜底是错的**，2026-11-28 真机日志（`pluma-log-20261128-010600.json`）
+   * 把它抓了个正着：
+   *
+   * ```
+   * 下发轨道 视频 = 886p/cc7 · 886p/cc12 · 590p · 394p · 294p   （id = 80/64/32/16）
+   * 画面 1920x886 · quality id = 80 → B站 档位 1080P
+   * 复算 886/1080 = 0.820、590/720 = 0.819、394/480 = 0.821、294/360 = 0.817
+   * ```
+   *
+   * 这条阶梯是 **1080/720/480/360 各乘 0.82 的裁切版**（宽银幕去黑边，高度变了）。
+   * 而 `heightLabel(886)` 走 `>=720` 分支 → **「720P」**，比真实档位低一整档。
+   *
+   * **判据的基础**：`id` 是档位的权威，`height` 只是像素。
+   * 有 id 就说明"档位是已知的"，此时**退回高度就是拿一个不可信的量去猜一个已知的量**。
+   * 只有 `ids.length === 0`（完全没有 id）时，像素高度才是唯一可信量 —— 那种情况
+   * 上面的第一个分支已经处理了。
+   *
+   * ⚠️ **不要为了"别让徽章区空着"把这条兜底加回来**：空着是诚实的
+   * （"没有值得单独标的额外档"），而猜一个错档位是谎报。未接管卡更不能用它 ——
+   * 那张卡要报**事实档位**，走 `pageTierLabel()`，不是这里。
    */
-  if (out.length === 0) {
-    const fallback = heightLabel(maxHeight);
-    return fallback ? [fallback] : [];
-  }
   return out;
+}
+
+/**
+ * **本页（或某个账号）实际的画质档位** —— 事实陈述，不是"额外拿到了什么"。
+ *
+ * ## 与 `qualityLabels()` 的分工（别混用）
+ *
+ * | 函数 | 回答的问题 | 用途 |
+ * | --- | --- | --- |
+ * | `qualityLabels()` | "这个身份**额外**拿到了哪些值得单独标的档" | 徽章（已解锁 / 已取得） |
+ * | `pageTierLabel()` | "这一页现在是**哪一档**" | 未接管画的画质卡、诊断事实行 |
+ *
+ * 前者是**价值判断**（1080P 谁都有，不标），后者是**事实陈述**（这一页就是 1080P）。
+ * 所以后者**不经过 `BADGE_QUALITY_NAMES`，也不经过 `PGC_HIDDEN_BADGES`** ——
+ * 那两条规则的理由是"标出来是废话"，只对"能力/价值"成立，对"事实"不成立。
+ *
+ * ## 判据
+ *
+ * 1. `topQualityIds` 里**最大的 id** 命中 `QUALITY_NAMES` → 用它（"档位是权威"）
+ * 2. 否则退回 `heightLabel(maxHeight)`（此时确实只能按像素猜）
+ *
+ * ⚠️ 排序这一步与 `summary-view.ts` 的 `anchorText()` **完全一致**
+ * （`capabilityOf()` 已按 id 降序，这里再排一次是"不信任调用方"）。
+ * 两处必须同口径，否则同一个页面会在"锚点"和"未接管卡"上说两个档。
+ */
+export function pageTierLabel(cap: Pick<Capability, 'topQualityIds' | 'maxHeight'>): string {
+  const topId = [...cap.topQualityIds].sort((a, b) => b - a)[0];
+  const byId = topId === undefined ? undefined : QUALITY_NAMES[topId];
+  return byId ?? heightLabel(cap.maxHeight);
 }

@@ -115,6 +115,14 @@ export interface BadgeInput {
    */
   dolbyVisionAvailable?: boolean;
   /**
+   * 本次 playurl 下发的视频轨（**只** `id` 与高度 `h`）。
+   *
+   * 用途：把"当前播放高度"反查成**档位**（`id=80` → 1080P）。
+   * 没有它就只能按像素高度猜，而宽银幕裁切视频（1920×886）会被猜低一整档。
+   * 缺省 / 空数组 → 退回 `heightLabel()`，与旧行为一致。
+   */
+  videoTracks?: { id: number; h: number }[];
+  /**
    * 上一次成功观测到的播放高度（0 表示从未观测到）。
    *
    * 用途：本次读到 0 时不要清空已有信息——那会让角标在切画质瞬间
@@ -130,7 +138,7 @@ export interface BadgeInput {
  * 这里**保留导出**，因为角标的既有测试与调用方都从这里取；
  * 不要再写第二份 —— 8K/4K 的顺序曾经写反过，一份就够复发一次了。
  */
-import { heightLabel } from '@shared/utils/quality';
+import { QUALITY_NAMES, heightLabel } from '@shared/utils/quality';
 
 export { heightLabel };
 
@@ -236,6 +244,58 @@ export function audioChip(family: string): string | null {
 }
 
 /**
+ * 播放高度 → **档位短语**：在本次 playurl 的轨里找同高度的轨，取其中**最小 id**。
+ *
+ * ## 为什么不能只用 `heightLabel(videoHeight)`
+ *
+ * `<video>.videoHeight` 是**像素**。1920×886 的宽银幕裁切视频（去黑边后高度变了）
+ * 像素高度 886 落进 `heightLabel()` 的 `>=720` 区间 → 说成 **720P**，
+ * 而 B站 的档位是 `id=80` → **1080P**。真机日志（`pluma-log-20261128-010600.json`）：
+ *
+ * ```
+ * 轨道 886p/590p/394p/294p（id 80/64/32/16）· 画面 1920x886
+ * 复算 886/1080 = 0.820 · 590/720 = 0.819 · 394/480 = 0.821 · 294/360 = 0.817
+ * ```
+ *
+ * ## 为什么取**最小** id，而不是最大
+ *
+ * 同一高度上会并存多个档：`{125 HDR, 112 1080P+, 80 1080P}`。
+ * 而 `<video>` **无法证明**它正在放哪一条（同一个 height 下三条轨像素完全一样）。
+ * 取最大 id 会把 SDR 说成 HDR / 把普通档说成高码率 —— **那是夸大**。
+ * 取最小 id 得到的是"这个高度上的**基础档**"，是**不夸大**的说法。
+ *
+ * 这与 `badge-content.ts` 开头那条纪律一致：*看到"HDR"就必须真的是 HDR*。
+ * HDR/DV 的正面判断仍走原来的三条件（`dolbyVisionAvailable` + 高度 + HEVC），
+ * 本函数**不参与**、也**不会**把档位说成 HDR。
+ *
+ * ## 边界
+ *
+ * - 没有同高度的轨（还没收到 playurl / 活动页）→ `heightLabel(height)`
+ * - 表外 id → `heightLabel(height)`
+ *
+ * ⚠️ **不改 `heightLabel()` 的阈值**：那只是把错位区间挪个位置（见 `quality.ts` 文件头）。
+ *
+ * @param tracks 本次 playurl 的视频轨（只 `id` 与 `h`）
+ * @param height 当前播放高度（`<video>.videoHeight`）
+ */
+export function tierLabelAtHeight(
+  tracks: readonly { id: number; h: number }[] | undefined,
+  height: number,
+): string {
+  if (!tracks || tracks.length === 0) return heightLabel(height);
+
+  const sameHeight = tracks.filter((t) => t.h === height && t.id > 0);
+  if (sameHeight.length === 0) return heightLabel(height);
+
+  // 取最小 id：那是"这个高度上的基础档"，不夸大（见上面的论证）
+  let baseId = Number.POSITIVE_INFINITY;
+  for (const t of sameHeight) {
+    if (t.id < baseId) baseId = t.id;
+  }
+  return QUALITY_NAMES[baseId] ?? heightLabel(height);
+}
+
+/**
  * 生成角标内容。
  *
  * ## 决策规则（2026-11-27 改，ADR 0046 §四）
@@ -321,7 +381,8 @@ export function buildBadge(input: BadgeInput): BadgeContent {
       return {
         visible: true,
         idle,
-        label: heightLabel(lastKnown),
+        // 与主路径同一判据：有轨就按档位，没轨才按像素（同一个 bug 的两处出口）
+        label: tierLabelAtHeight(input.videoTracks, lastKnown),
         chips,
         detail: withIdlePrefix(`画面正在切换（上次 ${String(lastKnown)}p）`),
       };
@@ -367,7 +428,19 @@ export function buildBadge(input: BadgeInput): BadgeContent {
   const isDolbyVision =
     input.dolbyVisionAvailable === true && input.playingHeight >= 2160 && isHevc;
 
-  const label = isDolbyVision ? '杜比视界' : heightLabel(input.playingHeight);
+  /**
+   * ## 主文案的来源：**档位优先，像素兜底**（2026-11-28）
+   *
+   * 旧实现是 `heightLabel(input.playingHeight)` —— 只按像素猜，于是
+   * 886 的裁切视频被说成 720P。现在先按 playurl 的轨反查档位（`tierLabelAtHeight`）。
+   *
+   * ⚠️ DV 那条判据**一个字没改**（`dolbyVisionAvailable` + 高度 >= 2160 + HEVC），
+   * 而且它优先级仍高于档位名 —— 那是因为它有**三条正面证据**；
+   * 而"档位名"只证明分辨率档，不证明 HDR/DV，所以不能反过来覆盖 DV。
+   */
+  const label = isDolbyVision
+    ? '杜比视界'
+    : tierLabelAtHeight(input.videoTracks, input.playingHeight);
 
   /**
    * ## HDR 徽章已移除（2026-10-26 实测决定）

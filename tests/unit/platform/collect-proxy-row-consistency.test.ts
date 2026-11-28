@@ -96,11 +96,17 @@ afterEach(() => {
 });
 
 /** 取总开关那一行 */
-async function proxyRow(): Promise<{ label: string; value: string; ok?: boolean; title?: string }> {
+async function proxyRow(): Promise<{
+  label: string;
+  value: string;
+  ok?: boolean;
+  title?: string;
+  informational?: boolean;
+}> {
   const rows = await collectFacts({ pageView: null });
   const row = rows.find((r) => r.label === PROXY_ROW);
   expect(row, `没有产出「${PROXY_ROW}」行`).toBeDefined();
-  return row as { label: string; value: string; ok?: boolean };
+  return row as { label: string; value: string; ok?: boolean; informational?: boolean };
 }
 
 describe('★ 第 6 项：`enabled` 是唯一判据，`ruleCount` 只作信息展示', () => {
@@ -147,19 +153,27 @@ describe('★ 第 6 项：`enabled` 是唯一判据，`ruleCount` 只作信息�
     expect(row.value).not.toContain('不一致');
   });
 
-  it('★ 反向：enabled=false → ok 必须为 false（关着是状态，但要能被 tipFor 识别）', async () => {
+  it('★ 反向：enabled=false → **informational**（关着是用户的选择，不是故障）', async () => {
+    /**
+     * ⚠️ 2026-11-28 口径反转（用户真机 `pluma-log-20261128-185850.json`）：
+     * 旧断言主张 `ok: false`，于是"用户自己关掉总开关"在体检里变成一个红点
+     * （`factCounts.bad = 1`）。`02-ui-spec.md` §7 明令「把开关关闭表达成功能失败」
+     * 是反模式 —— 面板上已经有「代理已关闭，请求以主账号身份发出」这句说明。
+     */
     installChrome({ enabled: false, ruleCount: 0 }, { path: [], tab: [] });
     const row = await proxyRow();
 
-    expect(row.ok).toBe(false);
-    expect(row.value).toBe('已关闭');
+    expect(row.ok).toBeUndefined();
+    expect(row.informational).toBe(true);
+    expect(row.value).toBe('已关闭'); // 文案照实说，只是不再是红点
   });
 
-  it('反向：enabled=false 但 ruleCount 有值（关的那一刻残留）→ 仍然是 ok:false', async () => {
+  it('反向：enabled=false 但 ruleCount 有值（关的那一刻残留）→ 仍然 informational', async () => {
     installChrome({ enabled: false, ruleCount: 3 }, { path: [10001], tab: [] });
     const row = await proxyRow();
 
-    expect(row.ok).toBe(false);
+    expect(row.ok).toBeUndefined();
+    expect(row.informational).toBe(true);
     expect(row.value).toBe('已关闭');
   });
 });
@@ -181,10 +195,17 @@ describe('★ 与 popup-state 口径一致：同一个状态，两处不能说�
 });
 
 describe('★ tipFor() 三态行为未被本次改动改变', () => {
-  it('enabled=false → 报「代理已关闭」（走 ok===false 分支）', async () => {
+  it('enabled=false → **不再**报「代理已关闭」（关着不是故障，2026-11-28 口径反转）', async () => {
+    /**
+     * 旧行为：`ok:false` → `tipFor()` 报「代理已关闭」。
+     * 现在这一行是 informational，提示语交给面板那句「代理已关闭，请求以主账号身份发出」，
+     * 体检的 tip **不该**再把它说成需要处理的事。
+     */
     installChrome({ enabled: false, ruleCount: 0 }, { path: [], tab: [] });
     const rows = await collectFacts({ pageView: null });
-    expect(tipFor(rows)).toContain('代理已关闭');
+    const tip = tipFor(rows);
+    expect(tip).not.toContain('代理已关闭');
+    expect(tip).not.toContain('异常');
   });
 
   it('第 7 项的行不存在（dnrRuleIds=null）→ 中性「状态未知」，且不含"没装上"', async () => {

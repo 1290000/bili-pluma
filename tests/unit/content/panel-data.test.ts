@@ -418,12 +418,18 @@ describe('buildPanelModel：总开关关着时画质卡报"本页事实"', () =>
       pageKind: 'play',
       accountKnown: true,
       pageStateKind: 'ok',
+      /**
+       * ⚠️ 2026-11-28：判据改成"实际是否在替换"之后，**身份是必需输入**
+       * （`page` 身份 = 本就不需要代理 → `false`；`extension` + 有凭据 + 开关开 → `true`）。
+       * 不给身份 = 读不到 = 「状态未知」，那是另一条用例。
+       */
+      streamingIdentity: 'extension',
     });
     expect(model.quality.unlock).not.toBeNull();
     expect(model.quality.unlock?.title).toBe('未接管');
     expect(model.quality.unlock?.improved).toBe(false);
     expect(model.quality.proxyEnabled).toBe(false);
-    expect(model.quality.pill).toBe('已停用');
+    expect(model.quality.pill).toBe('未接管');
   });
 
   it('★★ 开关状态读不到（`proxy.enabled === null`）→ 标题「状态未知」，不是"已接管"', () => {
@@ -444,6 +450,12 @@ describe('buildPanelModel：总开关关着时画质卡报"本页事实"', () =>
       pageKind: 'play',
       accountKnown: true,
       pageStateKind: 'ok',
+      /**
+       * ⚠️ 身份要给 `extension`：否则 `proxyActive` 会**因为身份读不到**先落 `null`，
+       * 本条就变成在测"身份未知"，而不是它想测的"开关状态读不到" ——
+       * 两个变量混在一个断言里，正是本文件别处记过的那类事故。
+       */
+      streamingIdentity: 'extension',
     });
     expect(model.quality.unlock?.title).toBe('状态未知');
     expect(model.quality.unlock?.title).not.toBe('已解锁');
@@ -461,6 +473,75 @@ describe('buildPanelModel：总开关关着时画质卡报"本页事实"', () =>
       pageStateKind: 'ok',
     });
     expect(model.quality.unlock).not.toBeNull();
+  });
+
+  it('★★★ 真机现场（2026-11-28）：开关开 + **无凭据** → 「未接管」，不许说「无提升（源限制）」', () => {
+    /**
+     * ## 这条是用户当天报的 bug 的回归
+     *
+     * 真机日志（`pluma-log-20261128-173756.json`）：用户没登录扩展账号，
+     * 「播放代理总开关 = 已开启（0 条路径规则）」—— 一条规则都没装，
+     * 而画质卡写着「无提升（源限制） · 主账号最高 1080P」。
+     *
+     * 根因：旧代码把**用户开关**（`proxy.enabled`）当成了"在代理"，于是走
+     * `proxyEnabled === true` 分支，拿 SSR 基线和页面自己那次取流做对比，
+     * 两侧都是 1080P（id 80）→ 判成「无提升（源限制）」。
+     *
+     * 反例：把 `proxyActive` 改回 `snapshot.proxy.enabled` → 本条必红
+     * （标题会变成「无提升（源限制）」）。
+     */
+    const cap1080 = {
+      maxHeight: 1080,
+      maxFrameRate: 30,
+      maxFrameRateAtTopHeight: 30,
+      hasHiRes: false,
+      hasDolbyAudio: false,
+      providesDolbyVision: false,
+      topTrack: null,
+      videoCount: 3,
+      audioCount: 1,
+      topQualityIds: [80],
+    };
+    const model = buildPanelModel({
+      snapshot: snapshot({ proxy: { enabled: true, hasCredential: false, ruleCount: 0 } }),
+      pageView: {
+        pageKey: 'BV1xx411c7mD',
+        p: 1,
+        updatedAt: 0,
+        primary: {
+          usable: true,
+          reason: 'ssr',
+          capability: cap1080,
+          user: null,
+          mid: null,
+          loggedIn: 'yes',
+        },
+        playback: { capability: cap1080 },
+        diff: {
+          heightGain: 0,
+          frameRateGain: 0,
+          hiResGained: false,
+          dolbyAudioGained: false,
+          dolbyVisionGained: false,
+          improved: false,
+        },
+      },
+      primary: PRIMARY,
+      clean: null,
+      playInfo: VIDEO_PAGE,
+      pageKind: 'play',
+      accountKnown: true,
+      pageStateKind: 'ok',
+      streamingIdentity: 'extension',
+    });
+
+    expect(model.quality.unlock?.title).toBe('未接管');
+    expect(model.quality.unlock?.anchor).toBe('浏览器当前账号提供');
+    expect(model.quality.unlock?.badges).toEqual(['1080P']);
+    // 那句话把"我们没干活"说成了"视频源就到这儿了"—— 一个字都不许出现
+    const shown = JSON.stringify(model.quality);
+    expect(shown).not.toContain('无提升');
+    expect(shown).not.toContain('源限制');
   });
 
   it('非播放页整体不画解锁卡', () => {

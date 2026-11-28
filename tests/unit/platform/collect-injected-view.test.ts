@@ -197,6 +197,42 @@ describe('★ 传 view：用传递进来的那份，不查标签页', () => {
     expect(pb?.value).toContain('尚未收到');
   });
 
+  it('★★★ 886p 裁切视频：事实行说「1080P」并附注画面高度', async () => {
+    /**
+     * 现场（`pluma-log-20261128-010600.json`）：`id=80`(1080P) + 画面 1920x886。
+     *
+     * 旧实现印的是「最高 886p」—— 看日志的人会以为是解析错误。
+     * 现在印「最高 1080P（画面高度 886p，裁切/非 16:9）」，一眼看出是裁切。
+     *
+     * 反例：把 `tierWithHeightNote()` 换回 `String(cap.maxHeight) + 'p'`
+     * → 第一条断言必红（value 里没有 1080P）。
+     */
+    const rows = await collectFacts({
+      pageView: view({
+        playback: {
+          capability: {
+            maxHeight: 886,
+            maxFrameRate: 25,
+            maxFrameRateAtTopHeight: 25,
+            hasHiRes: false,
+            hasDolbyAudio: false,
+            providesDolbyVision: false,
+            topTrack: null,
+            videoCount: 12,
+            audioCount: 3,
+            topQualityIds: [80, 64, 32, 16],
+          },
+        },
+      }),
+    });
+    const pb = rows.find((r) => r.label === '取流账号（页面 playurl 响应）');
+    expect(pb?.value).toContain('1080P');
+    expect(pb?.value).toContain('886p');
+    expect(pb?.value).toContain('12 条视频轨');
+    // 附注只在这种情况下出现：档位名 != 像素高度名
+    expect(pb?.value).toContain('裁切');
+  });
+
   it('playback 有对象但 capability 为 null → "收到但解析不出轨道"', async () => {
     const rows = await collectFacts({ pageView: view({ playback: { capability: null } }) });
     const pb = rows.find((r) => r.label === '取流账号（页面 playurl 响应）');
@@ -281,11 +317,48 @@ describe('★ diag/facts 失败 / 部分失败时的降级（2026-11-09 真机�
     expect(rows.find((r) => r.label === 'DNR 全局路径规则')?.ok).toBe(true);
   });
 
-  it('★ DNR 读到了但确实是 0 条 → ok:false（这一支允许报警）', async () => {
-    /**
-     * 与"读不到"必须区分：这里读到了，规则确实是 0 条 ——
-     * 那是 `01` 说的**最危险状态**（以为在代理，其实一条都没有），该报警。
-     */
+  /**
+   * ## `DNR 全局路径规则 = 0` 的**三态**（2026-11-28 改判据）
+   *
+   * 旧判据是"读到 0 条就 `ok:false`"。于是 guest 态（没登录、压根没有装规则的
+   * 理由）也被标红 —— 而同一份日志里「播放代理总开关 = 已开启（0 条路径规则）」
+   * 却是 OK，两行相邻却对同一件事给出相反判断。
+   *
+   * 现在：**只有「本可装却没装」才算故障**（开关开 + 有凭据 + 用扩展身份）。
+   */
+  it('★★ 读到 0 条 + 开关开 + 有凭据 + extension → **仍然 ok:false**（真故障不许放过）', async () => {
+    installChrome({
+      runtime: {
+        sendMessage: async (m: { type?: string }) => {
+          if (m.type === 'proxy/status')
+            return { type: 'proxy/status:ok', enabled: true, ruleCount: 0 };
+          if (m.type === 'diag/facts') {
+            return {
+              type: 'diag/facts:ok',
+              facts: {
+                incognitoAllowed: true,
+                windows: null,
+                cookieStores: null,
+                dnrRuleIds: { path: [], tab: [] },
+              },
+            };
+          }
+          return { type: 'stats/recent:ok', buckets: [] };
+        },
+        getManifest: () => ({ version: '0.0.0-test', incognito: 'split' }),
+      },
+      // 有凭据 + 默认身份 extension ⇒ 本该装上规则
+      storage: { local: { get: async () => ({ 'pluma:vault:blob': 'blob' }) } },
+    });
+
+    const rows = await collectFacts({ pageView: null });
+    const pathRow = rows.find((r) => r.label === 'DNR 全局路径规则');
+    expect(pathRow).toBeDefined();
+    expect(pathRow?.ok, '本可装却没装 —— 必须报警').toBe(false);
+    expect(pathRow?.informational).not.toBe(true);
+  });
+
+  it('★★★ 读到 0 条 + 无凭据（guest）→ informational（不是故障）', async () => {
     installWithDiagReply({
       type: 'diag/facts:ok',
       facts: {
@@ -295,10 +368,39 @@ describe('★ diag/facts 失败 / 部分失败时的降级（2026-11-09 真机�
         dnrRuleIds: { path: [], tab: [] },
       },
     });
+    // 默认 storage 里没有 vault blob ⇒ hasCredential = false
     const rows = await collectFacts({ pageView: null });
     const pathRow = rows.find((r) => r.label === 'DNR 全局路径规则');
-    expect(pathRow).toBeDefined();
-    expect(pathRow?.ok).toBe(false);
+    expect(pathRow?.informational, '没登录时 0 条是正常').toBe(true);
+    expect(pathRow?.ok).toBeUndefined();
+  });
+
+  it('★★ 读到 0 条 + 总开关关着 → informational', async () => {
+    installChrome({
+      runtime: {
+        sendMessage: async (m: { type?: string }) => {
+          if (m.type === 'proxy/status')
+            return { type: 'proxy/status:ok', enabled: false, ruleCount: 0 };
+          if (m.type === 'diag/facts') {
+            return {
+              type: 'diag/facts:ok',
+              facts: {
+                incognitoAllowed: true,
+                windows: null,
+                cookieStores: null,
+                dnrRuleIds: { path: [], tab: [] },
+              },
+            };
+          }
+          return { type: 'stats/recent:ok', buckets: [] };
+        },
+        getManifest: () => ({ version: '0.0.0-test', incognito: 'split' }),
+      },
+      storage: { local: { get: async () => ({ 'pluma:vault:blob': 'blob' }) } },
+    });
+
+    const rows = await collectFacts({ pageView: null });
+    expect(rows.find((r) => r.label === 'DNR 全局路径规则')?.informational).toBe(true);
   });
 
   it('★★ 标签页规则 0 + 非播放页 → 中性（不再把首页误报成异常）', async () => {
@@ -534,8 +636,15 @@ describe('★ 纯信息行的 informational 标记', () => {
       expect(row?.informational, `${label} 必须标记为纯信息`).toBe(true);
     }
 
-    // 反例哨兵：真故障行不许被标成纯信息
-    const proxyRow = rows.find((r) => r.label === '取流账号凭据');
+    /**
+     * 反例哨兵：**真判断行**不许被标成纯信息。
+     *
+     * ⚠️ 2026-11-28 换过哨兵：原来用「取流账号凭据」，但它在 guest 态
+     * **已经改成 informational 了**（没登录是合法形态）。用一行"会随状态改变
+     * 档位"的行当哨兵，等于让这条断言在某些 fixture 下自相矛盾。
+     * 改用「播放代理总开关」—— 它是**永远参与判断**的行（enabled 就是判据本身）。
+     */
+    const proxyRow = rows.find((r) => r.label === '播放代理总开关');
     expect(proxyRow?.informational).not.toBe(true);
   });
 

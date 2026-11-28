@@ -58,6 +58,40 @@ function quality(overrides: Partial<QualityView> = {}): QualityView {
   };
 }
 
+/**
+ * `qualityTab()` 的 `proxyUsable` 决定总开关**会不会灰掉**（`disabled` + `dim`）。
+ *
+ * 本文件测的是**画质卡渲染**，不关心那条判据，所以默认给"可用"
+ * （`proxyUsable: true`）。灰掉的判据在
+ * `tests/unit/content/panel/proxy-usable.test.ts`。
+ *
+ * ⚠️ 2026-11-28：从 `describe('画质 Tab')` 内部**提到模块级** ——
+ * 前面的「行内注脚」用例也要用它，而块级 `const` 在 `describe` 外面看不见
+ * （掉线留下的半成品就是这么红的：`Cannot find name 'QUALITY_ACTS_EXTRA'`）。
+ */
+const QUALITY_ACTS_EXTRA = {
+  proxyUsable: true,
+  gotoAccount: () => undefined,
+  /**
+   * 屏蔽 PCDN（2026-11-21 从「显示」Tab 迁来，入口重排 C-1）：
+   * 默认给"已读到、关着" —— 让不关心它的用例拿到可点控件。
+   * 「还没读到」与「读失败」两个态在下面各有专门用例。
+   */
+  pcdnFilterEnabled: false as boolean | null,
+  pcdnFilterReadFailed: false,
+  togglePcdnFilter: () => undefined,
+  /**
+   * 复制 BV（2026-11-23，第 4 步）：**必填**，不给就编不过。
+   *
+   * 为什么不设成可选：可选会让"忘了接"的调用点静默变成死控件
+   * （点了没反应），而 handoff §2.3 第 9 条明确"死控件比没有更糟"。
+   *
+   * 本文件只测渲染形状，不关心复制行为 —— 复制接线与三结局在
+   * `tests/unit/content/panel/bv-chip.test.ts` 与 `panel-write.test.ts`。
+   */
+  copyBv: () => undefined,
+} as const;
+
 /** 一整套默认净化偏好 */
 function prefs(overrides: Partial<CleanPreferences> = {}): CleanPreferences {
   return {
@@ -76,38 +110,74 @@ function checkboxFor(root: HTMLElement, label: string): HTMLInputElement | null 
   return null;
 }
 
-describe('画质 Tab', () => {
-  /**
-   * `qualityTab()` 的 `proxyUsable` 决定总开关是"照常切换"还是"点了跳账号页"
-   * （2026-11-27，ADR 0046）。
-   *
-   * 本文件测的是**画质卡渲染**，不关心那条判据，所以默认给
-   * "可点、照常切换"（`proxyUsable: true` + 一个空的 `gotoAccount`）。
-   * 跳转判据的测试在 `tests/unit/content/panel/proxy-usable.test.ts`。
-   */
-  const QUALITY_ACTS_EXTRA = {
-    proxyUsable: true,
-    gotoAccount: () => undefined,
-    /**
-     * 屏蔽 PCDN（2026-11-21 从「显示」Tab 迁来，入口重排 C-1）：
-     * 默认给"已读到、关着" —— 让不关心它的用例拿到可点控件。
-     * 「还没读到」与「读失败」两个态在下面各有专门用例。
-     */
-    pcdnFilterEnabled: false as boolean | null,
-    pcdnFilterReadFailed: false,
-    togglePcdnFilter: () => undefined,
-    /**
-     * 复制 BV（2026-11-23，第 4 步）：**必填**，不给就编不过。
-     *
-     * 为什么不设成可选：可选会让"忘了接"的调用点静默变成死控件
-     * （点了没反应），而 handoff §2.3 第 9 条明确"死控件比没有更糟"。
-     *
-     * 本文件只测渲染形状，不关心复制行为 —— 复制接线与三结局在
-     * `tests/unit/content/panel/bv-chip.test.ts` 与 `panel-write.test.ts`。
-     */
-    copyBv: () => undefined,
-  } as const;
+/**
+ * ## 行内注脚（2026-11-28）
+ *
+ * `not-configured` 的「还没配置取流账号」是**胶囊的注脚**（"「未配置」是什么意思"），
+ * 不是第二条结论。用户真机看到的是一个胶囊 + 一行悬空的灰字，还白占一行高度。
+ *
+ * 判据：`QualityView.lineInline === true` 时塞进 `.pane-head`，
+ * 否则仍是一个独立的 `<p class="pane-line">`（其它状态一个字不改）。
+ *
+ * ⚠️ 两个待测状态都用**真实来源**构造（`describePopup()` 的产物），
+ * 不手写 `{ pill, tone }` —— 那样"谁该 inline"就成了测试自己说了算。
+ */
+describe('★★ 画质 Tab：行内注脚 vs 独立成行', () => {
+  const acts = { ...QUALITY_ACTS_EXTRA, toggleProxy: () => undefined, copyBv: () => undefined };
 
+  it('★★★ 未配置态 → 文案在 head 里，且**没有**独立成行的 .pane-line', () => {
+    /**
+     * 反例：把 `lineInline` 去掉（回到 `<p class="pane-line">`）→ 两条必红。
+     */
+    const box = qualityTab(
+      quality({ pill: '未配置', tone: 'neutral', line: '还没配置取流账号', lineInline: true }),
+      acts,
+    );
+
+    const head = box.querySelector('.pane-head');
+    expect(head?.textContent).toContain('还没配置取流账号');
+    expect(box.querySelector('.pane-line'), '不该再另起一行').toBeNull();
+  });
+
+  it('★★★ 行内注脚是 head 的**子节点**，且不是 `<p>`（不占整行）', () => {
+    const box = qualityTab(
+      quality({ pill: '未配置', tone: 'neutral', line: '还没配置取流账号', lineInline: true }),
+      acts,
+    );
+    const inline = box.querySelector('.pane-line-inline');
+    expect(inline).not.toBeNull();
+    expect(inline?.parentElement?.className).toContain('pane-head');
+    expect(inline?.tagName, '行内注脚必须是小元素，不能是 <p>').not.toBe('P');
+  });
+
+  it('★★ 其它状态（`self` 身份那句长文案）仍然**独立成行**', () => {
+    /**
+     * 这是"另一件事"（归因），不是胶囊的注脚 —— 两种形态必须共存，
+     * 不许为了让未配置那条好看而把所有 line 都塞进 head。
+     */
+    const box = qualityTab(
+      quality({
+        pill: '无需代理',
+        tone: 'neutral',
+        line: '取流账号与当前登录账号是同一个，不需要替换身份',
+        lineInline: false,
+      }),
+      acts,
+    );
+
+    const line = box.querySelector('p.pane-line');
+    expect(line?.textContent).toContain('取流账号与当前登录账号是同一个');
+    expect(box.querySelector('.pane-head .pane-line-inline')).toBeNull();
+  });
+
+  it('★ `line` 为空时两种形态都不渲染（不发明空行）', () => {
+    const box = qualityTab(quality({ line: null, lineInline: true }), acts);
+    expect(box.querySelector('.pane-line')).toBeNull();
+    expect(box.querySelector('.pane-line-inline')).toBeNull();
+  });
+});
+
+describe('画质 Tab', () => {
   it('★ 非播放页不渲染解锁卡，也不补一句"当前页不是播放页"', () => {
     /**
      * `02-ui-spec.md` §3 状态 5 定稿：非视频页**两处都不渲染**。
@@ -538,6 +608,8 @@ const DISPLAY_ACTS = {
   feedAccountEnabled: false,
   toggleFeedAccount: () => undefined,
   hasCredential: false,
+  /** 2026-11-27 23:06：无凭据时推荐流开关"可点 → 跳账号页"。本文件不关心它 */
+  gotoAccount: () => undefined,
   /** 默认不是"读失败"态（大多数用例不关心角标读取结局） */
   badgeReadFailed: false,
 } as const;
@@ -736,16 +808,27 @@ describe('账号 Tab', () => {
    * | 有凭据但读不出资料 | 卡片里的专门文案（不变） |
    * | 完全不知道（`unknown`） | 一句「账号信息读取失败，稍后重试」+ **一个按钮都不给** |
    */
-  it('★★ 真没配置 → 引导卡（不再是那句「还没有配置取流账号」）', () => {
+  /**
+   * ## ⚠️ 口径第二次反转（2026-11-27 23:14）
+   *
+   * 依次是：那句「还没有配置取流账号」→（白天）引导卡 `.acct-intro` →（23:14）**都删掉**。
+   * 现在"真没配置"这一态**由登录按钮本身承担**：它是实心主操作
+   * （`acct-btn accent` + 扫码图标），不再是灰字，也不再包一张卡。
+   */
+  it('★★ 真没配置 → 登录按钮是**实心主操作**，且没有引导卡', () => {
     const box = accountTab(
       account({ playback: null, hasCredential: false, unknown: false }),
       Date.now(),
       'play',
       ACTS,
     );
-    expect(box.querySelector('.acct-intro')).not.toBeNull();
-    expect(box.textContent).toContain('尚未登录扩展账号');
+    expect(box.querySelector('.acct-intro'), '引导卡已删除').toBeNull();
     expect(box.textContent).not.toContain('还没有配置取流账号');
+
+    const buttons = [...box.querySelectorAll('.acct-btn')];
+    const loginBtns = buttons.filter((b) => (b.textContent ?? '').includes('扫码登录取流账号'));
+    expect(loginBtns.length, '未登录时必须有扫码按钮').toBe(1);
+    expect(loginBtns[0]?.classList.contains('accent'), '未登录时它是唯一的主操作').toBe(true);
   });
 
   it('★★ 有凭据但读不出资料 → 专门文案（不是「没配置」）', () => {
@@ -1179,17 +1262,22 @@ describe('取流身份胶囊（步骤 4，2026-11-11）', () => {
       expect(box.textContent).not.toContain('还没有配置取流账号');
     });
 
-    it('★★ extension + 无凭据 → **渲染**引导卡（对照组）', () => {
+    it('★★ extension + 无凭据 → 登录按钮是**实心主操作**（对照组）', () => {
       /**
-       * 对照组：证明上面那条不是"恒不渲染"。
+       * 对照组：证明上面那条不是"恒不可点/恒不凸显"。
        * 唯一差别是 `streamingIdentity` 的取值。
+       *
+       * ⚠️ 引导卡已删（23:14），所以"是不是未登录态"由**登录按钮的分量**表达：
+       * `accent`（实心主操作）而不是 `ghost`。
        */
       const box = renderWith('extension');
-      expect(box.querySelector('.acct-intro')).not.toBeNull();
-      expect(box.textContent).toContain('尚未登录扩展账号');
+      const login = [...box.querySelectorAll('.acct-btn')].find((b) =>
+        (b.textContent ?? '').includes('扫码登录取流账号'),
+      );
+      expect(login?.classList.contains('accent')).toBe(true);
     });
 
-    it('⚠️ identity 为 null（还读不出来）→ 走保守判据，仍然渲染引导卡', () => {
+    it('⚠️ identity 为 null（还读不出来）→ 走判据的保守一侧（照常给登录入口）', () => {
       /**
        * 纪律与 popup 一致：**缺参数不改口**。不知道用户选了谁，
        * 就不能替他认定"这个配置是好的"。
@@ -1197,7 +1285,10 @@ describe('取流身份胶囊（步骤 4，2026-11-11）', () => {
        * 反向验证：把 `streamingIdentity === null` 当成 `'page'` → 本用例红。
        */
       const box = renderWith(null);
-      expect(box.querySelector('.acct-intro')).not.toBeNull();
+      const login = [...box.querySelectorAll('.acct-btn')].find((b) =>
+        (b.textContent ?? '').includes('扫码登录取流账号'),
+      );
+      expect(login, '未登录态必须有登录入口').toBeDefined();
     });
 
     it('page + 有凭据（配过但选择不用）→ 也不渲染引导卡', () => {
@@ -1292,15 +1383,22 @@ describe('显示 Tab：首页推荐流开关（2026-11-11 从账号 Tab 迁来�
     expect(feedSwitch(renderDisplay({ hasCredential: true }))?.disabled).toBe(false);
   });
 
-  it('★★ **没有凭据 → 开关灰掉点不动**', () => {
-    /**
-     * 用户原话：「如果用户没有扫码登录扩展账号的话这个开关就灰掉无法点击」。
-     *
-     * 🔁 反向验证：把 \`disabled: !actions.hasCredential\` 改成 \`disabled: false\` → 本用例红。
-     */
+  /**
+   * ## ⚠️ 口径反转（2026-11-27 23:06，ADR 0046 §三）
+   *
+   * 旧断言：无凭据 → **灰掉点不动**（用户 2026-11-11 的原话）。
+   * 定稿：**可点 → 跳「账号」Tab**，且不翻转值 —— 那两个开关现在是一对"导航入口"，
+   * 同一个面板里不该有两套规则。
+   *
+   * 所以这里断言的是"可点 + 值仍是关"；跳转本身在
+   * `tests/unit/content/panel/proxy-usable-wiring.test.ts` 有端到端用例。
+   */
+  it('★★ 没有凭据 → 开关**可点**（点了去账号页），但值仍是关', () => {
     const el = feedSwitch(renderDisplay({ hasCredential: false }));
     expect(el).toBeDefined();
-    expect(el?.disabled).toBe(true);
+    expect(el?.disabled, '无凭据时开关被禁用了 —— 它现在是个导航入口').toBe(false);
+    // 值＝生效状态：无凭据时恒 false（`checked` 的与逻辑一个字没改）
+    expect(el?.checked).toBe(false);
   });
 
   it('★★ 没有凭据时**不再**给出引导语（2026-11-12 task-11 按用户要求删除）', () => {

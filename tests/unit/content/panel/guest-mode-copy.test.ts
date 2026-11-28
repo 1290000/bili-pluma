@@ -63,6 +63,7 @@ function qualityActs(overrides: Record<string, unknown> = {}) {
   return {
     toggleProxy: () => undefined,
     proxyUsable: true,
+    /** 2026-11-27 23:06：没账号时开关"可点 → 跳账号页"。本文件只查文案 */
     gotoAccount: () => undefined,
     pcdnFilterEnabled: false as boolean | null,
     pcdnFilterReadFailed: false,
@@ -78,6 +79,8 @@ function displayActs(overrides: Record<string, unknown> = {}) {
     feedAccountEnabled: false,
     toggleFeedAccount: () => undefined,
     hasCredential: false,
+    /** 2026-11-27 23:06：无凭据时推荐流开关"可点 → 跳账号页". 本文件只查文案 */
+    gotoAccount: () => undefined,
     badgeReadFailed: false,
     ...overrides,
   };
@@ -180,17 +183,20 @@ describe('★★★ 账号 Tab：任何状态都不出现那两句', () => {
     ],
   ];
 
-  it('★★★ 四种账号形态 × 三种身份 × 两种 focus → 一句都没有', () => {
+  it('★★★ 四种账号形态 × 三种身份 → 一句都没有', () => {
+    /**
+     * ⚠️ 2026-11-27 22:42：`accountTab()` 的 `focus` 参数已随"可点跳转"机制一起拆除，
+     * 所以这里少了一层循环。**状态维度不能跟着缩** —— 身份三态 × 账号四态是本文件的
+     * 承重面（被删的句子分别挂在"没凭据"与 `page` 身份两个分支上）。
+     */
     for (const [name, view] of views) {
       for (const identity of ['extension', 'page', null] as const) {
-        for (const focus of ['login', null] as const) {
-          const box = accountTab(view, Date.now(), 'play', accountActs(identity), focus);
-          for (const phrase of BANNED) {
-            expect(
-              textOf(box),
-              `${name} / identity=${String(identity)} / focus=${String(focus)} 出现了「${phrase}」`,
-            ).not.toContain(phrase);
-          }
+        const box = accountTab(view, Date.now(), 'play', accountActs(identity));
+        for (const phrase of BANNED) {
+          expect(
+            textOf(box),
+            `${name} / identity=${String(identity)} 出现了「${phrase}」`,
+          ).not.toContain(phrase);
         }
       }
     }

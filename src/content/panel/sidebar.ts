@@ -458,31 +458,38 @@ export const PANEL_CSS = `
   color: var(--pluma-text-muted);
 }
 
-/* 主操作按钮：只换填充，**高度/圆角/字号完全沿用 「.acct-btn」**。
+/* 主操作按钮：只换填充与字重，**高度/圆角/字号完全沿用 「.acct-btn」**。
    不复用 「.primary-btn」 —— 它字号是 body、还带 「margin-top:2px」，
    与 「.acct-btn」 并排会不等高、基线错开。
 
-   ## 为什么有两个名字（2026-11-27，ADR 0046）
+   ## 只剩一个名字（2026-11-27 23:14）
+   曾经有两个选择器共享同一份声明：
    - 「.acct-btn.accent」 —— 历史名，用在「关于」Tab 的「立即更新」
-   - 「.acct-btn.primary」 —— 语义名，用在「账号」Tab 未登录引导卡的「扫码登录取流账号」
+   - 「.acct-btn.primary」 —— 语义名，用在未登录引导卡的主按钮
 
-   两者**是同一条规则的两个选择器**，不是两份样式：写两份必然漂移
-   （改一处另一处不变，两个主按钮就长得不一样）。
-   ⚠️ 不要把它们合成一个名字再"顺手"改掉某一处调用点 —— 那会让
-   「主操作」这个语义只在一个 Tab 里成立。 */
-.acct-btn.accent,
-.acct-btn.primary {
+   引导卡删掉之后 .acct-btn.primary **没有任何使用者**，已合并回只剩 .acct-btn.accent。
+   ⚠️ 不要为了"语义更准"再加第二个名字 —— 一个没人用的类名只会让下一次改版
+   以为它还在某处生效。 */
+.acct-btn.accent {
   border-color: var(--pluma-accent);
   background: var(--pluma-accent);
   color: var(--pluma-surface);
+  /* 主操作加粗到 600（§6.3 只许 400/600）。与次按钮的差别从"只有底色"
+     变成"底色 + 字重"，一眼能分出主次。 */
+  font-weight: 600;
 }
 
 /* 实心按钮的 hover 不能再叠 「.acct-btn:hover」 那层浅底（会出现"半蓝半灰"），
    改用轻微提亮 */
-.acct-btn.accent:hover:not(:disabled),
-.acct-btn.primary:hover:not(:disabled) {
+.acct-btn.accent:hover:not(:disabled) {
   background: var(--pluma-accent);
   filter: brightness(1.06);
+}
+
+/* 实心按钮的按下反馈比次按钮略轻（0.96 vs 0.94）：它底色饱和，
+   同样幅度压暗时对比更强，不需要更多。 */
+.acct-btn.accent:active:not(:disabled) {
+  filter: brightness(0.96);
 }
 
 /* 英文外链降级为**文字链接**：仍然可聚焦、可键盘触发（它还是个 <button>），
@@ -596,6 +603,27 @@ export const PANEL_CSS = `
   align-items: center;
   /* 2026-11-23（第 4 步）：胶囊右侧多了 BV chip，需要一个固定间距 */
   gap: 8px;
+  /* 2026-11-28：胶囊后面可能跟一句行内注脚（「还没配置取流账号」）。
+     窄屏时让它自己折到第二行，否则长文案会把 BV chip 挤出面板。 */
+  flex-wrap: wrap;
+}
+
+/* 胶囊后面的**行内注脚**（2026-11-28）。
+   它回答的是"「未配置」是什么意思"，跟胶囊同一行读才通顺。
+
+   ⚠️ 实测间距 = .pane-head 的 gap(8px) + 这里的 margin-left(8px) = **16px**。
+   不复用 gap 那一份是刻意的（用户要求"跟在胶囊后面"要看得出来）：
+   16px 恰好是「组内」与「组间」之间的那一档，而 8px 会让它读成胶囊的一部分。
+   若将来觉得太宽，改这里的 margin 而不是动 .pane-head 的 gap（那个还管 BV chip）。
+
+   颜色/字号都走 token（02-ui-spec §6）；**不加任何分隔符**（别发明点号之类的新文案）。
+
+   本段禁止写反引号（模板字符串内部，会把 PANEL_CSS 提前闭合）。 */
+.pane-line-inline {
+  margin-left: 8px;
+  color: var(--pluma-text-muted);
+  font-size: var(--pluma-font-caption);
+  align-self: center;
 }
 
 /* 胶囊 18px 高（2026-11-16 度量）：原来靠 padding + line-height 撑出约 19.4px，
@@ -959,44 +987,20 @@ export const PANEL_CSS = `
   font-weight: 600;
 }
 
-/* ── 未登录引导卡（2026-11-27，ADR 0046 §五）──
-   它取代了原来那句「还没有配置取流账号」的 pane-note。位置在账号卡**之上**：
-   用户还没登录时，「你能干什么 / 登录多什么」比"我有哪几个号"更该先知道。
+/* ── 未登录引导卡：**已删除**（2026-11-27 23:14）──
+   它曾有 .acct-intro / .acct-intro-title / .acct-intro-text 三条规则。
+   用户看过真机截图后要求把整张卡删掉（"账号页本来就只有一个动作"），
+   于是 DOM（tabs.ts 的 intro 块）与这三条规则一起删除。
 
-   ⚠️ 卡内按钮复用 「.acct-actions」（等宽两列），不新造一套并排规则 ——
-   面板里已经有一处相同的并排写法（账号卡 / 关于 Tab），第二份必然漂移。
+   ⚠️ **不要只删 DOM 留 CSS**，也不要只删 CSS 留 DOM —— 两边各有守卫：
+   前者会留下永不命中的死样式，后者会被 ui-class-contract 的
+   "DOM 里的类名必须有定义"当场抓住。
 
-   ⚠️ 宽度基准是 **272**（.sheet 的 300 − 左右 padding 28），与 .sheet / .acct-actions
-   两处注释同一个数。这张卡左右各 10px 内边距，于是按钮区 252，两格各约 123（gap 6）；
-   .acct-btn 左右 padding 各 6，每格文案可用约 111 —— 最长那个按钮 9 字（11px ≈ 99），
-   余量约 12px。**不要**往这些文案里加字（加字会先挤断账号昵称，见 .acct-pill-row 的实测）。
-   2026-11-27 校正：这里原写"295（311 − 16）"，311 是 .acct-pill-row 那条真机实测记录的上下文，
-   不是本卡的基准。
+   ⚠️ 随之收敛：.acct-btn.primary 没有任何使用者了，已合并回只剩 .acct-btn.accent
+   （同一个"主操作"语义，不要留两个名字）。未登录时那颗「扫码登录取流账号」
+   改用它 + 扫码图标，仍是实心主操作。
 
-   ⚠️ 在本段里**不许写反引号**：它在一个模板字符串内部，Markdown 风格的类名反引号
-   会把 PANEL_CSS 提前闭合（本项目踩过四次）。类名直接写（.sheet / .acct-btn）。 */
-.acct-intro {
-  padding: 8px 10px;
-  border: 0.5px solid var(--pluma-line);
-  border-radius: var(--pluma-radius-card);
-  background: var(--pluma-card);
-}
-
-.acct-intro-title {
-  margin: 0 0 2px;
-  color: var(--pluma-text);
-  font-size: var(--pluma-font-body);
-  font-weight: var(--pluma-font-weight-strong);
-}
-
-/* 说明文字用 muted + caption：它是**条件说明**，不是标题 ——
-   与卡片副标题同一档，避免它比账号昵称还抢眼。 */
-.acct-intro-text {
-  margin: 0 0 6px;
-  color: var(--pluma-text-muted);
-  font-size: var(--pluma-font-caption);
-  line-height: var(--pluma-line-height-meta);
-}
+   ⚠️ 本段禁止写反引号（模板字符串内部，会把 PANEL_CSS 提前闭合）。 */
 
 /* ── 账号卡（2026-11-16 改版：A 平 / B 浮，不再用"灰底 vs 蓝底"）──
    | 卡 | 原来 | 现在 | 为什么 |
@@ -1077,33 +1081,74 @@ export const PANEL_CSS = `
 .acct-pill-row {
   display: flex;
   align-items: center;
-  /* 与 .acct-row 的 padding: 8px 10px 左内边距对齐 */
+  /* 2026-11-27 23:10：**右对齐**。它是"这张卡当前设置"的动作，
+     贴在卡片右边缘读起来像一个从属动作，而不是页面级控件。 */
+  justify-content: flex-end;
+  /* 与 .acct-row 的 padding: 8px 10px 右内边距对齐 */
   padding: 0 10px;
-  margin-top: 2px;
+  /* ## 为什么是 -4px
+     tab-pane 的组间距统一是 12px（2026-11-16 裁决），而这里需要 **8px**
+     （切换行紧贴它所属的 B 卡，属于"组内"而不是"组间"）。
+     12 + (-4) = 8。用负 margin 而不是给 tab-pane 打特例，是为了不动全局节奏。 */
+  margin-top: -4px;
+}
+
+/* 切换行 → 操作区 = **16px**（2026-11-27 23:10 收敛）。
+   同样从 tab-pane 的 12px 起算：12 + 4 = 16。
+   用相邻兄弟选择器限定"前面确实是切换行"的场合 —— 未登录时没有切换行，
+   那时「扫码」按钮直接跟在 A 卡后面，仍按组间距 12px。 */
+.acct-pill-row + .acct-actions {
+  margin-top: 4px;
 }
 
 /* 取流身份切换：24px 图标按钮（2026-11-16）。
    原来这里是一行「取流：扩展账号」—— 与 B 卡的「仅取流」重复，
-   而且在「已停用」状态下照样显示（说的是设置值，不是生效值），读起来矛盾。
+   而且在「未接管」状态下照样显示（说的是设置值，不是生效值），读起来矛盾。
+   （原文写「已停用」—— 该胶囊 2026-11-27 23:14 改名，同一个事实统一叫「未接管」。）
    现在只留 ⇄ 图标；"当前用谁、点了变谁"都在 title / aria-label 里。
    颜色用 accent：这是**可执行的动作**，符合「蓝只给当前/可执行」。 */
+/* 取流身份切换：**有名字的动作行**（2026-11-27 23:10 改版）。
+   原来这里是一个 24×24 的孤零零 ⇄ 图标 —— 用户截图里的原话是"读不出那是切换账号"。
+   现在整行是「⇄ 切换取流账号」，右对齐在卡片下方（.acct-pill-row 负责对齐）。
+
+   命中区：padding 4px 2px + 行高 ≈ 22 → ≥24px（仍满足可点尺寸）；
+   用 padding 而不是固定 height，是为了不把这一行撑高、破坏 B 卡与操作区的节奏。
+
+   颜色：**muted**（它不是主操作），hover 才转 accent + 底色 —— 
+   与 .acct-btn.ghost 同一套"次要但可点"的语言。 */
 .acct-identity-btn {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
+  gap: 4px;
+  padding: 4px 2px;
   border: none;
   border-radius: var(--pluma-radius-chip);
   background: transparent;
-  color: var(--pluma-accent);
+  color: var(--pluma-text-muted);
+  font-family: inherit;
+  font-size: var(--pluma-font-caption);
+  line-height: 1.2;
   cursor: pointer;
-  transition: background-color var(--pluma-duration) var(--pluma-ease);
+  transition:
+    background-color var(--pluma-duration) var(--pluma-ease),
+    color var(--pluma-duration) var(--pluma-ease);
 }
 
 .acct-identity-btn:hover {
   background: var(--pluma-accent-soft);
+  color: var(--pluma-accent);
+}
+
+/* 未知身份（读不到设置）→ **不可点**，所以 hover 不给"可点"的证据 */
+.acct-identity-btn.unknown:hover {
+  background: transparent;
+}
+
+/* 切换行里的文字（「切换取流账号」）。
+   单独一个类而不是直接塞 textContent，是为了让**图标与文字**在两个独立节点里 ——
+   gap 才生效、hover 变色也统一走父元素的 color。 */
+.acct-identity-text {
+  white-space: nowrap;
 }
 
 /* 未知态 = 读不到设置，**此刻不可操作**。
@@ -1201,21 +1246,58 @@ export const PANEL_CSS = `
   margin-top: 0;
 }
 
+/* ── 按钮基础（2026-11-27 23:07 改版）──
+   用户真机反馈：「扫码登录取流账号」**看起来不像一个真的可点击控件** ——
+   当时它是 11px + 无底色 + 0.5px 框，读起来像一段带框的文字。
+
+   改法全部落在 docs/02-ui-spec.md §6.3 的既有口径里（不新造数值）：
+   - 高 **30px**（控件高度节奏；用 height 而不是靠 padding 撑 —— padding 撑出来的
+     高度会随字号/行高漂移，五个 Tab 之间对不齐）
+   - 圆角 8（--pluma-radius-control，未改）
+   - 字号只许 11/13 → 保持 11（caption）；字重 400（主按钮才是 600）
+   - **描边改用 --pluma-line-strong**：--pluma-border 是 15%、而 line-strong 是 16%，
+     暗色下前者几乎看不见；§6.3 末行要求"暗色只靠档位差，不靠描边分层"
+   - **底色不再 transparent**：用 --pluma-accent-soft 的 40% 混合，
+     让它在磨砂底板上有"一块面"，而不是一行描边文字。**不写死色值**。
+   - :focus-visible 焦点环（原来**完全没有**，键盘用户看不出选到哪）
+   - :active 用 brightness(0.94) 做瞬时反馈：**只动 filter，不位移**，
+     所以不需要 transition，也不会触发重排
+   ⚠️ 不引入 box-shadow（§6.3：卡与按钮一律无阴影）。 */
 .acct-btn {
   flex: 1 1 0;
-  padding: 7px 6px;
-  border: 0.5px solid var(--pluma-border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 6px;
+  border: 0.5px solid var(--pluma-line-strong);
   border-radius: var(--pluma-radius-control);
-  background: transparent;
+  background: color-mix(in srgb, var(--pluma-accent-soft) 40%, transparent);
   color: var(--pluma-text);
   font-family: inherit;
   font-size: var(--pluma-font-caption);
+  font-weight: 400;
   cursor: pointer;
-  transition: background-color 0.15s, border-color 0.15s;
+  transition:
+    background-color var(--pluma-duration) var(--pluma-ease),
+    border-color var(--pluma-duration) var(--pluma-ease);
 }
 
 .acct-btn:hover:not(:disabled) {
   background: var(--pluma-accent-bg);
+}
+
+/* 按下时的即时反馈：只动 filter（不位移、不用 transition），
+   否则连点两下会看到"按钮在跳"。 */
+.acct-btn:active:not(:disabled) {
+  filter: brightness(0.94);
+}
+
+/* 键盘焦点环。⚠️ 用 :focus-visible 而不是 :focus —— 鼠标点击不该出现环。 */
+.acct-btn:focus-visible {
+  outline: 2px solid var(--pluma-accent);
+  outline-offset: 2px;
 }
 
 .acct-btn:disabled {

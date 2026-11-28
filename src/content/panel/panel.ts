@@ -67,15 +67,7 @@ import {
   RECOVERY_HINT,
   type PanelModel,
 } from './panel-data';
-import {
-  aboutTab,
-  accountTab,
-  cleanTab,
-  displayTab,
-  homeCleanPane,
-  qualityTab,
-  type AccountFocusReason,
-} from './tabs';
+import { aboutTab, accountTab, cleanTab, displayTab, homeCleanPane, qualityTab } from './tabs';
 import { loadingDetailPane, type LoadingOutcome } from './loading-pane';
 import { isStreamingReady, type StreamingIdentity } from '@shared/constants/streaming-identity';
 import { isNewerThan } from '@core/update/state';
@@ -623,16 +615,17 @@ export function mountPanelBody(actions: PanelActions): PanelController {
   let badgeReadFailed = false;
 
   /**
-   * 「账号」Tab 的一次性高亮目标（2026-11-27，ADR 0046）。
+   * 「账号」Tab 的一次性高亮目标（2026-11-27 23:06 第三版，ADR 0046 §三）。
    *
    * ## 它不是状态，是一次性的动作残留
    *
-   * `gotoAccount('proxy')` 把用户从画质 Tab 送过来时置 `'login'`，
-   * 于是账号页会：① 给扫码按钮加 `acct-btn primary`；② 在引导卡下面补一句
-   * 「扫码登录后即可开启自动接管取流」；③ 渲染落地后把焦点放到那颗按钮上。
+   * 画质 Tab 的总开关与显示 Tab 的推荐流开关在"缺前置条件"时**都可点**，
+   * 点了不翻转值、直接调 `gotoAccount()`：置 `accountFocus = 'login'` →
+   * 切到「账号」Tab → 账号页把扫码按钮做成主操作（`acct-btn accent`）、
+   * 补一句「扫码登录取流账号后即可开启」、并在挂载后把焦点交给它。
    *
    * 复位点只有一个：`showTab()` 里（与 `badgeReadFailed = false` 同一个位置）——
-   * **切走就清掉**，否则用户下次自己点进「账号」会看到一个莫名其妙的高亮。
+   * **切走就清掉**，否则用户下次自己点进「账号」会看到一处莫名其妙的说明。
    *
    * ⚠️ **不许写进 `PanelModel`**：它是界面的一次性焦点，不是数据。
    * 写进模型会让"重取数据"顺手把它清掉（`setModel` → `render`），
@@ -2086,21 +2079,19 @@ export function mountPanelBody(actions: PanelActions): PanelController {
             toggleProxy: (n) => void toggleProxy(n),
             proxyUsable,
             /**
-             * ## 没有可用账号时**不再灰掉，而是把用户送过去**（2026-11-27，ADR 0046 §三）
+             * ## 没账号时**可点 → 跳「账号」Tab**（2026-11-27 23:06 第三版，定稿）
              *
-             * 旧实现在这里传一句 `proxyDisabledReason`（「还没有可用的取流账号 ——
-             * 到「账号」Tab 扫码登录取流账号后就能打开」）并让开关禁用。
-             * 用户实测的结论是：**那句话没人读，那个开关被当成"坏了"**。
+             * 这一天里它变过三次（灰 → 可点跳转 → 灰 → **可点跳转**），轨迹见
+             * ADR 0046 §三。定稿的理由是**两个开关要一致**：推荐流开关在无凭据时
+             * 也走这条路，同一个面板里不该有两套规则。
              *
-             * 现在开关可点（值不翻转），点击走这里 → 切到「账号」Tab 并高亮扫码入口。
-             * 判据（`proxyUsable`）一个字没改，改的是"做不了的时候给什么"。
-             *
-             * ⚠️ 与"状态读不到"（`proxyEnabled === null`）**不是同一件事**：
-             * 那种情况 `qualityTab()` 自己禁用开关，根本不会调到这里 ——
-             * 它是真故障，跳账号页没有任何东西能修好它。
+             * ⚠️ 判据一个字没改（仍走 `isStreamingReady()`）；改的只是"做不了时给什么"。
+             * ⚠️ `proxyEnabled === null`（读不到状态）**仍然禁用**，`qualityTab()`
+             * 自己处理 —— 那是真故障，跳过去没有任何东西能修好它。
+             * ⚠️ 那句长红字**没有回来**（19:xx 那一轮已删除，至今有效）。
              */
-            gotoAccount: (reason) => {
-              gotoAccount(reason);
+            gotoAccount: () => {
+              gotoAccount();
             },
             /**
              * 加载时间轴速览的「详情 ›」。
@@ -2189,6 +2180,15 @@ export function mountPanelBody(actions: PanelActions): PanelController {
             feedAccountEnabled,
             toggleFeedAccount: (next) => void toggleFeedAccount(next),
             hasCredential: model?.account.hasCredential ?? false,
+            /**
+             * ## 无凭据时推荐流开关也走"可点 → 跳「账号」Tab"（2026-11-27 23:06）
+             *
+             * 与画质 Tab 的总开关**同一个出口、同一个目的页** —— 用户不用记
+             * "哪个开关的登录入口在哪"。判据仍在渲染层（`!hasCredential`）。
+             */
+            gotoAccount: () => {
+              gotoAccount();
+            },
             badgeReadFailed,
           }),
         ]);
@@ -2226,19 +2226,21 @@ export function mountPanelBody(actions: PanelActions): PanelController {
           ),
         ]);
         /**
-         * ## 焦点必须在**挂上去之后**再给
+         * ## 焦点必须在**挂上去之后**再给（2026-11-27 23:06 恢复）
          *
          * `accountTab()` 返回的是一棵**游离的** DOM 树（它不 append 到任何容器，
          * 那是由本文件做的）。而 `HTMLElement.focus()` 对不在文档里的元素是**空操作** ——
          * 在 `accountTab()` 内部调用它，键盘用户永远收不到焦点。
          *
-         * 所以"加类"在 `tabs.ts`（那是渲染），"给焦点"在这里（那是挂载后的动作）。
+         * 所以"加 `accent` 类 + 那句说明"在 `tabs.ts`（那是渲染），
+         * "给焦点"在这里（那是挂载后的动作）。
          *
-         * 选择器带 `.acct-intro` 限定：`.acct-btn.primary` 目前只在引导卡里出现，
-         * 但带上限定后，将来别处也用 `.primary` 时不会抢走这一次焦点。
+         * 选择器带 `.acct-actions` 限定：账号页现在只有这一处主操作按钮
+         * （未登录时是「扫码登录取流账号」，已配置时是「重新登录」ghost）——
+         * 用 `.accent` 而不是位置，避免将来插入别的按钮时抢走焦点。
          */
         if (accountFocus === 'login') {
-          content.querySelector<HTMLElement>('.acct-intro .acct-btn.primary')?.focus();
+          content.querySelector<HTMLElement>('.acct-actions .acct-btn.accent')?.focus();
         }
         break;
       }
@@ -2284,11 +2286,11 @@ export function mountPanelBody(actions: PanelActions): PanelController {
      */
     if (t === 'about') updateReadFailed = false;
     /**
-     * ## 「账号」Tab 的一次性高亮（2026-11-27，ADR 0046）
+     * ## 「账号」Tab 的一次性高亮（2026-11-27 23:06）
      *
      * `accountFocus` 是**动作残留**，不是状态：它只在"刚被 `gotoAccount()` 送过来"
      * 的这一次渲染里有效。所以**切走就清**，否则用户下次自己点进「账号」
-     * 会看到一处莫名其妙的高亮 + 一句"你为什么会看到这个"的说明。
+     * 会看到一句莫名其妙的「扫码登录取流账号后即可开启」。
      *
      * ⚠️ `t === 'account'` 时**不清**：`gotoAccount()` 正是先置值、再调本函数。
      * 若在这里无条件清掉，那条路永远走不到高亮 —— 一个静默失效的功能。
@@ -2298,29 +2300,38 @@ export function mountPanelBody(actions: PanelActions): PanelController {
   };
 
   /**
-   * ## 「这里做不了，去账号页做」——**唯一的跳转出口**（2026-11-27，ADR 0046 §三）
+   * ## 「这里做不了，去账号页做」——**唯一的跳转出口**（2026-11-27 23:06，ADR 0046 §三）
    *
-   * 现在唯一的调用点是画质 Tab 的「自动接管取流」开关（`tabs.ts` 的
-   * `navigateInstead`）：没有可用取流账号时，开关**可点**，点了不翻转值、
-   * 只调这里。
+   * 两个调用点，同一个目的页：
    *
-   * ### 为什么不是「灰掉 + 一句红字」
+   * | 调用方 | 触发条件 |
+   * | --- | --- |
+   * | 画质 Tab 的总开关 | `!proxyUsable`（没有可用取流账号） |
+   * | 显示 Tab 的推荐流开关 | `!hasCredential`（没有托管账号） |
    *
-   * 那是旧实现。用户实测的反馈是那句话没人读、那个控件被当成坏了。
-   * 而"去扫码"本来就是他唯一能做的一步 —— 让控件直接把他送过去，
-   * 步骤从"读一句解释 + 找到账号 Tab + 找到扫码按钮"降到"点一下"。
+   * ### 为什么不是"灰掉"
    *
-   * ### 这不违反「不许只灰不说」（ADR 0046 §三 要论证的那一条）
+   * 灰掉 + 不解释会让用户卡在一个死控件前面；而"去扫码"本来就是他唯一能做的一步。
+   * 让控件直接把他送过去，步骤从"找到账号 Tab + 找到扫码按钮"降到"点一下"。
    *
-   * 「不许只灰不说」约束的是**灰**：控件不可用时必须解释。它**不约束**可点控件 ——
-   * 一个控件的点击结果本身就是它最好的说明。这里连"灰"都不存在了，
-   * 所以那条约束的适用前提也随之消失。**必须说的那句**（「状态读取失败，
-   * 暂时无法切换」）仍然在真故障时保留，一个字没删。
+   * ### 为什么它不算"点了没反应"
    *
-   * @param reason 为什么送去 —— 决定账号页高亮哪个入口
+   * 点击有**明确的导航结果**：页面真的切到「账号」页，扫码按钮被做成主操作、
+   * 拿到焦点，并附一句「扫码登录取流账号后即可开启」。
+   *
+   * ### 为什么它不算"假开关"
+   *
+   * 它**不翻转值、不写存储** —— `switchRow` 在 change 里当场把 `checked` 复位。
+   * 值的真实生效条件一个字没放松（仍由 `isStreamingReady()` / `hasCredential` 决定）。
+   *
+   * ### 本轮新增的代价（写下来免得以后忘）
+   *
+   * 用户现在是"点进去再说"，所以**账号页必须承担"告诉他下一步"的责任**：
+   * 未登录时扫码按钮是实心主操作（`acct-btn accent` + 扫码图标），
+   * 且被送过来时有那句一次性说明 + 焦点。这三样是一套，删任何一个都会让这条路变空。
    */
-  const gotoAccount = (reason: AccountFocusReason): void => {
-    if (reason === 'proxy') accountFocus = 'login';
+  const gotoAccount = (): void => {
+    accountFocus = 'login';
     showTab('account');
   };
 

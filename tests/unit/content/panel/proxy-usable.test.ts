@@ -1,39 +1,41 @@
 // @vitest-environment jsdom
 
 /**
- * 没有可用取流账号时，画质总开关**不再灰掉**，而是"可点 → 跳账号页"。
+ * 没有可用取流账号时，画质总开关**可点 → 跳「账号」Tab**（不真的开关）。
  *
- * ## ⚠️ 本文件的口径**整篇反转了**（2026-11-27，ADR 0046 §三）
+ * ## ⚠️ 本文件的口径在 2026-11-27 这一天里变过**三次**，全部记在这里
  *
- * 旧口径（2026-11-12，task-10）来自用户当时的原话：
- *
- * > 「可以保留这个开关原本的状态，但是因为退出了扩展账号所以这个开关
- * > 即便是开着也是没有用了，所以整个开关应变为灰色不可点击」
- *
- * 现在只剩**前半句**（保留状态）成立。后半句被后面的实测反馈推翻：
- * 用户面对的是一个**点不动的开关** + 一句**没人读的红字**，只会以为它坏了。
- * 而"去扫码"本来就是他唯一能做的一步 —— 让控件直接把他送过去。
- *
- * | 状态 | 旧 | 新 |
+ * | 时间 | 行为 | 依据 |
  * | --- | --- | --- |
- * | `!proxyUsable`（没账号） | 禁用 + `proxyDisabledReason` 一句红字 | **可点**、值不翻转、点击跳「账号」Tab |
- * | `proxyEnabled === null`（读不到状态） | 禁用 + 「读取失败」 | **不变**（真故障，跳转修不好它） |
+ * | 2026-11-12（task-10） | 灰掉 + 一句常驻红字说明原因 | 用户原话「这个开关即便是开着也是没有用了，所以整个开关应变为灰色不可点击」 |
+ * | 2026-11-27 19:xx | 可点 → 不翻转值 → 跳「账号」Tab | 点不动的控件被读成"坏了"、红字没人读 |
+ * | 2026-11-27 21:xx | 改回灰掉（`disabled` + `dim`） | 用户复看后："一眼看出这个开关现在没用" |
+ * | **2026-11-27 23:06（定稿）** | **再次改回可点跳转**，且**推荐流开关同样处理** | 两个开关要一致；"能点 → 去登录"比"灰着 + 不解释"更能让人往下走 |
+ *
+ * 三条配套结论（容易混，别搞混）：
+ * - 「**能不能点**」→ **可点**（它是导航入口，不是死控件）
+ * - 「**点了会不会真的开启**」→ **不会**：不翻转值、不写存储
+ * - 「**要不要常驻解释**」→ 仍然**不解释**（那三句红字 19:xx 已删除，至今不回来）。
+ *   `hint`（"只替换取流接口的身份，收藏 / 点赞 / 历史不受影响"）保留 ——
+ *   它说明**功能是什么**，不是催登录
  *
  * ## 三种可用性必须区分（判据只许有一处实现）
  *
  * | 取流身份 | 有凭据 | `isStreamingReady` | 开关 |
  * | --- | --- | --- | --- |
- * | `page` | 无 | `true` | 可点（本就不需要扩展参与） |
- * | `extension` | 有 | `true` | 可点 |
- * | `extension` | 无 | `false` | 可点 → **跳账号页** |
+ * | `page` | 无 | `true` | **照常切换**（本就不需要扩展参与） |
+ * | `extension` | 有 | `true` | 照常切换 |
+ * | `extension` | 无 | `false` | **可点 → 跳「账号」Tab** |
  *
  * ⚠️ **`page` 身份下 `hasCredential` 恒为 `false`** —— 只看 `hasCredential`
  * 会把一个**完全可用**的配置误判成"没账号"（判据在 `panel.ts` 走 `isStreamingReady()`）。
+ * 那条判据的接线测试在 `proxy-usable-wiring.test.ts`。
  *
  * ## 仍然成立的纪律
  *
  * - 控件**不许消失** —— 消失了用户以为功能没做
  * - 开关**值不许改** —— 用户设的是"开"，就画"开"（功能暂不生效，但那是另一句话）
+ * - **`proxyEnabled === null`（读不到状态）仍然禁用**：那是真故障，跳过去没有任何帮助
  */
 
 import { describe, expect, it, vi } from 'vitest';
@@ -108,17 +110,21 @@ function clickSwitch(cb: HTMLInputElement): void {
   cb.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
-describe('★★★ 没有可用账号 → 开关可点、点击跳账号页（ADR 0046 §三）', () => {
-  it('★★★ `proxyUsable: false` → 开关**不禁用**（旧口径下这条必红）', () => {
+describe('★★★ 没有可用账号 → 可点、点了跳账号页（2026-11-27 23:06 定稿）', () => {
+  it('★★★ `proxyUsable: false` → 开关**不禁用**、**不淡**', () => {
     /**
-     * 反例：把 `disabled` 改回 `q.proxyEnabled === null || !actions.proxyUsable`
-     * → 本条必红（开关又变成点不动）。
+     * 反例（本文件第一条承重断言）：把 `disabled` 改回
+     * `q.proxyEnabled === null || !actions.proxyUsable` → 第一种必红。
+     *
+     * `dim` 同理：它表达"本质不可用"，而这里**能用**（点了会导航）——
+     * 给一个能点的控件按暗，比不禁用更让人困惑。
      */
     const box = qualityTab(quality(), acts({ proxyUsable: false }));
-    expect(proxySwitch(box)?.disabled, '没有账号时开关又变回禁用了').toBe(false);
+    expect(proxySwitch(box)?.disabled, '没有账号时开关被禁用了 —— 它现在是个导航入口').toBe(false);
+    expect(proxyRow(box)?.classList.contains('dim'), '能点的控件不该整行淡').toBe(false);
   });
 
-  it('★★★ `proxyUsable: false` → 点击调用 `gotoAccount("proxy")`，**不**调 `toggleProxy`', () => {
+  it('★★★ 点击调用 `gotoAccount()`，**不**调 `toggleProxy`（不真的开启）', () => {
     /**
      * 两件事必须同时成立：
      *   - 送到了账号页（否则用户点了没反应）
@@ -135,16 +141,16 @@ describe('★★★ 没有可用账号 → 开关可点、点击跳账号页（A
     if (!cb) throw new Error('没找到总开关');
     clickSwitch(cb);
 
-    expect(gotoAccount).toHaveBeenCalledWith('proxy');
+    expect(gotoAccount).toHaveBeenCalledTimes(1);
     expect(toggleProxy, '没有账号时不该真的去切开关').not.toHaveBeenCalled();
   });
 
   it('★★★ 点击后**值不翻转**（用户设的是"开"，就还是"开"）', () => {
     /**
-     * 这是「保留这个开关原本的状态」这半句裁决在**点击路径**上的落地。
+     * 这是「不是假开关」那条论证的落地：**不翻转值、不写存储**。
      *
-     * 反例：把 `cb.checked = input.checked` 那行删掉 → change 事件里原生已经翻成
-     * `false`，本条必红（虽然随后 `render()` 会整块换掉，但那一帧用户看得见）。
+     * 反例：把 `dom.ts` 里 `cb.checked = input.checked` 那行删掉 →
+     * change 事件里原生已经翻成 `false`，本条必红。
      */
     const box = qualityTab(quality({ proxyEnabled: true }), acts({ proxyUsable: false }));
     const cb = proxySwitch(box);
@@ -153,21 +159,19 @@ describe('★★★ 没有可用账号 → 开关可点、点击跳账号页（A
     expect(cb.checked, '点了之后开关被翻成了关').toBe(true);
   });
 
-  it('★★ 没账号时**不整行淡**（能点的控件不该按暗）', () => {
-    const box = qualityTab(quality(), acts({ proxyUsable: false }));
-    expect(proxyRow(box)?.classList.contains('dim')).toBe(false);
-  });
-
-  it('★★ 控件**仍然渲染**、标签仍在（控件消失是隐形 bug）', () => {
+  it('★★ 控件**仍然渲染**、标签与 hint 都在（控件消失是隐形 bug）', () => {
     const box = qualityTab(quality(), acts({ proxyUsable: false }));
     expect(proxySwitch(box)).not.toBeNull();
     expect(box.textContent ?? '').toContain('自动接管取流');
+    /** hint 保留：它说明**功能是什么**，不是催登录 */
+    expect(box.textContent ?? '').toContain('只替换取流接口的身份');
   });
 
-  it('★★★ 旧那句常驻红字**不再出现**（不许只灰不说 → 现在是"能点就走"）', () => {
+  it('★★ 那句长红字**仍然不回来**（删它的裁决没有被撤销）', () => {
     /**
-     * 「还没有可用的取流账号 —— 到「账号」Tab 扫码登录取流账号后就能打开」
-     * 整句删除。它说的那件事已经由开关本身完成。
+     * ⚠️ 别把"可点跳转"与"常驻解释"混为一谈：
+     *   - 前者是 23:06 的定稿
+     *   - 后者在 19:xx 已被用户要求删除，**至今有效**
      *
      * 反例：把那句 `el('p','pane-note', …)` 加回来 → 本条必红。
      */
@@ -178,7 +182,7 @@ describe('★★★ 没有可用账号 → 开关可点、点击跳账号页（A
     expect(text).not.toContain('就能打开');
   });
 
-  it('★★ `proxyUsable: true` → **照常切换**（不误判成"跳转"）', () => {
+  it('★★ `proxyUsable: true` → **照常切换**（不误判成"跳转"，对照组）', () => {
     const gotoAccount = vi.fn();
     const toggleProxy = vi.fn();
     const box = qualityTab(quality({ proxyEnabled: false }), acts({ gotoAccount, toggleProxy }));
@@ -202,11 +206,16 @@ describe('★★ 真故障仍然禁用（与"没登录"性质不同）', () => {
     expect(box.textContent ?? '').toContain('状态读取失败');
   });
 
-  it('★★ 两者同时成立 → 仍然禁用（读不到状态是更基础的问题）', () => {
+  it('★★ 状态读不到时**不整行淡**（它会自己恢复，按暗等于说"坏了"）', () => {
+    const box = qualityTab(quality({ proxyEnabled: null }), acts({ proxyUsable: true }));
+    expect(proxyRow(box)?.classList.contains('dim')).toBe(false);
+  });
+
+  it('★★ 状态读不到时**不会**跳账号页（那条路对它没有帮助）', () => {
     /**
-     * 此时**不能**跳账号页：账号页里没有任何东西能修好"读不到 `proxy/status`"。
-     * 反例：把 `disabled: proxyReadFailed` 改成 `disabled: false`
-     * → 第一条断言必红。
+     * 判据是 `q.proxyEnabled === null || actions.proxyUsable ? undefined : …` ——
+     * 两件事都把它挡在门外：`disabled` 让真实用户点不到；`navigateInstead`
+     * 也根本没挂。这里直接派发 change 是为了证明**第二道**也成立。
      */
     const gotoAccount = vi.fn();
     const box = qualityTab(
@@ -216,20 +225,12 @@ describe('★★ 真故障仍然禁用（与"没登录"性质不同）', () => {
 
     const cb = proxySwitch(box);
     if (!cb) throw new Error('没找到总开关');
-    expect(cb.disabled).toBe(true);
-
     clickSwitch(cb);
-    // jsdom 里 disabled 的 input 不会派发 change；即便派发了，这里也不该跳
     expect(gotoAccount, '状态读不到时跳账号页是错的动作').not.toHaveBeenCalled();
-  });
-
-  it('★★ 状态读不到时**不**整行淡（它会自己恢复，按暗等于说"坏了"）', () => {
-    const box = qualityTab(quality({ proxyEnabled: null }), acts({ proxyUsable: true }));
-    expect(proxyRow(box)?.classList.contains('dim')).toBe(false);
   });
 });
 
-describe('★★★ 开关的 checked **保留用户原本的状态**（用户裁决里仍然成立的那一半）', () => {
+describe('★★★ 开关的 checked **保留用户原本的状态**（用户裁决里始终成立的一半）', () => {
   it('★★★ 无账号但开关原本是 true → 仍然显示"开"', () => {
     /**
      * 用户原话：「**可以保留这个开关原本的状态**」。
