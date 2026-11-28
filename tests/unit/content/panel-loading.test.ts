@@ -1824,7 +1824,7 @@ describe('速览行 DOM', () => {
 
     // 非播放页（这里是首页/直播）：连行都不画
     const other = buildQualityView({
-      view: { pill: '未生效', tone: 'neutral' },
+      view: { pill: '非播放页', tone: 'neutral' },
       unlock: null,
       proxyEnabled: true,
       pageKind: 'other',

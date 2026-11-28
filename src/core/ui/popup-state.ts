@@ -90,7 +90,7 @@ export interface PopupSnapshot {
    *
    * ⚠️ 值叫 `play` 而不是 `video`：判据是 `parsePlayPage()`（`shared/utils/video-page.ts`），
    * 它同时认 `/video/BV…` 与 `/bangumi/play/ep…`。曾经叫 `video` 且判据写死 `/video/`，
-   * 结果**番剧页 popup 一律显示「未生效」**，而那时 PGC 代理正在正常工作
+   * 结果**番剧页 popup 一律显示「非播放页」**，而那时 PGC 代理正在正常工作
    * （2026-10-28 审查发现）。
    */
   page: { kind: 'play' } | { kind: 'other' };
@@ -310,7 +310,7 @@ function pageIdentity(): PopupView {
  *      否则会引导用户去扫一个已经存在的账号
  *   3. **凭据失效** —— 必须排在"已接管"前面，否则用户以为在生效
  *   4. **已停用** —— 用户主动关的，**不是故障**，不能报警
- *   5. **未生效**（当前页不是视频页）—— 能解释结果，但不如用户自己的操作直接
+ *   5. **非播放页**（当前页不是视频页）—— 能解释结果，但不如用户自己的操作直接
  *   6. **不一致** —— 开关开着但 0 条规则
  *   7. **已降级** —— 成功率低
  *   8. **已接管**
@@ -335,7 +335,7 @@ export function describePopup(snap: PopupSnapshot): PopupView {
    * | 条件 | 结论 | 理由 |
    * | --- | --- | --- |
    * | 开关关着 | **「未接管」** | 用户主动关开关是最能解释当前结果的事实，**必须赢过**「无需代理」 |
-   * | 不在播放页 | 「未生效」 | 非播放页没有取流这回事 |
+   * | 不在播放页 | 「非播放页」 | 非播放页没有取流这回事 |
    * | 其余 | 「无需代理」 | 配置完整且在工作，只是不需要扩展参与 |
    *
    * ⚠️ **`!proxy.enabled` 必须排在最前**。原来的实现（`self` / `page-identity`
@@ -359,23 +359,23 @@ export function describePopup(snap: PopupSnapshot): PopupView {
       };
     }
     if (page.kind !== 'play') {
-      return { state: 'not-video', pill: '未生效', tone: 'neutral', needsLogin: false };
+      return { state: 'not-video', pill: '非播放页', tone: 'neutral', needsLogin: false };
     }
     return pageIdentity();
   }
 
   /**
-   * 「未生效」：有取流账号、开关开着，但当前页不是视频页。
+   * 「非播放页」：有取流账号、开关开着，但当前页不是视频页。
    *
    * 排序依据（02-ui-spec §3）：**能解释当前结果的状态优先**。
-   *   - 用户自己关掉开关（已停用）> 当前页不对（未生效）
-   *   - 凭据失效 > 未生效 ？反过来：用户在首页时，"凭据失效"要他去重扫，
-   *     而他此刻并不在看视频，扫完也没得看。所以未生效排在凭据校验之前。
+   *   - 用户自己关掉开关（已停用）> 当前页不对（非播放页）
+   *   - 凭据失效 > 非播放页 ？反过来：用户在首页时，"凭据失效"要他去重扫，
+   *     而他此刻并不在看视频，扫完也没得看。所以非播放页排在凭据校验之前。
    *
    * ## 这一行也去掉了（2026-10-29 用户第二次要求）
    *
    * 先是从「当前页不是视频页，打开任意视频查看效果」缩成「当前页不是播放页」，
-   * 用户仍要求删。**同意**：胶囊「未生效」+ 画面里没有画质卡，已经足够说明
+   * 用户仍要求删。**同意**：胶囊「非播放页」+ 画面里没有画质卡，已经足够说明
    * "这个页面用不上"。再补一句"当前页不是播放页"是把用户已经看出来的事说一遍。
    *
    * 现在 `not-video` 是一个**完全没有解释文字**的状态 ——
@@ -383,7 +383,7 @@ export function describePopup(snap: PopupSnapshot): PopupView {
    */
   const notVideo = (): PopupView => ({
     state: 'not-video',
-    pill: '未生效',
+    pill: '非播放页',
     tone: 'neutral',
     needsLogin: false,
   });
@@ -513,7 +513,7 @@ export function describePopup(snap: PopupSnapshot): PopupView {
      * 不是"需要重新扫码"。
      */
     if (proxy.hasCredential) {
-      // 有凭据但不在播放页 → 说「未生效」比说「已接管」诚实
+      // 有凭据但不在播放页 → 说「非播放页」比说「已接管」诚实
       if (page.kind !== 'play') return notVideo();
       // 取流账号就是这个号 → 不需要代理，**不许说「已接管」**（见 `selfIdentity()`）
       if (snap.lastActivateReason === 'self') return selfIdentity();
@@ -583,7 +583,7 @@ export function describePopup(snap: PopupSnapshot): PopupView {
    * 顺序原则：**能解释当前结果的状态优先**，与用户操作相关的优先于与后台校验相关的。
    */
   /**
-   * 顺序说明：**已停用 > 未生效 > 凭据校验**。
+   * 顺序说明：**已停用 > 非播放页 > 凭据校验**。
    *
    * ⚠️ 「已停用」已在**函数前段**（`!configured` 之前）判过了，
    * 这里不再重复 —— 见上面重排注释里的六条链。

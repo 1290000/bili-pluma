@@ -111,7 +111,7 @@ vi.mock('../../../src/content/site-clean/home-clean', () => ({
 function model(overrides: Partial<PanelModel> = {}): PanelModel {
   return {
     quality: {
-      pill: '未生效',
+      pill: '非播放页',
       tone: 'neutral',
       line: null,
       unlock: null,

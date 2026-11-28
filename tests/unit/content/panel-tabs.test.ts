@@ -183,7 +183,7 @@ describe('画质 Tab', () => {
      * `02-ui-spec.md` §3 状态 5 定稿：非视频页**两处都不渲染**。
      * 反例：把 `if (q.unlock)` 改成无条件渲染 → 本条必红。
      */
-    const box = qualityTab(quality({ unlock: null, pageKind: 'other', pill: '未生效' }), {
+    const box = qualityTab(quality({ unlock: null, pageKind: 'other', pill: '非播放页' }), {
       toggleProxy: () => undefined,
       ...QUALITY_ACTS_EXTRA,
     });

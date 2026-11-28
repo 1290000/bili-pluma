@@ -134,7 +134,7 @@ const ACTS = {
 function model(): PanelModel {
   return {
     quality: {
-      pill: '未生效',
+      pill: '非播放页',
       tone: 'neutral',
       line: null,
       unlock: null,

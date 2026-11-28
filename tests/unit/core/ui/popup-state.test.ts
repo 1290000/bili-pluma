@@ -155,7 +155,7 @@ describe('步骤 6 段 1：取流身份 = page 的完整短路（2026-11-11）',
     expect(v.pill).not.toContain('停用');
   });
 
-  it('page + 不在播放页 → 「未生效」', () => {
+  it('page + 不在播放页 → 「非播放页」', () => {
     const v = describePopup(
       snap({
         streamingIdentity: 'page',
@@ -165,7 +165,7 @@ describe('步骤 6 段 1：取流身份 = page 的完整短路（2026-11-11）',
         page: { kind: 'other' },
       }),
     );
-    expect(v.pill).toBe('未生效');
+    expect(v.pill).toBe('非播放页');
   });
 
   it('⚠️ `streamingIdentity` 缺省（undefined）→ 走既有判据，不因缺参数改口', () => {
@@ -512,10 +512,10 @@ describe('步骤 2：reason === self → 「无需代理」，绝不说「已接
     expect(v.pill).toBe('未接管');
   });
 
-  it('非播放页仍是「未生效」，不会被 self 抢走', () => {
+  it('非播放页仍是「非播放页」，不会被 self 抢走', () => {
     const v = describePopup(snap({ lastActivateReason: 'self', page: { kind: 'other' } }));
     expect(v.state).toBe('not-video');
-    expect(v.pill).toBe('未生效');
+    expect(v.pill).toBe('非播放页');
   });
 
   it('self 排在健康检查之前 —— 账号不健康也不改变「不需要代理」这件事', () => {
@@ -659,16 +659,16 @@ describe('ruleCount = -1 表示"读不到"而不是"没有规则"', () => {
 });
 
 describe('状态 5：当前页不是视频页（2026-10-26 新增）', () => {
-  it('有账号、开关开、但在首页 → 未生效（不是「已接管」）', () => {
+  it('有账号、开关开、但在首页 → 非播放页（不是「已接管」）', () => {
     const v = describePopup(snap({ page: { kind: 'other' } }));
     expect(v.state).toBe('not-video');
-    expect(v.pill).toBe('未生效');
+    expect(v.pill).toBe('非播放页');
     // 中性色：这不是故障，不该报警
     expect(v.tone).toBe('neutral');
     expect(v.needsLogin).toBe(false);
   });
 
-  it('⚠️ 用户自己关掉开关时，「未接管」优先于「未生效」', () => {
+  it('⚠️ 用户自己关掉开关时，「未接管」优先于「非播放页」', () => {
     // 排序依据：与用户操作相关的状态 > 与页面上下文相关的状态
     const v = describePopup(
       snap({
@@ -685,7 +685,7 @@ describe('状态 5：当前页不是视频页（2026-10-26 新增）', () => {
     expect(v.needsLogin).toBe(true);
   });
 
-  it('拿不到账号资料但有凭据 + 不在视频页 → 未生效（不说「已接管」）', () => {
+  it('拿不到账号资料但有凭据 + 不在视频页 → 非播放页（不说「已接管」）', () => {
     // 这条曾经会返回 active 并写"取流已由播放账号接管"，而用户根本不在视频页
     const v = describePopup(snap({ page: { kind: 'other' }, account: null }));
     expect(v.state).toBe('not-video');

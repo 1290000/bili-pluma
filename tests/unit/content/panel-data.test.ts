@@ -96,7 +96,7 @@ describe('buildQualityView：非播放页不许编数据', () => {
      * 反例：把 `pageKind === 'play' ? unlock : null` 改成 `unlock` → 本条必红。
      */
     const v = buildQualityView({
-      view: { pill: '未生效', tone: 'neutral' },
+      view: { pill: '非播放页', tone: 'neutral' },
       unlock: { title: '等待取流…', badges: [], anchor: 'x', improved: false },
       proxyEnabled: true,
       pageKind: 'other',
@@ -112,14 +112,14 @@ describe('buildQualityView：非播放页不许编数据', () => {
      * `describePopup()` 对 not-video 已经不返回 line，这里确认面板原样透传、不补文案。
      */
     const v = buildQualityView({
-      view: { pill: '未生效', tone: 'neutral' },
+      view: { pill: '非播放页', tone: 'neutral' },
       unlock: null,
       proxyEnabled: true,
       pageKind: 'other',
       pageStateKind: 'ok',
     });
     expect(v.line).toBeNull();
-    expect(v.pill).toBe('未生效');
+    expect(v.pill).toBe('非播放页');
   });
 
   it('播放页正常显示解锁卡', () => {
@@ -170,7 +170,7 @@ describe('buildQualityView：非播放页不许编数据', () => {
    */
   it('★ 非播放页即使传了 ready 的 BV 也必须丢弃（一刀切成 not-play-page）', () => {
     const v = buildQualityView({
-      view: { pill: '未生效', tone: 'neutral' },
+      view: { pill: '非播放页', tone: 'neutral' },
       unlock: null,
       proxyEnabled: true,
       pageKind: 'other',
@@ -197,7 +197,7 @@ describe('buildQualityView：非播放页不许编数据', () => {
      * 拿 `absent` 去测"有没有被一刀切"是没有意义的 —— 传进去和切出来一样。
      */
     const v = buildQualityView({
-      view: { pill: '未生效', tone: 'neutral' },
+      view: { pill: '非播放页', tone: 'neutral' },
       unlock: null,
       proxyEnabled: true,
       pageKind: 'other',
@@ -266,7 +266,7 @@ describe('★ 播放页：区分"等数据"与"通道断了"（2026-11-10 真机
 
   it('非播放页即使 not-ready 也不摆占位（首页没有取流这回事）', () => {
     const v = buildQualityView({
-      view: { pill: '未生效', tone: 'neutral' },
+      view: { pill: '非播放页', tone: 'neutral' },
       unlock: null,
       proxyEnabled: true,
       pageKind: 'other',
@@ -556,7 +556,7 @@ describe('buildPanelModel：总开关关着时画质卡报"本页事实"', () =>
       pageStateKind: 'ok',
     });
     expect(model.quality.unlock).toBeNull();
-    expect(model.quality.pill).toBe('未生效');
+    expect(model.quality.pill).toBe('非播放页');
   });
 
   it('★ account 没读到 → unknown 为 true，且不冒充"未配置"', () => {
