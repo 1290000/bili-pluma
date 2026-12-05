@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://t.me/Pluma129">Telegram 频道</a>　·　<a href="https://t.me/pluma666">Telegram 交流群</a>
+  <a href="https://t.me/iIi1290000">Telegram 频道</a>　·　<a href="https://t.me/Chat_1290000">Telegram 交流群</a>
 </p>
 
 ## 功能
@@ -35,6 +35,12 @@
 | **诊断与更新** | 自检信息 + 日志，可导出 JSON（不含凭据） |
 | | 面板内检查更新并一键安装，不掉登录态 |
 
+## 界面
+
+| 画质 | 净化 | 显示 | 账号 |
+| :--: | :--: | :--: | :--: |
+| <img src="assets/screenshots/panel-quality.jpg" width="200" alt="画质 Tab：线路、已解锁档位、屏蔽 PCDN、使用取流账号播放"> | <img src="assets/screenshots/panel-clean.jpg" width="200" alt="净化 Tab：删除广告、保留活动横幅、调试模式、首页净化"> | <img src="assets/screenshots/panel-display.jpg" width="200" alt="显示 Tab：页内角标、首页推荐流、评论 IP 属地"> | <img src="assets/screenshots/panel-account.jpg" width="200" alt="账号 Tab：主账号、取流账号、切换与退出"> |
+
 ## 不做什么
 
 - 不绕过付费墙、不解锁地区限制 —— **取流账号本身要有该内容的观看权**
@@ -52,7 +58,7 @@
 
 1. 打开任意 B站 页面，鼠标贴到**页面最左边缘** → 面板滑出
 2. 「净化」勾掉不想看的；「显示」调页内角标与首页推荐流
-3. 想要更高画质：「账号」扫码登录一个大会员账号 —— 若提示需要「在 InPrivate 中允许」，按面板的引导去开一下，再回「画质」打开「自动接管取流」
+3. 想要更高画质：「账号」扫码登录一个大会员账号 —— 若提示需要「在 InPrivate 中允许」，按面板的引导去开一下，再回「画质」打开「使用取流账号播放」
 4. 播放时画质菜单里就会出现对应档位
 
 **更新**：面板「关于」→ 检查更新 → 立即更新。第一次指定一次扩展目录，之后最多再点一次「允许」，不掉登录态。
