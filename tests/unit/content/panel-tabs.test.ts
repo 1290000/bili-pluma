@@ -211,7 +211,7 @@ describe('画质 Tab', () => {
       toggleProxy: () => undefined,
       ...QUALITY_ACTS_EXTRA,
     });
-    const cb = checkboxFor(box, '自动接管取流');
+    const cb = checkboxFor(box, '使用取流账号播放');
     expect(cb).not.toBeNull();
     expect(cb?.disabled).toBe(true);
     // 明确说读取失败，而不是静默显示一个关着的开关
@@ -223,7 +223,7 @@ describe('画质 Tab', () => {
       toggleProxy: () => undefined,
       ...QUALITY_ACTS_EXTRA,
     });
-    const cb = checkboxFor(box, '自动接管取流');
+    const cb = checkboxFor(box, '使用取流账号播放');
     expect(cb?.checked).toBe(true);
     expect(cb?.disabled).toBe(false);
   });
@@ -234,7 +234,7 @@ describe('画质 Tab', () => {
       toggleProxy: spy,
       ...QUALITY_ACTS_EXTRA,
     });
-    const cb = checkboxFor(box, '自动接管取流');
+    const cb = checkboxFor(box, '使用取流账号播放');
     if (!cb) throw new Error('没找到总开关');
     cb.checked = false;
     cb.dispatchEvent(new Event('change', { bubbles: true }));
@@ -412,7 +412,7 @@ describe('★ 显示 Tab（2026-11-10 新增，真机反馈）', () => {
    * 角标的语义是"我现在被接管了"。但**开关照样能点**就是 UI 的错 ——
    * 用户只能观察到"开了没用"，面板一个字都不解释。
    *
-   * 修法与「自动接管取流」一致：本质不可用时灰掉 + 说明原因，
+   * 修法与「使用取流账号播放」一致：本质不可用时灰掉 + 说明原因，
    * 同时**保留用户设的值**（登录后自动生效）。
    */
   /**
@@ -612,6 +612,9 @@ const DISPLAY_ACTS = {
   gotoAccount: () => undefined,
   /** 默认不是"读失败"态（大多数用例不关心角标读取结局） */
   badgeReadFailed: false,
+  /** 评论 IP 属地开关（ADR 0049）：本文件不关心它，给"关着" */
+  commentIpEnabled: false,
+  toggleCommentIp: () => undefined,
 } as const;
 
 describe('账号 Tab', () => {
@@ -1445,32 +1448,20 @@ describe('显示 Tab：首页推荐流开关（2026-11-11 从账号 Tab 迁来�
     expect(actsKeys).toContain('hasCredential');
   });
 
-  it('★★ 推荐流开关**没有 hint**（2026-11-12 task-11 按用户要求删除）', () => {
-    /**
-     * ## 用户原话（task-11）
-     *
-     * > 「把首页推荐流使用取流账号这个开关的"打开后首页推荐完成取流账号的"
-     * > 这些详细描述删掉，**标题已经能够完美解释这个开关的含义了**」
-     *
-     * ## 这条测试的口径**反转了**，请勿"修回去"
-     *
-     * 旧版断言：「hint 只有 14 字，且不提机制词」→ `toContain('打开后，首页推荐换成取流账号的')`。
-     * 现在断言的是**它完全不在了**。
-     *
-     * ⚠️ **不要自己再造一句更短的说明代替它** —— 用户要求的是删除。
-     *
-     * 🔁 反向验证：给 `switchRow` 加回 `hint: '打开后，首页推荐换成取流账号的'` → 本用例红。
-     */
+  it('★★ 推荐流开关**有 hint**：将首页推荐流的卡片替换为取流账号拉取（2026-12-04 用户要求加回描述）', () => {
     const box = renderDisplay();
-    const text = box.textContent ?? '';
-
-    expect(text, 'hint 还在 —— 用户要求删掉全部说明文字').not.toContain(
-      '打开后，首页推荐换成取流账号的',
+    const row = [...box.querySelectorAll('.row')].find(
+      (r) =>
+        (r.querySelector('.row-label')?.firstElementChild?.textContent ?? '') ===
+        '首页推荐流使用取流账号',
     );
+    const hint = row?.querySelector('.row-hint')?.textContent ?? '';
+    expect(hint, 'hint 节点不在（或文案被换掉）').toBe('将首页推荐流的卡片替换为取流账号拉取');
 
-    // 机制词当然也不许出现（本来就在 hint 里，hint 没了它自然也没了）
-    for (const banned of ['首屏', '滚动加载', '隐藏']) {
-      expect(text, `出现了机制词「${banned}」`).not.toContain(banned);
+    // 只加这一句短描述；当年删掉的长文案与机制词仍不许回来
+    const text = box.textContent ?? '';
+    for (const banned of ['打开后，首页推荐换成取流账号的', '首屏', '滚动加载', '隐藏']) {
+      expect(text, `出现了不该有的文案「${banned}」`).not.toContain(banned);
     }
   });
 

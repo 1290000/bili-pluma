@@ -6,7 +6,7 @@
  *
  * | 开关 | 不可用条件 | 点击 |
  * | --- | --- | --- |
- * | 「自动接管取流」 | `!proxyUsable`（`isStreamingReady()`） | 跳「账号」Tab |
+ * | 「使用取流账号播放」 | `!proxyUsable`（`isStreamingReady()`） | 跳「账号」Tab |
  * | 「首页推荐流使用取流账号」 | `!hasCredential` | 跳「账号」Tab |
  *
  * ## 为什么这条必须单独测
@@ -94,8 +94,8 @@ function rowOf(root: HTMLElement, label: string): HTMLElement | null {
   return null;
 }
 
-const proxySwitch = (root: HTMLElement) => switchOf(root, '自动接管取流');
-const proxyRow = (root: HTMLElement) => rowOf(root, '自动接管取流');
+const proxySwitch = (root: HTMLElement) => switchOf(root, '使用取流账号播放');
+const proxyRow = (root: HTMLElement) => rowOf(root, '使用取流账号播放');
 const feedSwitch = (root: HTMLElement) => switchOf(root, '首页推荐流使用取流账号');
 const feedRow = (root: HTMLElement) => rowOf(root, '首页推荐流使用取流账号');
 

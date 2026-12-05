@@ -91,7 +91,17 @@ const MUST_USE_GATE = [
  * 取不到跨文件常量的值 —— 换了会让 manifest 里 `matches` 变空，等于扩展不注入。
  * 这是"框架的约束"，所以这里退一步，用检查脚本保证两份字面量与解析器覆盖同一批页面。
  */
-const MANIFEST_MATCHES = ['entrypoints/content.ts', 'entrypoints/main-hook.content.ts'];
+const MANIFEST_MATCHES = [
+  'entrypoints/content.ts',
+  'entrypoints/main-hook.content.ts',
+  /**
+   * 评论 IP 属地的 MAIN 入口（ADR 0049）。
+   *
+   * 与上面两个播放页入口**必须同一组 matches**（video + bangumi/play + festival）——
+   * 少一条就会在那一类页面上不注入，评论区属地永远不出现，且**构建不报错**。
+   */
+  'entrypoints/main-hook-comment-ip.content.ts',
+];
 
 /**
  * 「该入口的 matches 缺了登记过的某个域」的**通用**理由。
@@ -262,6 +272,24 @@ const NON_PLAY_PAGE_ENTRIES = [
       '本入口只做首页推荐流的顺序重排：不做取流、不碰播放器、不改页面其他部分。' +
       '缺它 = 重排功能整块消失（构建不报错）；' +
       '若被改成覆盖全站通配，等于把注入面扩到所有网站 —— 那是越权',
+  },
+  /**
+   * 评论 IP 属地的**开关镜像**入口（2026-12-04，动态页范围扩展）。
+   *
+   * 只把 `pluma:comment-ip-enabled` 镜像到 `documentElement[data-pluma-comment-ip]`，
+   * 供 MAIN 观察器读取。只覆盖动态详情页（`www/opus` 与 `t.bilibili.com`）；
+   * 播放页的镜像由 `content.ts` 负责，两者域不重叠。
+   *
+   * 缺它 = 动态评论区属地永远不显示，且**构建不报错**；多一个域 = 无谓扩大注入面。
+   */
+  {
+    file: 'entrypoints/comment-ip-flag.content.ts',
+    requires: ['*://www.bilibili.com/opus/*', '*://t.bilibili.com/*', '*://space.bilibili.com/*'],
+    onlyMatch: false,
+    why:
+      '评论 IP 属地开关镜像：把 pluma:comment-ip-enabled 镜像到 documentElement[data-pluma-comment-ip] ' +
+      '供 MAIN 观察器读取。覆盖动态详情页（www/opus、t.bilibili.com）与 UP 主空间动态（space.bilibili.com）；' +
+      '播放页由 content.ts 镜像，两边无重叠。缺它 = 这些页面评论区属地永远不显示，且构建不报错。',
   },
 ];
 

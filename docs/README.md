@@ -50,8 +50,7 @@
 | 3 | [03-open-questions.md](./03-open-questions.md) | **还差什么**。16 条问题里 **15 条已定**、只有 Q9/Q14 两条降级待定 —— **不要通读**，看开头摘要或 §0 总览表即可 |
 | 4 | [04-project-structure.md](./04-project-structure.md) | **代码放哪**。技术选型、目录结构（WXT 约定）、分层职责、依赖禁令、解耦手段 |
 
-> ⚠️ **本节不写"popup 几种状态""verify 几项"这类数字**——它们已经漂移过三次
-> （规范说 5 种、代码 8 个；verify 说 10 项、实际 12）。要数字就去看代码或 `--help`。
+> ⚠️ **本节不写"popup 几种状态""verify 几项"这类数字**——它们已经漂移过三次（规范说 5 种、代码 8 个；verify 说 10 项、实际 12）。要数字就去看代码或 `--help`。
 
 ---
 
@@ -111,6 +110,7 @@
 | [0046](./decisions/0046-guest-mode-quality-card-and-badge.md) | **不登录扩展账号时照样能用（推翻 2026-10-29「开关关着不显示画质对比区」）**：① 画质卡常驻，`describeUnlock()` 的 `proxyEnabled` 扩成三态 —— 关着说「未接管」、读不到说「状态未知」，徽章报**事实档位**（单一值，走 `pageTierLabel()`，不套 PGC 过滤），锚点「浏览器当前账号提供」（活动页无数据时「本页画质未知」），未接管态**绝不出现**「已解锁 / 已取得」；② 删掉三句常驻红字；**「自动接管取流」与「首页推荐流使用取流账号」在缺前置条件时都可点 → 不翻转值、跳「账号」Tab**（同日改过三次，轨迹见 §三 3.1；状态读不到仍禁用）；③ 角标从「接管标记」改成「本页画质指示器」，未接管也画、圆点转中性色、详情前缀「未接管 · 」；④ 未登录账号页**只剩实心扫码按钮 + 小字 + A 卡**（引导卡已删），按钮改版到 30px 高 / 有底色 / 有焦点环 / 带扫码图标，B 卡下方是「⇄ 切换取流账号」动作行；⑤ 状态胶囊「已停用」改名「未接管」，`page` 身份那句副文案删除。不新增授权，不碰取流 / DNR / 白名单 |
 | [0047](./decisions/0047-pgc-pay-tip-overlay-hidden.md) | **番剧 / 国创页藏掉「本片是大会员专享内容」提示条**（用户 2026-11-28「根治遮挡」）：只注入**一条** CSS（`.bpx-player-toast-item:has([class*="PromptBar_container"])`，用 CSS Modules 组件名前缀通配，避免 hash 随发版变），闸门只认 `pgc`（走 `parsePlayPage()`，不写番剧正则），随「删除广告」总开关注入/移除、幂等、关掉即摘。**明确的作用面扩大**（ADR 0045 §五 此前列为「不做」）：不扫 DOM、不装 MutationObserver、不跑整套净化；失效是**静默**的（前缀变了规则不生效），复测探针写在 ADR §四 |
 | [0048](./decisions/0048-panel-entry-on-space-subdomain.md) | **面板入口扩到 `space.bilibili.com`**（UP 主主页 / 动态 / 投稿 / 合集左侧贴边条不出现）：根因是 `content-panel.content.ts` 的 `matches` 只登记了 www / live / search 三个域，而 `space` 是独立子域 → **Chrome 根本不注入**（构建不报错、单测也不红）。加第四个域，并把 `check-page-gate.mjs` 规则 2c 的 `requires` 同步扩为四项（含"缺 space → 四类页面没有面板入口"）。只注入面板：不跑净化、不碰取流、不发请求、不扫 DOM；动态 / 投稿是前端路由，首次注入后常驻 |
+| [0049](./decisions/0049-comment-ip-location-from-component.md) | **评论 IP 属地显示（组件数据直读，只读注入）**：桌面网页不渲染属地，但评论组件实例的 `el.__data.reply_control.location` 就有（`"IP属地：四川"`）。新增一个 **MAIN world** 入口沿已知组件链**定向**观察 comment / reply，`updateComplete` 后把属地 `textContent` 插到 `#pubdate` 之后、`#like` 之前（内联样式跟 `#pubdate`）。**不拦网络、不改响应体、不碰 `main-world.js` / DNR / `PATCH_*`、不读 cookie**。`__data` 缺失 / 结构漂移 → 静默不插、**绝不显示「未知」**。开关（默认关）由 ISOLATED 镜像成 `documentElement[data-pluma-comment-ip]`（**非 postMessage**），MAIN 侧属性观察器据此增删。v1 只覆盖 video + bangumi + festival；整条链路独立、可整段回滚 |
 
 > ⚠️ **这张表必须与实际 `docs/decisions/` 对账** —— 2026-10-30 发现它漏了 0029/0030
 > （新增 ADR 时忘了登记）。现在由 `check-adr-index` 自动断言，漏登记会红。

@@ -316,6 +316,24 @@ export interface PanelActions {
   feedAccountEnabled: boolean;
   /** 拨推荐流开关。失败时由实现方自己弹提示 */
   toggleFeedAccount: (next: boolean) => void;
+
+  /**
+   * ── 评论 IP 属地开关（2026-12-04，ADR 0049）──
+   *
+   * 与上面两项**完全独立**：它既不碰取流身份，也不碰推荐流。
+   * 数据源是 `storage.local` 的 `pluma:comment-ip-enabled`，写完后由
+   * `entrypoints/content.ts` 镜像成 `documentElement[data-pluma-comment-ip]`，
+   * 主世界观察器据此增删属地 —— **不涉及 background / DNR 消息**。
+   *
+   * ## 为什么做成可选（与 feedAccount 不同）
+   *
+   * 面板本身**不依赖**它也能渲染（缺省当"关"处理）。做成可选是为了不强迫
+   * 十几个只构造 `PanelActions` 桩的既有单测逐个补字段 —— 生产路径
+   * `content-panel.content.ts` 一定会传，功能不受影响。
+   */
+  commentIpEnabled?: boolean;
+  /** 拨评论 IP 属地开关。写 `storage.local`；失败时面板回滚并提示 */
+  toggleCommentIp?: (next: boolean) => void;
 }
 
 /**
@@ -856,6 +874,32 @@ export function mountPanelBody(actions: PanelActions): PanelController {
        * 行为**已经是对的**（防御性冗余，不是死代码——签名一变它立刻生效）。
        */
       showNotice('首页推荐流开关没保存成功 —— 稍后再拨一次', false);
+    }
+  };
+
+  /**
+   * ── 评论 IP 属地开关的本地副本（2026-12-04，ADR 0049）──
+   *
+   * 与 `feedAccountEnabled` **同构**：各自乐观更新、各自回滚，互不影响。
+   * 开关类控件必须跟手 —— "点了没反应"是最糟的反馈，所以先本地翻转再写存储。
+   *
+   * ⚠️ 与 `feedAccount` 同一处已知限制：`actions.toggleCommentIp` 的签名是
+   * `(next: boolean) => void`，`await` 拿到的是 `undefined`，实现方的失败**抛不到**这里。
+   * 实现方（`content-panel.content.ts`）的闭包会返回 `writeCommentIpEnabled()` 的 Promise，
+   * 于是运行时这里 `await` 的其实是那个 Promise，写入失败时回滚能正常触发（比 feedAccount 更严）。
+   */
+  let commentIpEnabled = actions.commentIpEnabled ?? false;
+
+  const toggleCommentIp = async (next: boolean): Promise<void> => {
+    const prev = commentIpEnabled;
+    commentIpEnabled = next;
+    render();
+    try {
+      await actions.toggleCommentIp?.(next);
+    } catch {
+      commentIpEnabled = prev;
+      render();
+      showNotice('评论 IP 属地开关没保存成功 —— 稍后再拨一次', false);
     }
   };
 
@@ -2190,6 +2234,9 @@ export function mountPanelBody(actions: PanelActions): PanelController {
               gotoAccount();
             },
             badgeReadFailed,
+            /** 评论 IP 属地（2026-12-04，ADR 0049）：传本地镜像，乐观更新见 `toggleCommentIp` */
+            commentIpEnabled,
+            toggleCommentIp: (n) => void toggleCommentIp(n),
           }),
         ]);
         break;

@@ -167,6 +167,37 @@ export async function writePcdnFilterEnabled(enabled: boolean): Promise<void> {
 }
 
 /**
+ * 评论 IP 属地显示开关（2026-12-04，ADR 0049）。
+ *
+ * ## 默认关、fail-closed
+ *
+ * 这是**新增的显示类功能**，与「首页推荐流」「屏蔽 PCDN」同一纪律：
+ * 用户不主动打开就保持原样（不显示任何属地）。语义是 `=== true`，
+ * 拿不到数据（键不存在 / 读取失败）一律按关处理 ——
+ * **宁可什么都不显示，也不要凭空显示一个"未知"或错的属地**。
+ *
+ * 它与角标 / 面板入口那种"默认开"的开关不同：那些是**状态回显 / 操作入口**，
+ * 第一次装若被当成关的会让用户以为功能坏了；而本功能是**新增的展示**，
+ * 默认开会让每条评论突然多一截文字，属于改变既有观感，所以默认关。
+ */
+const COMMENT_IP_KEY = 'pluma:comment-ip-enabled';
+
+/** 供 content script 监听 `storage.onChanged` 时比对键名 */
+export const COMMENT_IP_ENABLED_KEY = COMMENT_IP_KEY;
+
+/** 是否在每条评论旁显示 IP 属地。默认 `false`（新增显示功能，用户不打开就不显示） */
+export async function readCommentIpEnabled(): Promise<boolean> {
+  const bag = await chrome.storage.local
+    .get(COMMENT_IP_KEY)
+    .catch(() => ({}) as Record<string, unknown>);
+  return bag[COMMENT_IP_KEY] === true;
+}
+
+export async function writeCommentIpEnabled(enabled: boolean): Promise<void> {
+  await chrome.storage.local.set({ [COMMENT_IP_KEY]: enabled });
+}
+
+/**
  * 视觉清理选项（ADR 0031 / 0032）。
  *
  * ## 为什么这里只做"存取"，不做校验

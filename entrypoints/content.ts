@@ -107,8 +107,10 @@ import { readStreamingIdentity } from '@platform/storage/streaming-identity-stor
 import { needsProxy, type StreamingIdentity } from '@shared/constants/streaming-identity';
 import {
   BADGE_ENABLED_KEY,
+  COMMENT_IP_ENABLED_KEY,
   PCDN_FILTER_ENABLED_KEY,
   readBadgeEnabled,
+  readCommentIpEnabled,
   readPcdnFilterEnabled,
 } from '@platform/storage/ui-prefs-store';
 import { PCDN_RULES } from '@core/cdn/classify';
@@ -3581,6 +3583,31 @@ export default defineContentScript({
     });
 
     /**
+     * 评论 IP 属地开关 → 镜像成 `documentElement[data-pluma-comment-ip]`（ADR 0049）。
+     *
+     * ## 为什么走 DOM 属性而不是消息
+     *
+     * 属地的观察器跑在 **MAIN world**（要读页面组件实例 `__data`，ISOLATED 看不到）；
+     * 而开关存在 `storage.local`（ISOLATED 才能读）。两边的桥只需一个**主世界可读、
+     * 能用属性观察器捕获**的信号 —— `document.documentElement` 上的一个属性正合适，
+     * 比跨 world 的 postMessage 简单、也不会因时序丢事件。
+     *
+     * ## 先同步置 `'0'` 再异步读
+     *
+     * 脚本 `document_start` 就注入，读 storage 是异步的。在读到之前**必须先有一个确定
+     * 的初值**，否则主世界的观察器可能拿不到属性、或读到上一次会话的残留 ——
+     * 默认关（`'0'`，fail-closed）保证"读到之前什么都不显示"。
+     */
+    document.documentElement.setAttribute('data-pluma-comment-ip', '0');
+    void readCommentIpEnabled()
+      .then((on) => {
+        document.documentElement.setAttribute('data-pluma-comment-ip', on ? '1' : '0');
+      })
+      .catch(() => {
+        /* 读失败保持 '0'（关闭），不显示属地 */
+      });
+
+    /**
      * 角标开关（设置页「显示」分区）。
      *
      * 读一次 + 监听变化：设置页保存后**不用刷新页面**角标就消失/出现，
@@ -3729,6 +3756,22 @@ export default defineContentScript({
             note: `[PCDN] 候选过滤已${nextOn ? '打开' : '关闭'}（已重发 cfg，无需刷新）`,
           });
         }
+      }
+
+      /**
+       * 评论 IP 属地开关 → 同步镜像到 DOM 属性（ADR 0049）。
+       *
+       * 主世界观察器只认 `documentElement[data-pluma-comment-ip === '1']`；
+       * 这里把 `storage.local` 的变化实时翻成属性，主世界据此增删属地，**无需刷新**。
+       * `newValue` 可能是 `undefined`（键被删）—— 只有显式 `=== true` 才算开，
+       * 其余一律 `'0'`（fail-closed）。
+       */
+      const commentIpChange = changes[COMMENT_IP_ENABLED_KEY];
+      if (commentIpChange) {
+        document.documentElement.setAttribute(
+          'data-pluma-comment-ip',
+          commentIpChange.newValue === true ? '1' : '0',
+        );
       }
 
       const change = changes[BADGE_ENABLED_KEY];

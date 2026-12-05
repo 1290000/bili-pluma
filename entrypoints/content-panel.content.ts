@@ -81,8 +81,10 @@ import { currentVersion } from '@platform/update/version';
 import { normalizeUpdateState, toStatusView } from '@core/update/state';
 import {
   PANEL_ENTRY_ENABLED_KEY,
+  readCommentIpEnabled,
   readFeedAccountEnabled,
   readPanelEntryEnabled,
+  writeCommentIpEnabled,
 } from '@platform/storage/ui-prefs-store';
 /**
  * 孤儿态自愈提示（task-33）。
@@ -721,6 +723,17 @@ export default defineContentScript({
     let feedAccountCache = false;
 
     /**
+     * ── 评论 IP 属地开关的缓存（2026-12-04，ADR 0049）──
+     *
+     * 与 `feedAccountCache` 同一形状：默认 `false`（新增显示功能，用户不打开就不显示），
+     * 读失败也按 `false` 处理（**宁可显示成关，也不要在没确认时画成开**）。
+     *
+     * 与另外两个缓存（`streamingIdentityCache` / `feedAccountCache`）**互相独立**，
+     * 各自读写、各自不派生。
+     */
+    let commentIpCache = false;
+
+    /**
      * 当前页是不是受支持的播放页 —— **每次取数重新解析**（2026-11-23，PLAN §3-F）。
      *
      * ## ⚠️ 曾经在这里缓存过一次，那是一处真实缺陷
@@ -891,6 +904,16 @@ export default defineContentScript({
     };
 
     /**
+     * 读评论 IP 属地开关的初值（挂载前调一次）。
+     *
+     * 读失败按 `false` 处理 —— 与 `ensureFeedAccountRead` 同一条纪律：
+     * 画成"开"会让用户以为这条功能在生效，画成"关"最多是"没显示"。
+     */
+    const ensureCommentIpRead = async (): Promise<void> => {
+      commentIpCache = await readCommentIpEnabled().catch(() => false);
+    };
+
+    /**
      * 拨开关 → 写 `storage.local`。
      *
      * ## 为什么不需要走 background 消息（与取流身份不同）
@@ -999,6 +1022,24 @@ export default defineContentScript({
               });
           },
           /**
+           * ── 评论 IP 属地开关（2026-12-04，ADR 0049）──
+           *
+           * 与推荐流开关**完全独立**：它不重建任何 DNR 规则，只写一个 storage 键。
+           * 所以**直接写 `storage.local`**（仿角标），不走 background 消息。
+           *
+           * 闭包**返回写入的 Promise**（尽管 `PanelActions` 签名是 `void`）——
+           * 这样面板侧的 `await` 能在写入失败时回滚 + 提示，而不是静默停在错值上。
+           * 写成功后同步本地缓存，下次面板重挂载时初值正确。
+           */
+          commentIpEnabled: commentIpCache,
+          toggleCommentIp: (next) => {
+            const writing = writeCommentIpEnabled(next);
+            void writing.then(() => {
+              commentIpCache = next;
+            });
+            return writing;
+          },
+          /**
            * ⚠️ 每次 `refreshModel()` 都**重新读缓存**，不是把值拷进去。
            *
            * `mountPanelBody()` 只在面板**首次挂载**时跑一次，而
@@ -1101,6 +1142,11 @@ export default defineContentScript({
      * 分成两行是为了让"这是两件不同的事"在代码形状上也看得见。
      */
     await ensureFeedAccountRead();
+    /**
+     * 评论 IP 属地开关的初值也要在挂载前读好 —— 与上面两次 read **并列、独立**。
+     * 读失败按 `false` 处理，不影响面板出现。
+     */
+    await ensureCommentIpRead();
     paint();
 
     /**

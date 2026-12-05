@@ -40,6 +40,7 @@ MV3 的四个执行环境内存不共享：
 | 通道 | 机制 | 安全要点 |
 | --- | --- | --- |
 | A：MAIN ↔ ISOLATED | `window.postMessage` | **必须带随机 channelToken**，且 ISOLATED 侧二次校验 URL 白名单 |
+| **E：开关镜像** | **`document.documentElement[data-pluma-comment-ip]` DOM 属性** | **不是 postMessage**：ISOLATED（`content.ts`）把评论 IP 属地开关镜像成 `'1'`/`'0'`，MAIN 侧属性 `MutationObserver` 据此增删属地。属性只决定"显不显示"，不携带数据、不驱动写操作 |
 | B：ISOLATED ↔ SW | `chrome.runtime.sendMessage` | 需处理 SW 休眠导致的连接失败，重试一次 |
 | C：UI ↔ SW | `chrome.runtime.sendMessage` | 凭据永不下发给 UI，只下发"是否健康"之类的状态 |
 | D：ISOLATED ↔ 扩展页面 | `chrome.tabs.sendMessage` | popup 向活动标签页**直连**要当前页取流数据，**不经 SW** |

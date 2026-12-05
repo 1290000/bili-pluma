@@ -215,7 +215,7 @@ describe('🔴 静默点 1：画质总开关失败必须有文字', () => {
      * （屏蔽 PCDN 在前、总开关在后），所以"第一个 checkbox"已经不再指向总开关。
      * 改成按标签找 —— 判据从"位置"变成"身份"，与控件顺序无关。
      */
-    const sw = switchFor(controller.root, '自动接管取流') as HTMLInputElement;
+    const sw = switchFor(controller.root, '使用取流账号播放') as HTMLInputElement;
     expect(sw, '画质 Tab 必须有总开关').not.toBeNull();
     sw.checked = false;
     sw.dispatchEvent(new Event('change', { bubbles: true }));
@@ -239,7 +239,7 @@ describe('🔴 静默点 1：画质总开关失败必须有文字', () => {
     controller.showTab('quality');
 
     /** 同上（C-1）：按标签找总开关，别数位置 */
-    const sw = switchFor(controller.root, '自动接管取流') as HTMLInputElement;
+    const sw = switchFor(controller.root, '使用取流账号播放') as HTMLInputElement;
     sw.checked = false;
     sw.dispatchEvent(new Event('change', { bubbles: true }));
     await flush();
@@ -253,7 +253,7 @@ describe('🔴 静默点 1：画质总开关失败必须有文字', () => {
     controller.showTab('quality');
 
     /** 同上（C-1）：按标签找总开关 */
-    const sw = switchFor(controller.root, '自动接管取流') as HTMLInputElement;
+    const sw = switchFor(controller.root, '使用取流账号播放') as HTMLInputElement;
     sw.checked = false;
     sw.dispatchEvent(new Event('change', { bubbles: true }));
     await flush();

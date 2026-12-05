@@ -82,6 +82,9 @@ function displayActs(overrides: Record<string, unknown> = {}) {
     /** 2026-11-27 23:06：无凭据时推荐流开关"可点 → 跳账号页". 本文件只查文案 */
     gotoAccount: () => undefined,
     badgeReadFailed: false,
+    /** 评论 IP 属地开关（ADR 0049）：与本文件断言无关，给"关着" */
+    commentIpEnabled: false,
+    toggleCommentIp: () => undefined,
     ...overrides,
   };
 }

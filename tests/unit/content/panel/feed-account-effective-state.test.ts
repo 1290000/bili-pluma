@@ -48,6 +48,9 @@ function acts(overrides: Record<string, unknown> = {}) {
     pcdnFilterEnabled: false,
     pcdnFilterReadFailed: false,
     togglePcdnFilter: () => undefined,
+    /** 评论 IP 属地开关（ADR 0049）：本组不关心它，给"关着" */
+    commentIpEnabled: false,
+    toggleCommentIp: () => undefined,
     /** 第 4 步（2026-11-23）：`copyBv` 必填，本组与复制无关 */
     copyBv: () => undefined,
     ...overrides,

@@ -16,7 +16,7 @@
  * - 「**能不能点**」→ **可点**（它是导航入口，不是死控件）
  * - 「**点了会不会真的开启**」→ **不会**：不翻转值、不写存储
  * - 「**要不要常驻解释**」→ 仍然**不解释**（那三句红字 19:xx 已删除，至今不回来）。
- *   `hint`（"只替换取流接口的身份，收藏 / 点赞 / 历史不受影响"）保留 ——
+ *   `hint`（"使用取流账号的大会员权益(如有)让视频以更高画质播放，收藏/点赞/历史仍记在主账号上"）保留 ——
  *   它说明**功能是什么**，不是催登录
  *
  * ## 三种可用性必须区分（判据只许有一处实现）
@@ -84,7 +84,7 @@ function acts(overrides: Record<string, unknown> = {}) {
 function proxySwitch(root: HTMLElement): HTMLInputElement | null {
   for (const row of root.querySelectorAll('.row')) {
     if (
-      (row.querySelector('.row-label')?.firstElementChild?.textContent ?? '') === '自动接管取流'
+      (row.querySelector('.row-label')?.firstElementChild?.textContent ?? '') === '使用取流账号播放'
     ) {
       return row.querySelector('input');
     }
@@ -96,7 +96,7 @@ function proxySwitch(root: HTMLElement): HTMLInputElement | null {
 function proxyRow(root: HTMLElement): HTMLElement | null {
   for (const row of root.querySelectorAll('.row')) {
     if (
-      (row.querySelector('.row-label')?.firstElementChild?.textContent ?? '') === '自动接管取流'
+      (row.querySelector('.row-label')?.firstElementChild?.textContent ?? '') === '使用取流账号播放'
     ) {
       return row as HTMLElement;
     }
@@ -162,9 +162,9 @@ describe('★★★ 没有可用账号 → 可点、点了跳账号页（2026-11
   it('★★ 控件**仍然渲染**、标签与 hint 都在（控件消失是隐形 bug）', () => {
     const box = qualityTab(quality(), acts({ proxyUsable: false }));
     expect(proxySwitch(box)).not.toBeNull();
-    expect(box.textContent ?? '').toContain('自动接管取流');
+    expect(box.textContent ?? '').toContain('使用取流账号播放');
     /** hint 保留：它说明**功能是什么**，不是催登录 */
-    expect(box.textContent ?? '').toContain('只替换取流接口的身份');
+    expect(box.textContent ?? '').toContain('使用取流账号的大会员权益');
   });
 
   it('★★ 那句长红字**仍然不回来**（删它的裁决没有被撤销）', () => {

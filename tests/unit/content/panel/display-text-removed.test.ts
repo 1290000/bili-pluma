@@ -47,6 +47,9 @@ function acts(overrides: Record<string, unknown> = {}) {
     /** 2026-11-27 23:06：无凭据时推荐流开关"可点 → 跳账号页"。本组只查文案 */
     gotoAccount: () => undefined,
     badgeReadFailed: false,
+    /** 评论 IP 属地开关（ADR 0049）：与本组断言无关，给"关着" */
+    commentIpEnabled: false,
+    toggleCommentIp: () => undefined,
     ...overrides,
   };
 }
@@ -90,25 +93,17 @@ describe('★★★ 三处说明文字全部删除（task-11 唯一需求）', (
   }
 });
 
-describe('★★ 推荐流开关：有 label、**无 hint**', () => {
+describe('★★ 推荐流开关：有 label、**有 hint**（2026-12-04 用户要求加回描述）', () => {
   it('★★★ 开关的 label 还在（删的是说明，不是开关）', () => {
     const row = feedRow(displayTab(null, acts()));
     expect(row, '推荐流开关整块不见了').not.toBeNull();
     expect(row?.textContent ?? '').toContain('首页推荐流使用取流账号');
   });
 
-  it('★★★ 开关**没有** `row-hint` 子元素（不是空 span 占位）', () => {
-    /**
-     * 判据是 DOM 结构，不是文字：`switchRow()` 里是
-     * `if (input.hint) labelBox.appendChild(...)`，所以不传就是**没有这个节点**。
-     *
-     * 若有人改成 `hint: ''` 占位，文字断言会绿但会留一个空 `<span class="row-hint">`
-     * —— 那是死 DOM（handoff §2.3 第 8 条 `acct-divider` 的同类）。
-     *
-     * 🔁 反向验证：加回 `hint: '打开后，首页推荐换成取流账号的'` → 本条红。
-     */
+  it('★★★ 开关有 `row-hint` 且文案为「将首页推荐流的卡片替换为取流账号拉取」', () => {
     const row = feedRow(displayTab(null, acts()));
-    expect(row?.querySelector('.row-hint'), 'hint 节点还在（或用了空串占位）').toBeNull();
+    const hint = row?.querySelector('.row-hint')?.textContent ?? '';
+    expect(hint, 'hint 节点不在（或文案被换掉）').toBe('将首页推荐流的卡片替换为取流账号拉取');
   });
 
   it('★★ 其它开关的 hint **不受影响**（只删推荐流那一处）', () => {
