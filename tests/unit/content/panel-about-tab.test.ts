@@ -303,6 +303,33 @@ describe('aboutTab：主次按钮并排', () => {
 });
 
 describe('aboutTab：GitHub Releases 是文字链接', () => {
+  /**
+   * ## 2026-12-09 排版微调
+   *
+   * 原顺序是「按钮组 → 自动检查更新 → GitHub Releases → 分隔线」，那个文字链
+   * 紧挨在开关的 hint 下面，读起来像开关的附属说明。现在挪到按钮组之后、
+   * 开关之前：语义上它与「立即更新 / 检查更新」同属"取更新包的动作"，
+   * 而不是自动检查设置的一部分。
+   *
+   * 反例：把 `box.appendChild(releases)` 挪回开关之后 → 本条必红。
+   */
+  it('★★ 紧跟更新按钮组，且排在「自动检查更新」开关之前', () => {
+    const node = aboutTab(view(), noop);
+    const releases = testid(node, 'update-releases');
+    expect(releases, '没有 Releases 链接').not.toBeNull();
+
+    const children = Array.from(node.children);
+    const actionIdx = children.findIndex((c) => c.classList.contains('acct-actions'));
+    const releasesIdx = children.indexOf(releases as HTMLElement);
+    const switchIdx = children.findIndex((c) => c.classList.contains('row'));
+    const dividerIdx = children.findIndex((c) => c.classList.contains('about-divider'));
+
+    expect(actionIdx).toBeGreaterThanOrEqual(0);
+    expect(releasesIdx).toBeGreaterThan(actionIdx);
+    expect(switchIdx, 'Releases 又跟到自动检查开关后面了').toBeGreaterThan(releasesIdx);
+    expect(dividerIdx).toBeGreaterThan(releasesIdx);
+  });
+
   it('★★ 用 .btn-link，不是 .acct-btn（不再与主操作抢视觉重量）', () => {
     const node = aboutTab(view(), noop);
     const releases = testid(node, 'update-releases') as HTMLButtonElement;

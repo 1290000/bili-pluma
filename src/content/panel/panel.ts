@@ -1813,10 +1813,32 @@ export function mountPanelBody(actions: PanelActions): PanelController {
     updateSink?.(updateAvailable());
 
     /**
+     * ## ⚠️ 一级 Tab 早退必须让位给二级浮层（2026-12-09 关于页诊断入口 bug）
+     *
+     * 两个早退（`about` / `!model`）原先都排在下面的 `stack` 检查之前，于是
+     * `openDiagnostics()` 已经压栈并 `render()` 了，这里仍然重画关于页并 `return`
+     * —— 用户口述界面停在关于页；日志里的 21 组 reply+branch 只证明采集被反复触发。
+     *
+     * 这不是「关于」独有的：`!model` 早退同样会吞掉首屏未取到模型时点的诊断浮层。
+     * 所以本函数用两条互相配合的约束：
+     *
+     * 1. `about` 早退加 `!subOpen &&` 闸 —— 栈非空时直接落到下面的栈顶渲染；
+     * 2. `!model` 早退**移到所有二级分支之后**（四种栈顶都 `return`），
+     *    于是它只能在栈确实为空时生效，也顺带让 TS 能把 `model` 收窄给一级 Tab。
+     *
+     * 异步重入（`loadDiag()` 应答、`setModel()`、`applyUpdateStatus()` 各自调
+     * `render()`）走的仍是同一个入口，因此同样受这两条约束保护。
+     *
+     * 反例：删掉这里的 `!subOpen &&` 或把 `!model` 早退搬回栈顶分支之前
+     * → 关于页点诊断入口必回到关于页。
+     */
+    const subOpen = stack.length > 0;
+
+    /**
      * 「关于」Tab **不依赖页面模型**：面板在任何页面上都能看版本与更新。
      * 所以它排在 `!model` 早退之前 —— 否则加载中会看到一个空 Tab。
      */
-    if (tab === 'about') {
+    if (!subOpen && tab === 'about') {
       // 已读到状态且 phase === 'available' 时，进来即视为已读（内部自带防重）
       if (!suppressDismiss) ensureUpdateDismissed();
       replaceChildren(content, [
@@ -1896,16 +1918,16 @@ export function mountPanelBody(actions: PanelActions): PanelController {
       return;
     }
 
-    if (!model) {
-      replaceChildren(content, [el('p', 'pane-note', '正在读取…')]);
-      return;
-    }
-
-    // 二级浮层优先：栈非空时不管当前 Tab
+    // 二级浮层优先：栈非空时不管当前 Tab（about 早退已由 subOpen 挡住）
     const top = stack[stack.length - 1];
     if (top?.kind === 'homeClean') {
       replaceChildren(content, [
-        homeCleanPane(model.clean, {
+        /**
+         * `model?.clean ?? null` 不是放宽判据：走到栈顶分支时 `model` 仍可能是
+         * `null`（首屏还没取到）。把 `null` 交给 `homeCleanPane()`（它本来就接受
+         * `CleanPreferences | null`）比让一级 `!model` 早退吞掉浮层更诚实。
+         */
+        homeCleanPane(model?.clean ?? null, {
           toggleOption: (k, n) => void writeOption(k, n),
           toggleCategory: (cat, n) => void writeCategory(cat, n),
           back: () => {
@@ -1953,11 +1975,12 @@ export function mountPanelBody(actions: PanelActions): PanelController {
              *
              * 这里的 `?? { kind: 'absent' }` **不是**在把两者混回去：生产路径的
              * `buildPanelModel()` **恒填** `loading`（`input.loading ?? absent`），
-             * 所以真相是"永远有值"。默认值的唯一用途是让**手工构造的 `PanelModel`
-             * 字面量**（今天只有 13 处测试辅助函数）也能过类型 —— 那些字面量从不
-             * 渲染诊断页。
+             * 所以模型一旦取到就"永远有值"。默认值的用途是让**手工构造的 `PanelModel`
+             * 字面量**也能过类型，以及 2026-12-09 的新路径：首屏 `model === null`
+             * 时用户点全局诊断入口，浮层照样要画（不能让 `!model` 早退吃掉），
+             * 那一格就如实写「本页没有取流数据」—— 与 `writeLogExport()` 的兜底同口径。
              */
-            loading: model.loading ?? { kind: 'absent' },
+            loading: model?.loading ?? { kind: 'absent' },
             /**
              * 广告清理的**当场**观测（2026-11-19，ADR 0031 失效可见化）。
              *
@@ -2055,7 +2078,7 @@ export function mountPanelBody(actions: PanelActions): PanelController {
        * `undefined` 与 `{kind:'absent'}` 同义，交给浮层去画那句实话。
        */
       replaceChildren(content, [
-        loadingDetailPane(model.loading, {
+        loadingDetailPane(model?.loading, {
           back: () => {
             stack = stack.slice(0, -1);
             render();
@@ -2075,6 +2098,16 @@ export function mountPanelBody(actions: PanelActions): PanelController {
           },
         }),
       ]);
+      return;
+    }
+
+    /**
+     * `!model` 早退放在**所有二级分支之后**：上面每一种栈顶都 `return` 了，
+     * 走到这里说明 `stack` 必为空，于是 `model === null` 才是真的"还没取到模型"。
+     * 放在二级分支之前就会把「非播放页/model 为空时点诊断」整个吞掉（本轮 bug 的另一半）。
+     */
+    if (!model) {
+      replaceChildren(content, [el('p', 'pane-note', '正在读取…')]);
       return;
     }
 

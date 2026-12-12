@@ -1859,7 +1859,7 @@ function metaRow(label: string, value: string, testid: string, soft = false): HT
  * 也可能只想点「去 Releases 自己下」——三条路径**互不替代**。
  * 所以这里不给"去更新"这种含糊按钮。
  *
- * ## 版式（2026-11-17 排版改造，见 `docs/02-ui-spec.md` §5.3）
+ * ## 版式（2026-11-17 排版改造，2026-12-09 Releases 顺序微调，见 `docs/02-ui-spec.md` §5.3）
  *
  * ```text
  * [元信息卡]  更新 ─────────── [有新版本]
@@ -1868,8 +1868,8 @@ function metaRow(label: string, value: string, testid: string, soft = false): HT
  *             上次检查    3 分钟前
  * [失败提示]（若有，在卡外 —— 它是一段长句，塞进卡里会把卡撑变形）
  * [立即更新] [检查更新]        ← 并排，主左次右
- * 自动检查更新        [开关]
  * GitHub Releases ↗           ← 文字链接，不是按钮
+ * 自动检查更新        [开关]
  * ────────────                ← 唯一一条分隔线
  * 贡献者
  * ```
@@ -2030,7 +2030,30 @@ export function aboutTab(
   box.appendChild(actionRow);
 
   /**
-   * ── ④ 自动检查开关 ────────────────────────────────────────
+   * ── ④ GitHub Releases 文字链接（紧跟更新动作，不跟自动开关）──
+   *
+   * 2026-12-09 排版微调：原先它渲染在「自动检查更新」开关**之后**、分隔线之前，
+   * 读起来像那个开关的附属说明，用户觉得位置怪。它是**另一个取更新包的入口**
+   * （手动去下载页），语义属于上面那一组动作，不属于自动检查设置。
+   * 所以只把它移到按钮组之后、开关之前 —— 不新增按钮 / 依赖 / 样式，
+   * `window.open(UPDATE_RELEASES_PAGE)` 的跳转行为由 `panel.ts` 的回调原样提供，
+   * 仍是 `.btn-link` 文字链接，不抢「立即更新」的视觉重量。
+   *
+   * 仍然是 `<button>` 而不是 `<a>`：面板在 shadow root 里，`<a target=_blank>`
+   * 会在页面上留下一个可被 B站 样式污染的链接元素；button 能聚焦、能键盘触发。
+   */
+  const releases = el('button', 'btn-link', 'GitHub Releases ↗');
+  releases.type = 'button';
+  releases.setAttribute('data-testid', 'update-releases');
+  releases.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    ev.preventDefault();
+    actions.openReleases();
+  });
+  box.appendChild(releases);
+
+  /**
+   * ── ⑤ 自动检查开关 ────────────────────────────────────────
    *
    * 放在按钮组**之后**：原来是"检查更新 → 开关 → 立即更新"的三明治，
    * 主操作被一个设置项夹在中间，视线要跨过它才能找到「立即更新」。
@@ -2046,26 +2069,6 @@ export function aboutTab(
       onToggle: actions.toggleAuto,
     }),
   );
-
-  /**
-   * ── ⑤ GitHub Releases 降级为文字链接 ──────────────────────
-   *
-   * 它跳去下载页，**不动文件**，与「立即更新」是两件不同的事（不许合并），
-   * 但它不该和主操作抢同样的视觉重量 —— 以前三个按钮一样大，看不出主次。
-   *
-   * 仍然用 `<button>` 而不是 `<a>`：面板在 shadow root 里，`<a target=_blank>`
-   * 会在页面上留下一个可被 B站 样式污染的链接元素；button 能聚焦、能键盘触发，
-   * 点击后走 `window.open`（与「贡献者」同一做法）。
-   */
-  const releases = el('button', 'btn-link', 'GitHub Releases ↗');
-  releases.type = 'button';
-  releases.setAttribute('data-testid', 'update-releases');
-  releases.addEventListener('click', (ev) => {
-    ev.stopPropagation();
-    ev.preventDefault();
-    actions.openReleases();
-  });
-  box.appendChild(releases);
 
   // ── ⑥ 分隔线（唯一一条，功能与署名之间）───────────────────
   box.appendChild(el('div', 'about-divider'));
