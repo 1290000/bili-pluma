@@ -327,7 +327,12 @@ export class OverlayRenderer {
       const cy = round2(Math.min(naturalCy, boundaries.get(elbow.parentId) ?? naturalCy));
       const ax = round2(childRect.left - AVATAR_GAP);
       const run = ax - origin.x;
-      if (!shouldDrawElbow(elbow.childDepth, run)) continue;
+      // 纵向错位：子头像中心高过 spine 起点时，分支线会浮在 spine 之外。
+      if (cy < origin.y0) continue;
+      // 肘线判据用当前页可见层级，跨页父带来的完整链深度不再影响线型。
+      const childLayoutDepth =
+        plan.tree.nodesById.get(elbow.childId)?.layoutDepth ?? elbow.childDepth;
+      if (!shouldDrawElbow(childLayoutDepth, run)) continue;
       const radius = clampElbowRadius(run, cy - origin.y0);
       paths.push(this.makePath(ELBOW_CLASS, buildBranchElbowPath(origin.x, cy, ax, radius), color));
     }
@@ -352,7 +357,8 @@ export class OverlayRenderer {
       const cy = round2(childRect.cy - BEND_OFFSET);
       const ax = round2(childRect.left - AVATAR_GAP);
       const run = ax - px;
-      if (!shouldDrawElbow(childNode.depth, run)) continue;
+      if (cy < y0) continue;
+      if (!shouldDrawElbow(childNode.layoutDepth, run)) continue;
       const radius = clampElbowRadius(run, cy - y0);
       paths.push(this.makePath(ELBOW_CLASS, buildElbowPath(px, y0, cy, ax, radius), color));
     }

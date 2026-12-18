@@ -457,7 +457,8 @@ export function installCommentTree(): () => void {
       for (const row of plan.visibleRows) {
         const replyEl = group.elById.get(row.replyId);
         if (replyEl === undefined || !replyEl.isConnected) continue;
-        ensureInjectedTree(replyEl, row.depth);
+        // 拓扑 depth 原样保留；缩进只认当前页可见父链 layoutDepth。
+        ensureInjectedTree(replyEl, row.depth, row.layoutDepth);
         const node = plan.tree.nodesById.get(row.replyId);
         injectOrder(replyEl, node?.dfsIndex ?? row.sourceIndex);
 

@@ -212,11 +212,16 @@ function restoreOrder(el: Element, attr: string): boolean {
  * `style.order` 由 `injectOrder()` 单独注入，调用方须在本函数之后调用它
  * （这样原始 style 备份里不会混入 order）。
  *
- * @param replyEl `bili-comment-reply-renderer` 元素
- * @param depth   core 算出的**真实** depth（主评论 0、一级子 1；逻辑不封顶）
+ * @param replyEl     `bili-comment-reply-renderer` 元素
+ * @param depth       core 算出的**完整链** depth（主评论 0、一级子 1；仅供诊断）
+ * @param layoutDepth 当前页可见父链层级；**缩进只认它**，缺省时退化为 `depth`
  * @returns 是否**新**注入（false = 之前已有，本次只更新）
  */
-export function ensureInjectedTree(replyEl: Element, depth: number): boolean {
+export function ensureInjectedTree(
+  replyEl: Element,
+  depth: number,
+  layoutDepth: number = depth,
+): boolean {
   const body = getReplyBody(replyEl);
   if (body === null) return false;
   if (getReplyShadow(replyEl) === null) return false;
@@ -231,11 +236,16 @@ export function ensureInjectedTree(replyEl: Element, depth: number): boolean {
   // position:relative 保留，仅为 overlay 连线提供坐标基准（不是位移手段）。
   // CSS 变量设在 host 上，只在本 shadow 内引用，不试图穿透 shadow 边界。
   // #body 只留一个固定 8px 防压线 —— 绝不再把 indent 写进 padding-right 二次收窄正文。
-  const indent = indentForDepth(depth);
+  // 跨页父只是一条引用，不是本页可见父：缩进必须用 layoutDepth，否则会多出 24px/级。
+  // depth 仍写入诊断变量，便于 QA 区分「完整链深度」与「可见布局深度」。
+  const visibleDepth =
+    Number.isFinite(layoutDepth) && layoutDepth > 0 ? Math.trunc(layoutDepth) : 0;
+  const indent = indentForDepth(visibleDepth);
   const hostStyle = (replyEl as HTMLElement).style;
   hostStyle.position = 'relative';
   hostStyle.marginLeft = `${indent}px`;
-  hostStyle.setProperty('--pluma-tree-depth', String(depth));
+  hostStyle.setProperty('--pluma-tree-depth', String(visibleDepth));
+  hostStyle.setProperty('--pluma-tree-source-depth', String(depth));
   hostStyle.setProperty('--pluma-tree-indent', `${indent}px`);
   body.style.paddingRight = `${BODY_GUTTER_PAD}px`;
 

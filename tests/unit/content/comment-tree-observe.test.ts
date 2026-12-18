@@ -600,11 +600,13 @@ describe('ADR 0051 —— 跨分页父节点上下文', () => {
       cards[0],
     );
 
-    // 不回退：真实 parentId 在 __data / 身份里原样，缩进仍是 depth=3 → 72px。
+    // 不回退：真实 parentId / depth 原样；但跨页父不参与缩进，layoutDepth=1 → 24px。
     expect((built.byId.get(CHILD) as unknown as { __data: { parent: number } }).__data.parent).toBe(
       PARENT,
     );
-    expect(built.byId.get(CHILD)?.style.marginLeft).toBe('72px');
+    expect(built.byId.get(CHILD)?.style.marginLeft).toBe('24px');
+    expect(built.byId.get(CHILD)?.style.getPropertyValue('--pluma-tree-depth')).toBe('1');
+    expect(built.byId.get(CHILD)?.style.getPropertyValue('--pluma-tree-source-depth')).toBe('3');
     // 父无 DOM 节点 → overlay 拿不到 rect → 不画跨页肘线；也没有全局竖线。
     expect(elbowDs(built)).toEqual([]);
     expect(spineDs(built)).toEqual([]);
@@ -684,6 +686,76 @@ describe('ADR 0051 —— 跨分页父节点上下文', () => {
     expect(card.textContent).toContain('原评论位于第 1 页，请在分页中查看');
     expect(built.byId.get(CHILD)?.style.display).toBe(before);
     expect(contextCards(built)).toHaveLength(1);
+    dispose();
+  });
+
+  it('跨页父不在本页：跨页节点与同层回复同缩进；其本页两个子共享 spine', async () => {
+    stubGetDetailed([
+      [1, 100, null, null],
+      [PARENT, 100, '苳香Wizard', '第 1 页的父'],
+      [2, 1, null, '回复 @苳香Wizard :A'],
+      [3, 1, null, '回复 @苳香Wizard :B'],
+    ]);
+    document.documentElement.setAttribute(ATTR, '1');
+    // 本页只有 1（父跨页）/ 2 / 3（1 的两个直接子）。
+    const built = buildTree(
+      [1, 2, 3],
+      new Map([
+        [1, PARENT],
+        [2, 1],
+        [3, 1],
+      ]),
+    );
+    const dispose = installCommentTree();
+    await flush();
+
+    expect(built.byId.get(1)?.style.marginLeft).toBe('24px');
+    expect(built.byId.get(2)?.style.marginLeft).toBe('48px');
+    expect(built.byId.get(3)?.style.marginLeft).toBe('48px');
+    expect(elbowDs(built)).toHaveLength(2);
+    expect(elbowDs(built)[0]).toContain('L 156 300');
+    expect(elbowDs(built)[1]).toContain('L 216 480');
+    expect(spineDs(built)).toEqual(['M 120 142 L 120 480']);
+    // 跨页父没有 DOM 锚点 → context 行保留，但不画到 PARENT 的线。
+    expect(contextCards(built)).toHaveLength(1);
+    expect(elbowDs(built).some((d) => d.endsWith('L 96 120'))).toBe(false);
+    dispose();
+  });
+
+  it('分页切出父节点后重算：子回复缩进 24→48px，context 行消失并补上肘线', async () => {
+    crossPageGet();
+    document.documentElement.setAttribute(ATTR, '1');
+    const built = crossPageTree();
+    const dispose = installCommentTree();
+    await flush();
+    expect(built.byId.get(CHILD)?.style.marginLeft).toBe('24px');
+    expect(contextCards(built)).toHaveLength(1);
+
+    // 模拟 B站原生分页切到第 1 页：父节点补渲染进同一 replies 容器。
+    const parentEl = appendReply(built, PARENT, 210983142784);
+    const parentAvatar = parentEl.shadowRoot?.querySelector('a#user-avatar > img');
+    const childAvatar = built.byId.get(CHILD)?.shadowRoot?.querySelector('a#user-avatar > img');
+    if (parentAvatar instanceof HTMLElement) {
+      parentAvatar.getBoundingClientRect = () => rect(40, 100, 40, 40);
+    }
+    if (childAvatar instanceof HTMLElement) {
+      childAvatar.getBoundingClientRect = () => rect(100, 300, 40, 40);
+    }
+    await flush();
+
+    expect(built.byId.get(CHILD)?.style.marginLeft).toBe('48px');
+    expect(built.byId.get(CHILD)?.style.getPropertyValue('--pluma-tree-depth')).toBe('2');
+    // 子回复自己的 context 行消失；父自己跨页的 context 行另算，不计在这里。
+    expect(
+      built.byId.get(CHILD)?.shadowRoot?.querySelector('.pluma-comment-tree-context'),
+    ).toBeNull();
+    expect(contextCards(built)).toHaveLength(1);
+    expect(elbowDs(built)).toHaveLength(1);
+    expect(elbowDs(built)[0]).toContain('L 96 320');
+    // 真实 parentId 一字不改。
+    expect((built.byId.get(CHILD) as unknown as { __data: { parent: number } }).__data.parent).toBe(
+      PARENT,
+    );
     dispose();
   });
 

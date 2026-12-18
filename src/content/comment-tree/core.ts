@@ -8,6 +8,11 @@
  * 每行一条可见性、每个**分叉父且子树连续**一条 spine、每条真实 `(parent→child)`
  * 边保留一条 elbow —— 交给 `overlay.ts` 按实测几何画进 SVG。
  *
+ * ⚠️ `depth` 是 GET 完整链的**引用深度**（拓扑语义，不随分页变化）；
+ * 跨页父没有本页 DOM 锚点，绝不参与缩进 / 连线。每行另带 `layoutDepth` /
+ * `layoutParentId`，由 `deriveLayoutAnchors()` 只读派生，表示**当前页可见父链**，
+ * 供 `inject-dom.ts` / `overlay.ts` 使用；两者永不互相写回。
+ *
  * ## R3 树序修订（A+ 方案）
  *
  * 真机根因：B站 DOM 是**时间序**，父子节点不相邻（父 DOM[0]、子 DOM[2]/DOM[8]），
@@ -51,6 +56,16 @@ export interface SubReplyThreadRow {
   parentUnavailable: boolean;
   /** 父行在 `rows` 里的下标（渲染层可据此定位父头像） */
   parentSourceIndex: number | null;
+  /**
+   * 当前页可见父链推导出的**布局层级**（主评论层为 1）。
+   *
+   * 与 `depth` 正交：`depth` 仍是 GET 完整链的拓扑深度（不封顶、不随分页变化），
+   * `layoutDepth` 只数**本页已渲染**的祖先；跨页父不计入，故不会多缩进 24px。
+   * 渲染层只允许用它算 CSS 缩进 / 肘线判据，绝不写回 `parentId` / `depth`。
+   */
+  layoutDepth: number;
+  /** 当前页可见的直接父（最近已渲染祖先）；跨页父一律退到 rootId */
+  layoutParentId: string;
   /** 以本行为根的子树大小（**不含自身**；见 `buildSubReplyThreadRows` 注释） */
   descendantCount: number;
   /**
@@ -73,6 +88,10 @@ export interface ReplyTreeNode {
   rootId: string;
   /** 真实层级：root 下第一层 = 1；不封顶 */
   depth: number;
+  /** 当前页可见父链层级（跨页父跳过）；只供缩进 / 连线使用 */
+  layoutDepth: number;
+  /** 当前页可见的直接父；跨页父跳过，退到最近的已渲染祖先或 rootId */
+  layoutParentId: string;
   /** 原始 links / DOM 下标（时间序，用于 elById 定位） */
   sourceIndex: number;
   /** DFS 摊平序号 —— 注入为 `style.order` */
@@ -214,6 +233,101 @@ export function isThreadReplyId(replyId: string): boolean {
   return /^\d+$/.test(replyId) && replyId !== '0';
 }
 
+/** 一条回复的「当前页可见布局锚点」——与真实 `parentId` / `depth` 分离 */
+export interface LayoutAnchor {
+  /** 当前页可见父链层级（主评论层为 1） */
+  layoutDepth: number;
+  /** 最近的已渲染祖先；没有时退到 rootId */
+  layoutParentId: string;
+}
+
+/**
+ * 推导每条回复在**当前页**的布局锚点。
+ *
+ * 真实父子链来自只读 GET，可能包含本页没有 DOM 的中间父（跨分页）。
+ * `depth` 必须保留这条完整链（拓扑/诊断语义不变），但 CSS 缩进与连接线
+ * 只能按用户眼前看得见的父链计算，否则跨页父会凭空多缩进 24px/级。
+ *
+ * 算法：沿 `parentId` 单链向上走，遇到**未渲染**节点就跳过（不累加深度），
+ * 遇到已渲染祖先就记一次可见层级；root / `'0'` / 自环 / 脏 id 一律终止。
+ * 同一 `replyId` 的重复链接只取第一条，避免「同一评论多个引用」叠加缩进。
+ *
+ * @param rootId      主评论 rpid；空串表示拿不到，按顶层处理
+ * @param links       完整父子链（GET 的或 DOM 浅层的），本函数不修改它
+ * @param renderedIds 当前页 DOM 里真实存在的 replyId
+ * @returns replyId → 布局锚点；链异常时退到 `layoutDepth=1, layoutParentId=rootId`
+ */
+export function deriveLayoutAnchors(
+  rootId: string,
+  links: ReadonlyArray<SubReplyThreadLink>,
+  renderedIds: ReadonlySet<string>,
+): Map<string, LayoutAnchor> {
+  /** 去重后的链：脏 replyId 不参与布局，重复引用只认第一条 */
+  const byId = new Map<string, SubReplyThreadLink>();
+  for (const link of links) {
+    // 单测/诊断会用字母 id；生产数据是十进制字符串。这里只排空 id 与 '0'。
+    if (link.replyId !== '' && link.replyId !== '0' && !byId.has(link.replyId)) {
+      byId.set(link.replyId, link);
+    }
+  }
+
+  const ancestors = new Map<string, number>();
+  const parents = new Map<string, string>();
+  const visitingAncestors = new Set<string>();
+  const visitingParents = new Set<string>();
+
+  /** 规范化后的直接父；root / '0' / 自环 / 缺链都归一到 rootId */
+  const parentOf = (replyId: string): string => {
+    const link = byId.get(replyId);
+    if (link === undefined) return rootId;
+    const parentId = link.parentId === '0' ? rootId : link.parentId;
+    if (parentId === '' || parentId === replyId) return rootId;
+    return parentId;
+  };
+
+  /** 已渲染祖先的个数（不含本节点）；未渲染的中间父不计数 */
+  const visibleAncestorCount = (replyId: string): number => {
+    const cached = ancestors.get(replyId);
+    if (cached !== undefined) return cached;
+    if (visitingAncestors.has(replyId)) return 0;
+    visitingAncestors.add(replyId);
+    const parentId = parentOf(replyId);
+    let count = 0;
+    if (parentId !== rootId && byId.has(parentId)) {
+      const above = visibleAncestorCount(parentId);
+      count = renderedIds.has(parentId) ? above + 1 : above;
+    }
+    visitingAncestors.delete(replyId);
+    ancestors.set(replyId, count);
+    return count;
+  };
+
+  /** 最近的已渲染祖先；跨页父继续向上找，找不到就是 rootId */
+  const nearestRenderedParent = (replyId: string): string => {
+    const cached = parents.get(replyId);
+    if (cached !== undefined) return cached;
+    if (visitingParents.has(replyId)) return rootId;
+    visitingParents.add(replyId);
+    const parentId = parentOf(replyId);
+    let result = rootId;
+    if (parentId !== rootId && byId.has(parentId)) {
+      result = renderedIds.has(parentId) ? parentId : nearestRenderedParent(parentId);
+    }
+    visitingParents.delete(replyId);
+    parents.set(replyId, result);
+    return result;
+  };
+
+  const anchors = new Map<string, LayoutAnchor>();
+  for (const replyId of byId.keys()) {
+    anchors.set(replyId, {
+      layoutDepth: visibleAncestorCount(replyId) + 1,
+      layoutParentId: nearestRenderedParent(replyId),
+    });
+  }
+  return anchors;
+}
+
 /**
  * 把 `(rpid, parent)` 链接表按 DFS 顺序摊平成行。
  *
@@ -229,15 +343,21 @@ export function isThreadReplyId(replyId: string): boolean {
  * ⚠️ **层级不封顶**：第 5/6/7 层保留真实 depth；缩进像素由 `layout.ts` 的
  * `indentForDepth()` 决定（24px/级 + 72px 视觉封顶）。
  *
- * @param rootId 根评论 rpid（主评论）
- * @param links  本批回复的父子链（顺序 = DOM 原顺序）
+ * `layoutDepth` / `layoutParentId` 由 `deriveLayoutAnchors()` 只读派生：
+ * `depth` 仍按完整链不封顶，`layoutDepth` 只数当前页已渲染祖先，两者互不写回。
+ *
+ * @param rootId      根评论 rpid（主评论）
+ * @param links       本批回复的父子链（顺序 = DOM 原顺序）
+ * @param renderedIds 当前页已渲染的 replyId；省略时按 links 全集处理
  * @returns DFS 行序（长度 === links.length）
  */
 export function buildSubReplyThreadRows(
   rootId: string,
   links: ReadonlyArray<SubReplyThreadLink>,
+  renderedIds: ReadonlySet<string> = new Set(links.map((link) => link.replyId)),
 ): SubReplyThreadRow[] {
   const loadedIds = new Set<string>(links.map((link) => link.replyId));
+  const layoutAnchors = deriveLayoutAnchors(rootId, links, renderedIds);
   /** 父 id → 直接子节点在 links 里的下标；`null` 桶 = 顶层（根下 / 悬空父） */
   const children = new Map<string | null, number[]>();
   links.forEach((link, index) => {
@@ -302,6 +422,7 @@ export function buildSubReplyThreadRows(
     const parentUnavailable = depth === 1 && parentId !== rootId && parentId !== '0';
     const hasNextSibling =
       depth === 1 ? index < lastRootChildIndex : level.cursor < level.indices.length;
+    const anchor = layoutAnchors.get(replyId);
 
     rows.push({
       replyId,
@@ -310,6 +431,8 @@ export function buildSubReplyThreadRows(
       hasNextSibling,
       parentUnavailable,
       parentSourceIndex: rows[level.parentIndex]?.sourceIndex ?? null,
+      layoutDepth: anchor?.layoutDepth ?? depth,
+      layoutParentId: anchor?.layoutParentId ?? rootId,
       descendantCount: 0,
     });
 
@@ -343,7 +466,7 @@ export function buildReplyTree(
   links: ReadonlyArray<SubReplyThreadLink>,
   renderedIds: ReadonlySet<string> = new Set(links.map((link) => link.replyId)),
 ): ReplyTree {
-  const rows = buildSubReplyThreadRows(rootId, links);
+  const rows = buildSubReplyThreadRows(rootId, links, renderedIds);
   const nodesById = new Map<string, ReplyTreeNode>();
   const dfsOrder: string[] = [];
 
@@ -357,6 +480,8 @@ export function buildReplyTree(
       parentId,
       rootId,
       depth: row.depth,
+      layoutDepth: row.layoutDepth,
+      layoutParentId: row.layoutParentId,
       sourceIndex: row.sourceIndex,
       dfsIndex,
       childIds: [],
@@ -407,7 +532,8 @@ export function buildConnectorPlan(
   renderedIds: ReadonlySet<string>,
 ): ConnectorPlan {
   const tree = buildReplyTree(rootId, links, renderedIds);
-  const visibleRows = buildSubReplyThreadRows(rootId, links);
+  // 与树用同一 renderedIds：visibleRows 的 layoutDepth 必须反映当前页可见父链。
+  const visibleRows = buildSubReplyThreadRows(rootId, links, renderedIds);
   const rowByReplyId = new Map(visibleRows.map((row) => [row.replyId, row] as const));
   const rootOwnerId: string | null = rootId === '' ? null : rootId;
 
@@ -421,8 +547,9 @@ export function buildConnectorPlan(
   for (const replyId of tree.dfsOrder) {
     const node = tree.nodesById.get(replyId);
     if (node === undefined || node.parentUnavailable || !renderedIds.has(replyId)) continue;
-    const parentId = node.parentId;
-    const ownerId = parentId === '0' ? rootOwnerId : parentId;
+    // 连线只认**当前页可见父**：跨页父没有 DOM 锚点，不能成为 spine owner。
+    // 拓扑字段 parentId / depth 一字不改，仅此处取派生锚点画边。
+    const ownerId = node.layoutParentId === rootId ? rootOwnerId : node.layoutParentId;
     if (ownerId === null || ownerId === replyId) continue;
     if (ownerId !== rootOwnerId && !renderedIds.has(ownerId)) continue;
     if (ownerByChild.has(replyId)) continue;

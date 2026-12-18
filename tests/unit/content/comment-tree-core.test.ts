@@ -18,6 +18,7 @@ import {
   buildConnectorPlan,
   buildReplyTree,
   buildSubReplyThreadRows,
+  deriveLayoutAnchors,
   hasThreadReplyPrefix,
   isThreadReplyId,
   normalizeReplyId,
@@ -452,6 +453,101 @@ describe('buildConnectorPlan —— R3 子树区间 spine / 全量 elbow', () =>
     expect(partial.spines[0]?.childIds).toEqual(['c1', 'c3']);
     expect(partial.spines[0]?.lastChildId).toBe('c3');
     expect(partial.tree.renderedDfsOrder).toEqual(['p', 'c1', 'c3']);
+  });
+});
+
+describe('deriveLayoutAnchors —— 真实父链 / 跨页引用 正交', () => {
+  it('跨页父不在本页 → 布局层级与同层普通回复一致，真实 depth 不变', () => {
+    const links: SubReplyThreadLink[] = [
+      { replyId: 'root-level', parentId: 'R' },
+      { replyId: 'mid-parent', parentId: 'R' }, // 也未渲染
+      { replyId: 'page1-parent', parentId: 'mid-parent' },
+      { replyId: 'cross-child', parentId: 'page1-parent' },
+      { replyId: 'grand-child', parentId: 'cross-child' },
+    ];
+    const renderedIds = new Set(['root-level', 'cross-child', 'grand-child']);
+    const anchors = deriveLayoutAnchors('R', links, renderedIds);
+
+    expect(anchors.get('root-level')).toEqual({ layoutDepth: 1, layoutParentId: 'R' });
+    expect(anchors.get('cross-child')).toEqual({ layoutDepth: 1, layoutParentId: 'R' });
+    expect(anchors.get('grand-child')).toEqual({
+      layoutDepth: 2,
+      layoutParentId: 'cross-child',
+    });
+
+    const rows = buildSubReplyThreadRows('R', links, renderedIds);
+    const byId = new Map(rows.map((row) => [row.replyId, row] as const));
+    // 真实拓扑深度保留 cross-child=3；布局深度只数当前页可见父链。
+    expect(byId.get('cross-child')?.depth).toBe(3);
+    expect(byId.get('cross-child')?.layoutDepth).toBe(1);
+    expect(byId.get('grand-child')?.depth).toBe(4);
+    expect(byId.get('grand-child')?.layoutDepth).toBe(2);
+  });
+
+  it('同一评论多个引用不叠加缩进：重复链接只取第一条', () => {
+    const links: SubReplyThreadLink[] = [
+      { replyId: 'A', parentId: 'R' },
+      { replyId: 'B', parentId: 'A' },
+      { replyId: 'B', parentId: 'X' }, // 脏数据：同一回复第二个引用
+      { replyId: 'C', parentId: 'B' },
+      { replyId: 'X', parentId: 'R' },
+    ];
+    const anchors = deriveLayoutAnchors('R', links, new Set(['A', 'B', 'C', 'X']));
+    expect(anchors.get('B')).toEqual({ layoutDepth: 2, layoutParentId: 'A' });
+    expect(anchors.get('C')).toEqual({ layoutDepth: 3, layoutParentId: 'B' });
+  });
+
+  it('分页切换把父补进 DOM 后，布局父链与缩进重新计算', () => {
+    const links: SubReplyThreadLink[] = [
+      { replyId: 'P', parentId: 'R' },
+      { replyId: 'C', parentId: 'P' },
+    ];
+    const before = deriveLayoutAnchors('R', links, new Set(['C']));
+    expect(before.get('C')).toEqual({ layoutDepth: 1, layoutParentId: 'R' });
+    const after = deriveLayoutAnchors('R', links, new Set(['P', 'C']));
+    expect(after.get('C')).toEqual({ layoutDepth: 2, layoutParentId: 'P' });
+  });
+});
+
+describe('buildConnectorPlan —— 可见树连接线覆盖', () => {
+  it('多层每级都有边；父 spine 覆盖到最后直接子（含末子后代栅栏）', () => {
+    const links: SubReplyThreadLink[] = [
+      { replyId: 'A', parentId: 'R' },
+      { replyId: 'c1', parentId: 'A' },
+      { replyId: 'c2', parentId: 'A' },
+      { replyId: 'g', parentId: 'c2' },
+    ];
+    const plan = buildConnectorPlan('R', links, new Set(['A', 'c1', 'c2', 'g']));
+    expect(plan.spines).toHaveLength(1);
+    expect(plan.spines[0]?.childIds).toEqual(['c1', 'c2']);
+    expect(plan.spines[0]?.lastChildId).toBe('c2');
+    // 栅栏可以落到末子的后代，但 spine 终点仍由最后直接子决定。
+    expect(plan.spines[0]?.subtreeLastRowId).toBe('g');
+    expect(plan.elbows.map((e) => `${e.parentId}→${e.childId}`)).toEqual([
+      'R→A',
+      'A→c1',
+      'A→c2',
+      'c2→g',
+    ]);
+    const c2 = plan.tree.nodesById.get('c2');
+    expect(c2?.layoutDepth).toBe(2);
+    expect(plan.tree.nodesById.get('g')?.layoutDepth).toBe(3);
+  });
+
+  it('跨页父没有 DOM 锚点时不产生跨页 spine；其本页子树照常连线', () => {
+    const links: SubReplyThreadLink[] = [
+      { replyId: 'P', parentId: 'R' },
+      { replyId: 'A', parentId: 'P' },
+      { replyId: 'c1', parentId: 'A' },
+      { replyId: 'c2', parentId: 'A' },
+    ];
+    const plan = buildConnectorPlan('R', links, new Set(['A', 'c1', 'c2']));
+    expect(plan.spines.some((s) => s.ownerId === 'P')).toBe(false);
+    expect(plan.spines.some((s) => s.ownerId === 'R')).toBe(false);
+    expect(plan.spines[0]?.ownerId).toBe('A');
+    expect(plan.spines[0]?.childIds).toEqual(['c1', 'c2']);
+    // root→A 的边仍保留在计划里（overlay 不画），跨页子树内部两条边照常保留。
+    expect(plan.elbows.map((e) => e.childId)).toEqual(['A', 'c1', 'c2']);
   });
 });
 

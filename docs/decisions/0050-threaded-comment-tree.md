@@ -99,3 +99,16 @@ R3 的树序与拓扑不变；真机量到肘线路径末段为 `L 124 87.91 L 1
 5. 线色常量与唯一入口不变：浅 `#5C5F66`、深 `rgba(255,255,255,0.20)`、`stroke-width=1`；`stroke-linejoin=round` 只改描边接合，不改颜色。
 
 与 §五/§九/§十中冲突的旧几何参数以本节为准；反向验证（半径回退、分叉起笔回 y0、spine x 改 gutter、线色回旧值）必须变红。
+
+---
+
+## 十二、R5 布局锚点修订（2026-12-19）
+
+R4 几何不变；最小复现确认根因是把 GET 完整链 `depth` 当成了当前页布局深度：跨页父虽无 DOM 节点，仍多推 24px/级，并让深层肘线因 72px 封顶横向段为 0 而被砍。R5 只分离“引用”与“布局”，不推翻树序 / 单 SVG / 只读 GET：
+
+1. `depth` 仍是 GET 完整链的**引用深度**，只用于拓扑 / 诊断；`parentId`、`rootId`、`dialog` 语义不变。
+2. 新增只读派生 `layoutDepth` / `layoutParentId`：由当前页 `renderedIds` 沿单链推导，未渲染的中间父跳过；重复引用只取第一条，正文 `@` 不参与。
+3. `margin-left` 与肘线判据只用 `layoutDepth`；spine owner 取 `layoutParentId`（最近已渲染祖先），跨页父不参与缩进、不建 spine、不得画到页外或形成悬空线。
+4. 24/48/72 缩进、72px 封顶、线色（浅 `#5C5F66` / 深 `rgba(255,255,255,0.20)`）、`stroke-width=1`、`BEND_OFFSET=0`、`ELBOW_TAIL_MIN=3` 全部不变；不新增 gutter 列、按钮或视觉组件。
+
+与前文冲突的“用完整 depth 缩进 / 以完整 parent 建 owner”以本节为准；反向验证（退回 `row.depth`、退回完整 `parentId`、删纵向错位守卫）必须变红。

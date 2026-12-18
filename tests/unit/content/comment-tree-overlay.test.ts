@@ -74,7 +74,10 @@ interface Fixture {
  *
  * @param specs 每项 `[rpid, left, top, parentId]`，父 id 用 '900' 表示虚拟 root
  */
-function makeFixture(specs: Array<[string, number, number, string]>): Fixture {
+function makeFixture(
+  specs: Array<[string, number, number, string]>,
+  extraLinks: SubReplyThreadLink[] = [],
+): Fixture {
   const replies = document.createElement('bili-comment-replies-renderer');
   const shadow = replies.attachShadow({ mode: 'open' });
   const expander = document.createElement('div');
@@ -106,8 +109,9 @@ function makeFixture(specs: Array<[string, number, number, string]>): Fixture {
     byId.set(id, reply);
     links.push({ replyId: id, parentId });
   }
+  links.push(...extraLinks);
 
-  const plan = buildConnectorPlan('900', links, new Set(links.map((link) => link.replyId)));
+  const plan = buildConnectorPlan('900', links, new Set(specs.map((spec) => spec[0])));
   const renderer = new OverlayRenderer(shadow, (id) => byId.get(id) ?? null);
   return { replies, expander, contents, renderer, plan, positions };
 }
@@ -285,6 +289,37 @@ describe('update —— R3 树序连线渲染', () => {
       expect(elbowDs(f)).toEqual([]);
       expect(spineDs(f)).toEqual([]);
     }
+  });
+
+  it('跨页父无 DOM 锚点：跨页节点在本页的子树每级照常连线，不画跨页线', () => {
+    const f = makeFixture(
+      [
+        ['A', 100, 100, 'P'], // P 在第 1 页，本页没有 DOM 节点
+        ['c1', 160, 300, 'A'],
+        ['c2', 220, 500, 'A'],
+      ],
+      [{ replyId: 'P', parentId: '900' }],
+    );
+    f.renderer.ensure(f.replies);
+    f.renderer.update(f.plan);
+
+    expect(spineDs(f)).toEqual(['M 120 142 L 120 520']);
+    expect(elbowDs(f)).toHaveLength(2);
+    expect(elbowDs(f)[0]).toContain('L 156 320');
+    expect(elbowDs(f)[1]).toContain('L 216 520');
+    // 反例：P 没有头像可量，任何指向它的悬空 elbow / spine 都不允许出现。
+    expect(elbowDs(f).some((d) => d.endsWith('L 96 120'))).toBe(false);
+    expect(spineDs(f).some((d) => d.includes('M '))).toBe(true);
+  });
+
+  it('反例守卫：子头像中心高于父 spine 起点时不画悬空分支线', () => {
+    const f = makeFixture([
+      ['101', 100, 100, '900'],
+      ['102', 160, 80, '101'], // 横向段足够，但子反而更靠上：cy=100 < y0=142
+    ]);
+    f.renderer.ensure(f.replies);
+    f.renderer.update(f.plan);
+    expect(elbowDs(f)).toEqual([]);
   });
 
   it('反例守卫⑦：真机 24px 缩进 → 8px 肘线必须画（R2 阈值 12 会砍掉）', () => {

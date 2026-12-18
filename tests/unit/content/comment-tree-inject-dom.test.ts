@@ -181,6 +181,15 @@ describe('ensureInjectedTree —— 缩进 + 自愈，不注入任何按钮', ()
     }
   });
 
+  it('跨页父只算引用：完整 depth=3 但 layoutDepth=1 时缩进 24px', () => {
+    const { reply } = makeReply();
+    ensureInjectedTree(reply, 3, 1);
+    expect(reply.style.marginLeft).toBe('24px');
+    expect(reply.style.getPropertyValue('--pluma-tree-depth')).toBe('1');
+    expect(reply.style.getPropertyValue('--pluma-tree-source-depth')).toBe('3');
+    expect(reply.style.getPropertyValue('--pluma-tree-indent')).toBe('24px');
+  });
+
   it('反例守卫：不生成任何逐行 rail / elbow / continue / root connector', () => {
     const { reply, body } = makeReply();
     addLegacyLine(body);

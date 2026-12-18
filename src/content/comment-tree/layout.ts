@@ -106,7 +106,8 @@ export const DARK_LINE_COLOR = 'rgba(255,255,255,0.20)';
 /**
  * 某层回复需要的水平缩进。
  *
- * @param depth 真实层级（主评论为 0，一级子回复为 1）；非法值按 0 处理
+ * @param depth 当前页可见父链层级（主评论为 0，一级子回复为 1；core 的 `layoutDepth`）；
+ *   非法值按 0 处理。跨页引用不在这里计入，故不会把子回复多推 24px/级。
  * @returns 缩进像素数，恒为 `[0, VISUAL_INDENT_CAP]` 内的整数
  */
 export function indentForDepth(depth: number): number {
