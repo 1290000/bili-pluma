@@ -30,6 +30,15 @@
  * `clampElbowRadius()`（圆角不得吃掉全部水平段）；spine x、线色、线宽与
  * 24/48/72 缩进全部不变。
  *
+ * ## R6 缩进评估（不改数字）
+ *
+ * 用户建议的 16–20px/级**不采用**：真机头像半径 12px、`AVATAR_GAP=4`，
+ * 可用横向段 = `indentStep − 12 − 4`。16px→0px、18px→2px、20px→4px，
+ * 全部低于 `ELBOW_MIN_RUN=6`，会把当前能画的肘线整批砍掉（R2 已实测过）。
+ * 保持浅层 24px（横向段 8px，`clampElbowRadius` 留 3px 水平尾段），
+ * 深层仍用 72px 视觉封顶保护正文宽度；同列退化边由 overlay 的同列竖直
+ * continuation 表达，不再靠继续加缩进换横向空间。
+ *
  * ⚠️ 本文件属 `content` 层，但刻意不碰任何浏览器 API —— 可在 Node 单测里穷举。
  */
 

@@ -6,19 +6,23 @@
  * 把 `core.ts` 生成的 `ConnectorPlan`（真实父子边）按**实测几何**画进
  * **一个** `svg.pluma-comment-tree-overlay`；R3 线退为低对比度背景纹理，正文是主体。
  *
- * ## R3 连线判据（QA 会量）
+ * ## 连线判据（QA 会量）
  *
- * R4 仅修几何：肘线落点回到子头像中心（`BEND_OFFSET=0`）、圆角保留 ≥3px
- * 水平尾段、分叉肘线从 spine 分支点起笔不重复竖线；线色/线宽/spine x 一律不变。
+ * R4 修几何（落点回子头像中心、圆角保留 ≥3px 水平尾段、分叉肘线不重复竖段）；
+ * R6 修**同源性**：spine 终点由"真正画得出来的最后一条子边"决定，而不是拓扑上的
+ * `lastChildId`；可见子边一律取 `plan.elbows`（已按当前页可见父链派生），不读完整链
+ * 的 `node.childIds`。线色 / 线宽 / spine x 一律不变。
  *
  * 1. **调用方必须先写 `style.order`**：本文件只测量与画线，视觉序已是 DFS 树序，
  *    同一子树连续 → 线只走自身子树，天然没有全局贯穿线；
  * 2. **root 无 spine**：主评论头像在容器外，画了就是贯穿线；root→一级子的边不画；
- * 3. **分叉父 spine 带右端栅栏**：终点取「最后直接子转角」与「子树末行转角」的较小值，
- *    不越过该父子树，不碰无关节点；
+ * 3. **分叉父 spine 带右端栅栏**：终点取「最后一条画得出来的子边转角」与
+ *    「子树末行转角」的较小值；末子跨页 / 测不到 / 纵向错位时不会留悬空线头；
  * 4. **单子父短肘线**：无 spine 的真实父，从自身头像底中心画一条短肘线到子的左缘；
- * 5. **肘线横向段 ≥6px 才画**（24px 缩进 − 头像半径 12 − GAP 4 = 8px），
- *    d≥4 因视觉缩进封顶 run=0 自然不画，不再按 depth 硬禁；
+ *    可见唯一子经由未渲染中间父连接时也照画（旧实现读拓扑 childIds 会漏）；
+ * 5. **肘线横向段 ≥6px 才画**（24px 缩进 − 头像半径 12 − GAP 4 = 8px）；
+ *    视觉缩进封顶后父子同列时，改画同列竖直 continuation（`COLLINEAR_CLASS`），
+ *    仍是同一条真实父子边，不新增缩进 / 控件 / 颜色；
  * 6. 所有端点来自实测，不是公式反推；颜色 1px 低对比度。
  *
  * ## 坐标与插入位置
@@ -53,6 +57,14 @@ export const OVERLAY_CLASS = 'pluma-comment-tree-overlay';
 export const SPINE_CLASS = 'pluma-comment-tree-overlay-spine';
 /** elbow path 的 class（同上） */
 export const ELBOW_CLASS = 'pluma-comment-tree-overlay-elbow';
+/**
+ * 同列 continuedge path 的 class。
+ *
+ * 视觉缩进封顶（72px）后，d≥4 的父子头像落在同一列，横向段为负，圆角肘线
+ * 无处可画；这条**竖直 continuation** 仍是同一条真实父子边，只是退化为同列直线。
+ * 不新增控件、不改线色 / 线宽，也不扩大正文缩进。
+ */
+export const COLLINEAR_CLASS = 'pluma-comment-tree-overlay-collinear';
 /** 覆盖层自身的幂等标记 */
 export const OVERLAY_MARK_ATTR = 'data-pluma-comment-tree-overlay';
 /** `#expander` 的注入标记（自愈用：标记在但节点没了 → 重建） */
@@ -61,6 +73,8 @@ export const OVERLAY_CONTAINER_ATTR = 'data-pluma-comment-tree-overlay-container
 const PREV_POSITION_ATTR = 'data-pluma-comment-tree-overlay-prev-position';
 /** SVG 命名空间 */
 const SVG_NS = 'http://www.w3.org/2000/svg';
+/** 同列判据：父 spine x 与子头像中心相差 ≤1px（实测取整误差内）才算同一个纵向轴 */
+const COLINEAR_CENTER_TOLERANCE = 1;
 
 /** 头像相对覆盖层容器的实测几何（CSS px，两位小数） */
 export interface AvatarRect {
@@ -140,10 +154,43 @@ export function buildBranchElbowPath(px: number, cy: number, ax: number, r: numb
   );
 }
 
+/**
+ * 同列父子边的 continuation：从父头像底中心直达子头像中心轴。
+ *
+ * 这不是新的树语义 —— 它对应的仍是 `plan.elbows` 里那条真实边；只是视觉缩进封顶后
+ * `ax <= px`，圆角肘线会倒折，故退化为竖直线，由同一个 SVG 覆盖层绘制。
+ *
+ * @param x  父头像实测中心（与子头像中心同列）
+ * @param y0 父头像底 + SPINE_START_GAP
+ * @param cy 子头像实测垂直中心
+ */
+export function buildCollinearPath(x: number, y0: number, cy: number): string {
+  return `M ${fmt(x)} ${fmt(y0)} L ${fmt(x)} ${fmt(cy)}`;
+}
+
 /** spine 的起笔信息，供同一 owner 的所有 elbow 复用（保证同源） */
 interface SpineOrigin {
   x: number;
   y0: number;
+}
+
+/** 一条已经通过实测判据、等待落笔画出的真实父子边 */
+interface EdgeCandidate {
+  parentId: string;
+  /** 起点 x（spine x 或单子父头像中心） */
+  x: number;
+  /** 起点 Y（父头像底 + SPINE_START_GAP） */
+  y0: number;
+  /** 子头像中心轴 */
+  cy: number;
+  /** 子头像左缘 − AVATAR_GAP */
+  ax: number;
+  /** 可用的横向段 */
+  run: number;
+  /** 圆角肘线 / 同列竖直 continuation */
+  kind: 'elbow' | 'collinear';
+  /** 实测子头像几何（spine 栅栏的兜底锚） */
+  rect: AvatarRect;
 }
 
 /**
@@ -289,78 +336,162 @@ export class OverlayRenderer {
       if (rect !== null) this.measured.set(row.replyId, rect);
     }
 
-    const renderedIds = new Set(plan.tree.renderedDfsOrder);
     const paths: SVGPathElement[] = [];
     const origins = new Map<string, SpineOrigin>();
     /** ownerId → spine 的 clamp Y（子树右端栅栏） */
     const boundaries = new Map<string, number>();
 
-    // ① 每条 spine（只有分叉父才有）：主人真实 + 终点=最后直接子/子树末行的较小转角。
+    // ① 先确定每个 spine owner 的实测起点。终点还不知道：它必须由**真正画得出来的**
+    //    最后一条子边决定，不能拿拓扑上的 lastChildId 直接当终点（跨页 / 测不到 /
+    //    纵向错位时会出现"竖线伸到没有拐弯的地方"）。
     for (const spine of plan.spines) {
       if (!spine.hasRenderedOwner) continue;
       const ownerRect = this.measured.get(spine.ownerId);
-      const lastRect = this.measured.get(spine.lastChildId);
-      if (ownerRect === undefined || lastRect === undefined) continue;
-
-      const x = ownerRect.cx;
-      const y0 = round2(ownerRect.bottom + SPINE_START_GAP);
-      const lastBend = round2(lastRect.cy - BEND_OFFSET);
-      const subtreeRect = this.measured.get(spine.subtreeLastRowId);
-      const subtreeBend = round2((subtreeRect ?? lastRect).cy - BEND_OFFSET);
-      const y1 = round2(Math.min(lastBend, subtreeBend));
-      if (y1 <= y0) continue;
-
-      origins.set(spine.ownerId, { x, y0 });
-      boundaries.set(spine.ownerId, y1);
-      paths.push(this.makePath(SPINE_CLASS, buildSpinePath(x, y0, y1), color));
+      if (ownerRect === undefined) continue;
+      origins.set(spine.ownerId, {
+        x: round2(ownerRect.cx),
+        y0: round2(ownerRect.bottom + SPINE_START_GAP),
+      });
     }
 
-    // ② 分叉父子边的肘线：从 spine 上的分支点起笔，终点=实测子头像中心轴左缘−GAP。
-    //    R4：不再从 spine origin 重复画一段竖线（多分支时会叠成毛刺）。
+    // ② 按真实父子边（plan.elbows 已是当前页可见父链 + DFS 序）收集候选。
+    //    这里刻意**不再读** node.childIds：那是 GET 完整链的拓扑子，跨页中间父会让
+    //    "可见唯一子"被误判成 0 个，线就断了。
+    const candidates: EdgeCandidate[] = [];
+    const candidatesByParent = new Map<string, EdgeCandidate[]>();
     for (const elbow of plan.elbows) {
       if (isCrossPageChild(plan, elbow.childId)) continue;
-      const origin = origins.get(elbow.parentId);
       const childRect = this.measured.get(elbow.childId);
-      if (origin === undefined || childRect === undefined) continue;
+      if (childRect === undefined) continue;
 
-      const naturalCy = round2(childRect.cy - BEND_OFFSET);
-      const cy = round2(Math.min(naturalCy, boundaries.get(elbow.parentId) ?? naturalCy));
-      const ax = round2(childRect.left - AVATAR_GAP);
-      const run = ax - origin.x;
-      // 纵向错位：子头像中心高过 spine 起点时，分支线会浮在 spine 之外。
+      let origin = origins.get(elbow.parentId);
+      if (origin === undefined) {
+        // 非分叉父：短肘线的起点就是它自己的头像底中心。
+        const ownerRect = this.measured.get(elbow.parentId);
+        if (ownerRect === undefined) continue;
+        origin = {
+          x: round2(ownerRect.cx),
+          y0: round2(ownerRect.bottom + SPINE_START_GAP),
+        };
+      }
+
+      const cy = round2(childRect.cy - BEND_OFFSET);
+      // 纵向错位守卫：子头像中心高过起点时，线头会浮在 spine 之外。
       if (cy < origin.y0) continue;
-      // 肘线判据用当前页可见层级，跨页父带来的完整链深度不再影响线型。
+
+      const ax = round2(childRect.left - AVATAR_GAP);
+      const run = round2(ax - origin.x);
       const childLayoutDepth =
         plan.tree.nodesById.get(elbow.childId)?.layoutDepth ?? elbow.childDepth;
-      if (!shouldDrawElbow(childLayoutDepth, run)) continue;
-      const radius = clampElbowRadius(run, cy - origin.y0);
-      paths.push(this.makePath(ELBOW_CLASS, buildBranchElbowPath(origin.x, cy, ax, radius), color));
+      let candidate: EdgeCandidate;
+      if (shouldDrawElbow(childLayoutDepth, run)) {
+        candidate = {
+          parentId: elbow.parentId,
+          x: origin.x,
+          y0: origin.y0,
+          cy,
+          ax,
+          run,
+          kind: 'elbow',
+          rect: childRect,
+        };
+      } else if (
+        // 视觉缩进封顶后父子同列：圆角肘线会倒折，退化为同列竖直 continuation。
+        // 只有中心轴真的重合才降级，避免把"缩进不足但明显错列"的边画成假线。
+        run <= 0 &&
+        Math.abs(childRect.cx - origin.x) <= COLINEAR_CENTER_TOLERANCE
+      ) {
+        candidate = {
+          parentId: elbow.parentId,
+          x: origin.x,
+          y0: origin.y0,
+          cy,
+          ax,
+          run,
+          kind: 'collinear',
+          rect: childRect,
+        };
+      } else {
+        continue;
+      }
+
+      candidates.push(candidate);
+      const bucket = candidatesByParent.get(candidate.parentId);
+      if (bucket === undefined) candidatesByParent.set(candidate.parentId, [candidate]);
+      else bucket.push(candidate);
     }
 
-    // ③ 单子父短肘线：R2 曾因「无 spine → 无同源线」把这类父子边全砍掉。
-    //    R3 从父头像底中心直接起笔，不建长 spine；root 不在 nodesById 里，永不画。
-    for (const node of plan.tree.nodesById.values()) {
-      if (origins.has(node.replyId)) continue;
-      if (!node.hasRenderedOwner || node.parentUnavailable || node.childIds.length === 0) continue;
-      const renderedChildren = node.childIds.filter((id) => renderedIds.has(id));
-      if (renderedChildren.length !== 1) continue;
-      const childId = renderedChildren[0];
-      if (childId === undefined || isCrossPageChild(plan, childId)) continue;
+    // ③ spine 终点 = 最后一条**画得出来**的子边转角，并与子树末行栅栏取较小值。
+    //    `plan.spines.lastChildId` 只用于拓扑对账，不再单独决定 SVG 终点。
+    for (const spine of plan.spines) {
+      const origin = origins.get(spine.ownerId);
+      const drawn = candidatesByParent.get(spine.ownerId) ?? [];
+      if (origin === undefined || drawn.length === 0) continue;
 
-      const ownerRect = this.measured.get(node.replyId);
-      const childRect = this.measured.get(childId);
-      const childNode = plan.tree.nodesById.get(childId);
-      if (ownerRect === undefined || childRect === undefined || childNode === undefined) continue;
+      const last = drawn[drawn.length - 1];
+      if (last === undefined) continue;
+      const subtreeRect = this.measured.get(spine.subtreeLastRowId) ?? last.rect;
+      const y1 = round2(Math.min(last.cy, round2(subtreeRect.cy - BEND_OFFSET)));
+      if (y1 <= origin.y0) continue;
 
-      const px = ownerRect.cx;
-      const y0 = round2(ownerRect.bottom + SPINE_START_GAP);
-      const cy = round2(childRect.cy - BEND_OFFSET);
-      const ax = round2(childRect.left - AVATAR_GAP);
-      const run = ax - px;
-      if (cy < y0) continue;
-      if (!shouldDrawElbow(childNode.layoutDepth, run)) continue;
-      const radius = clampElbowRadius(run, cy - y0);
-      paths.push(this.makePath(ELBOW_CLASS, buildElbowPath(px, y0, cy, ax, radius), color));
+      boundaries.set(spine.ownerId, y1);
+      paths.push(this.makePath(SPINE_CLASS, buildSpinePath(origin.x, origin.y0, y1), color));
+    }
+
+    // ④ 画真实子边：分叉子从 spine 分支点起笔（不重复竖段），单子父自带起点竖段；
+    //    同列降级边走独立的 collinear class，避免被既有 QA 的 elbow 计数误判。
+    for (const candidate of candidates) {
+      const hasSpine = origins.has(candidate.parentId);
+      const boundary = boundaries.get(candidate.parentId);
+      // spine 因几何异常没画成时，不能再留下一段悬空分支线头。
+      if (hasSpine && boundary === undefined) continue;
+      const cy = boundary === undefined ? candidate.cy : round2(Math.min(candidate.cy, boundary));
+      // 栅栏 clamp 后仍需保住纵向错位守卫。
+      if (cy < candidate.y0) continue;
+
+      if (candidate.kind === 'collinear') {
+        // spine 已经覆盖同列竖段；重复画只会叠成毛刺。
+        if (hasSpine) continue;
+        const drawn = candidatesByParent.get(candidate.parentId) ?? [];
+        if (drawn.length !== 1) continue;
+        paths.push(
+          this.makePath(COLLINEAR_CLASS, buildCollinearPath(candidate.x, candidate.y0, cy), color),
+        );
+        continue;
+      }
+
+      if (!hasSpine) {
+        // 无 spine 的父只有在"当前页恰好一个可见子"时才画短肘线。
+        const drawn = candidatesByParent.get(candidate.parentId) ?? [];
+        if (drawn.length !== 1) continue;
+        paths.push(
+          this.makePath(
+            ELBOW_CLASS,
+            buildElbowPath(
+              candidate.x,
+              candidate.y0,
+              cy,
+              candidate.ax,
+              clampElbowRadius(candidate.run, cy - candidate.y0),
+            ),
+            color,
+          ),
+        );
+        continue;
+      }
+
+      paths.push(
+        this.makePath(
+          ELBOW_CLASS,
+          buildBranchElbowPath(
+            candidate.x,
+            cy,
+            candidate.ax,
+            clampElbowRadius(candidate.run, cy - candidate.y0),
+          ),
+          color,
+        ),
+      );
     }
 
     // 用 replaceChildren 一次性替换：无残线、无半更新状态。

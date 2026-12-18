@@ -112,3 +112,16 @@ R4 几何不变；最小复现确认根因是把 GET 完整链 `depth` 当成了
 4. 24/48/72 缩进、72px 封顶、线色（浅 `#5C5F66` / 深 `rgba(255,255,255,0.20)`）、`stroke-width=1`、`BEND_OFFSET=0`、`ELBOW_TAIL_MIN=3` 全部不变；不新增 gutter 列、按钮或视觉组件。
 
 与前文冲突的“用完整 depth 缩进 / 以完整 parent 建 owner”以本节为准；反向验证（退回 `row.depth`、退回完整 `parentId`、删纵向错位守卫）必须变红。
+
+---
+
+## 十三、R6 连线同源与同列 continuation（2026-12-19）
+
+R5 的布局锚点不变；R6 只修连接计划与 SVG 几何的同源性，不改线色 / 线宽 / spine x / 单 SVG 方案。
+
+1. spine 终点取「最后一条真正画得出来的子边转角」与子树末行栅栏的较小值，不再直接用拓扑 `lastChildId`；末子跨页 / 测不到 / 纵向错位时不留悬空线头。
+2. 可见父子边一律取 `plan.elbows`（当前页可见父链），不读完整链 `node.childIds`；脏 links 里同一 `replyId` 的重复引用去重。
+3. 视觉缩进封顶后父子同列时，真实父子边退化为 collinear continuation（同一 SVG、同色同宽）；仅当父子头像中心轴差 ≤1px 才降级，避免把错列边画成假线。
+4. 16–20px/级不采用：头像半径 12px + `AVATAR_GAP=4` 下可用横向段仅 0/2/4px，低于 `ELBOW_MIN_RUN=6`，会砍掉肘线；保持 24/48/72 与 72px 封顶。
+
+与前文冲突的“spine 终点只看拓扑末子 / d≥4 同列边自然丢弃”以本节为准；反向验证（恢复 `lastChildId` 终点、恢复 `node.childIds` 判据、删除 collinear 降级）必须变红。

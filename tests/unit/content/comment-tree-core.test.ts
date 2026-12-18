@@ -551,6 +551,23 @@ describe('buildConnectorPlan —— 可见树连接线覆盖', () => {
   });
 });
 
+describe('反例守卫 —— 脏 links 不叠加重复连接', () => {
+  it('同一评论多个引用：childIds / elbows 各只出现一次，布局父仍取第一条', () => {
+    const dirty: SubReplyThreadLink[] = [
+      { replyId: 'A', parentId: 'R' },
+      { replyId: 'B', parentId: 'A' },
+      { replyId: 'B', parentId: 'X' }, // 同一回复第二个引用
+      { replyId: 'X', parentId: 'R' },
+      { replyId: 'C', parentId: 'B' },
+    ];
+    const plan = buildConnectorPlan('R', dirty, allIds(dirty));
+    expect(plan.tree.nodesById.get('A')?.childIds).toEqual(['B']);
+    expect(plan.elbows.filter((edge) => edge.childId === 'B')).toHaveLength(1);
+    expect(plan.tree.nodesById.get('B')?.layoutParentId).toBe('A');
+    expect(plan.tree.nodesById.get('C')?.layoutDepth).toBe(3);
+  });
+});
+
 describe('hasThreadReplyPrefix —— 「回复@X：」去重（R3 不启用，仅算法存档）', () => {
   it('识别 回复/回覆 + @名字 + 全角/半角冒号', () => {
     expect(hasThreadReplyPrefix('回复@小明：你好', '小明')).toBe(true);

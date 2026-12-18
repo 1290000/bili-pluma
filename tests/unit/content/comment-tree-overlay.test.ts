@@ -30,8 +30,10 @@ import {
 } from '../../../src/content/comment-tree/layout';
 import {
   buildBranchElbowPath,
+  buildCollinearPath,
   buildElbowPath,
   buildSpinePath,
+  COLLINEAR_CLASS,
   OVERLAY_CLASS,
   OVERLAY_CONTAINER_ATTR,
   OVERLAY_MARK_ATTR,
@@ -77,6 +79,7 @@ interface Fixture {
 function makeFixture(
   specs: Array<[string, number, number, string]>,
   extraLinks: SubReplyThreadLink[] = [],
+  avatarSize = 40,
 ): Fixture {
   const replies = document.createElement('bili-comment-replies-renderer');
   const shadow = replies.attachShadow({ mode: 'open' });
@@ -100,7 +103,7 @@ function makeFixture(
     const img = document.createElement('img');
     link.appendChild(img);
     replyShadow.appendChild(link);
-    positions.set(id, { left, top, width: 40, height: 40 });
+    positions.set(id, { left, top, width: avatarSize, height: avatarSize });
     img.getBoundingClientRect = () => {
       const pos = positions.get(id) ?? { left: 0, top: 0, width: 40, height: 40 };
       return rect(pos.left, pos.top, pos.width, pos.height);
@@ -151,6 +154,68 @@ function singleFixture(): Fixture {
   ]);
 }
 
+/** 末子有子：101 → [102, 103]，103 → [104, 105]，且 103 的正文更长 */
+function lastChildNestedFixture(): Fixture {
+  return makeFixture(
+    [
+      ['101', 100, 100, '900'],
+      ['102', 124, 200, '101'],
+      ['103', 124, 500, '101'],
+      ['104', 148, 620, '103'],
+      ['105', 148, 760, '103'],
+    ],
+    [],
+    24,
+  );
+}
+
+/** 两个分叉父：101 → [102, 103]，104 → [105, 106]，各自子树连续 */
+function multiBranchFixture(): Fixture {
+  return makeFixture(
+    [
+      ['101', 100, 100, '900'],
+      ['102', 124, 220, '101'],
+      ['103', 124, 360, '101'],
+      ['104', 100, 500, '900'],
+      ['105', 124, 620, '104'],
+      ['106', 124, 760, '104'],
+    ],
+    [],
+    24,
+  );
+}
+
+/** 视觉缩进封顶后的长单链：d1..d3 有肘线，d4..d6 同列靠 continuation */
+function collinearChainFixture(): Fixture {
+  return makeFixture(
+    [
+      ['d1', 100, 100, '900'],
+      ['d2', 124, 180, 'd1'],
+      ['d3', 148, 300, 'd2'],
+      ['d4', 172, 420, 'd3'],
+      ['d5', 172, 560, 'd4'],
+      ['d6', 172, 700, 'd5'],
+    ],
+    [],
+    24,
+  );
+}
+
+/** 中间父未渲染（跨页）+ 唯一可见孙：plan 里是 a→c 的真实可见边 */
+function hiddenParentSingleFixture(): Fixture {
+  return makeFixture(
+    [
+      ['a', 100, 100, '900'],
+      ['c', 124, 260, 'm'],
+    ],
+    [
+      { replyId: 'm', parentId: 'a' },
+      { replyId: 'hidden-sibling', parentId: 'a' },
+    ],
+    24,
+  );
+}
+
 function spineDs(f: Fixture): string[] {
   return Array.from(f.expander.querySelectorAll(`.${OVERLAY_CLASS}-spine`)).map(
     (el) => el.getAttribute('d') ?? '',
@@ -159,6 +224,12 @@ function spineDs(f: Fixture): string[] {
 
 function elbowDs(f: Fixture): string[] {
   return Array.from(f.expander.querySelectorAll(`.${OVERLAY_CLASS}-elbow`)).map(
+    (el) => el.getAttribute('d') ?? '',
+  );
+}
+
+function collinearDs(f: Fixture): string[] {
+  return Array.from(f.expander.querySelectorAll(`.${COLLINEAR_CLASS}`)).map(
     (el) => el.getAttribute('d') ?? '',
   );
 }
@@ -181,6 +252,10 @@ describe('纯 path 生成', () => {
   it('单子肘线从父头像下方起笔，圆角后精确落在子头像左缘−4', () => {
     expect(buildElbowPath(40, -58, 120, 96, 9)).toBe('M 40 -58 L 40 111 Q 40 120 49 120 L 96 120');
     expect(96).toBe(100 - AVATAR_GAP);
+  });
+
+  it('同列 continuation 是一条从父头像底中心到子头像中心轴的竖线', () => {
+    expect(buildCollinearPath(184, 446, 572)).toBe('M 184 446 L 184 572');
   });
 
   it('R4 分叉肘线从 spine 分支点起笔，不再重复画竖段，且保留水平尾段', () => {
@@ -418,6 +493,117 @@ describe('update —— R3 树序连线渲染', () => {
     expect(f.expander.querySelectorAll(`svg[${OVERLAY_MARK_ATTR}]`)).toHaveLength(1);
     expect(spineDs(f)).toHaveLength(1);
     expect(elbowDs(f)).toHaveLength(2);
+  });
+});
+
+describe('R6 —— 连接计划与实测几何同源', () => {
+  it('末子有子：父 spine 到末子中心轴止，末子自己的 spine 从其头像底继续', () => {
+    const f = lastChildNestedFixture();
+    f.renderer.ensure(f.replies);
+    f.renderer.update(f.plan);
+
+    expect(spineDs(f)).toEqual(['M 112 126 L 112 512', 'M 136 526 L 136 772']);
+    expect(elbowDs(f)).toHaveLength(4);
+    // 末端两级的肘线仍落在子头像中心轴，不因末子有后代而提前截断或越界。
+    expect(elbowDs(f)[3]).toContain('L 144 772');
+    expect(collinearDs(f)).toEqual([]);
+  });
+
+  it('多分支多子：两条独立 spine 只覆盖各自子树，无跨分支串线', () => {
+    const f = multiBranchFixture();
+    f.renderer.ensure(f.replies);
+    f.renderer.update(f.plan);
+
+    expect(spineDs(f)).toEqual(['M 112 126 L 112 372', 'M 112 526 L 112 772']);
+    expect(elbowDs(f)).toHaveLength(4);
+    expect(elbowDs(f).some((d) => d.includes('L 120 372'))).toBe(true);
+    expect(elbowDs(f).some((d) => d.includes('L 120 772'))).toBe(true);
+    // 反例守卫：任何线都不许从第一支跨到第二支（旧 root / 全局 spine 会红）。
+    expect(spineDs(f).some((d) => d.includes('772') && d.includes('126'))).toBe(false);
+  });
+
+  it('反例守卫⑧：跨页中间父只剩一个可见孙时，短肘线必须画出来', () => {
+    const f = hiddenParentSingleFixture();
+    f.renderer.ensure(f.replies);
+    f.renderer.update(f.plan);
+
+    // 旧实现读 topology 的 node.childIds（= [m, hidden-sibling]），可见渲染子为 0 → 断线。
+    expect(elbowDs(f)).toEqual(['M 112 126 L 112 267 Q 112 272 117 272 L 120 272']);
+    expect(spineDs(f)).toEqual([]);
+    expect(collinearDs(f)).toEqual([]);
+  });
+
+  it('反例守卫⑨：末子处于跨页展示态时，spine 收到最后一条画得出来的子边，不留悬空线头', () => {
+    const f = makeFixture([
+      ['101', 100, 100, '900'],
+      ['102', 160, 300, '101'],
+      ['103', 160, 500, '101'],
+    ]);
+    const last = f.plan.visibleRows.find((row) => row.replyId === '103');
+    if (last === undefined) throw new Error('last child missing');
+    last.displayState = 'external-parent';
+
+    f.renderer.ensure(f.replies);
+    f.renderer.update(f.plan);
+
+    // 旧实现按 plan.spines.lastChildId=103 画到 520，但 103 的肘线被跳过 → 悬空。
+    expect(spineDs(f)).toEqual(['M 120 142 L 120 320']);
+    expect(elbowDs(f)).toEqual(['M 120 311 Q 120 320 129 320 L 156 320']);
+  });
+
+  it('反例守卫⑩：视觉缩进封顶后的同列父子用 continuation 保持树连续，不靠加缩进', () => {
+    const f = collinearChainFixture();
+    f.renderer.ensure(f.replies);
+    f.renderer.update(f.plan);
+
+    expect(spineDs(f)).toEqual([]);
+    expect(elbowDs(f)).toHaveLength(3);
+    // 若删掉同列降级，d4→d5 / d5→d6 两条真实边会整段消失。
+    expect(collinearDs(f)).toEqual(['M 184 446 L 184 572', 'M 184 586 L 184 712']);
+    // 同列降级不是新缩进：所有头像左缘仍按 24/48/72/72/72/72 排布。
+    expect(f.positions.get('d5')?.left).toBe(172);
+    expect(f.positions.get('d6')?.left).toBe(172);
+  });
+
+  it('内容高度变化 / 图片加载后按实测重画，滚动不改变容器内坐标', () => {
+    const f = forkFixture();
+    f.renderer.ensure(f.replies);
+    f.renderer.update(f.plan);
+    expect(spineDs(f)).toEqual(['M 120 142 L 120 520']);
+
+    const pos = f.positions.get('103');
+    if (pos === undefined) throw new Error('position missing');
+    pos.top = 700; // 末子正文变高，头像整体下移
+    f.renderer.update(f.plan);
+    expect(spineDs(f)).toEqual(['M 120 142 L 120 720']);
+    expect(elbowDs(f)[1]).toContain('L 216 720');
+
+    // 滚动只改视口映射，不改相对 #expander 的坐标：不重画也应保持同一条 path。
+    const afterResize = spineDs(f);
+    window.dispatchEvent(new Event('scroll'));
+    expect(spineDs(f)).toEqual(afterResize);
+    pos.top = 500;
+    f.renderer.update(f.plan);
+    expect(spineDs(f)).toEqual(['M 120 142 L 120 520']);
+  });
+
+  it('无子但有后续兄弟：叶子不发出任何线，兄弟只共享父 spine', () => {
+    const f = makeFixture(
+      [
+        ['a', 100, 100, '900'],
+        ['leaf1', 124, 220, 'a'],
+        ['leaf2', 124, 360, 'a'],
+      ],
+      [],
+      24,
+    );
+    f.renderer.ensure(f.replies);
+    f.renderer.update(f.plan);
+
+    expect(spineDs(f)).toEqual(['M 112 126 L 112 372']);
+    expect(elbowDs(f)).toHaveLength(2);
+    expect(elbowDs(f).every((d) => d.startsWith('M 112 '))).toBe(true);
+    expect(collinearDs(f)).toEqual([]);
   });
 });
 

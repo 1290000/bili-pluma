@@ -499,7 +499,8 @@ export function buildReplyTree(
     if (parentId === '' || parentId === row.replyId) continue;
     const parent = nodesById.get(parentId);
     if (parent === undefined) continue;
-    parent.childIds.push(row.replyId);
+    // 脏 links 里同一 replyId 可能出现两次：拓扑只认第一条，避免重复边 / 重复线头。
+    if (!parent.childIds.includes(row.replyId)) parent.childIds.push(row.replyId);
   }
 
   return {
@@ -602,10 +603,14 @@ export function buildConnectorPlan(
   }
 
   const elbows: TreeElbow[] = [];
+  /** 脏 links 里同一 replyId 重复出现时，一条真实边只保留一次 */
+  const elbowChildIds = new Set<string>();
   for (const replyId of tree.dfsOrder) {
     const ownerId = ownerByChild.get(replyId);
     const node = tree.nodesById.get(replyId);
     if (ownerId === undefined || node === undefined) continue;
+    if (elbowChildIds.has(replyId)) continue;
+    elbowChildIds.add(replyId);
     const childIds = childrenByOwner.get(ownerId) ?? [];
     elbows.push({
       parentId: ownerId,
