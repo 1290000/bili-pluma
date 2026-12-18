@@ -101,6 +101,13 @@ const MANIFEST_MATCHES = [
    * 少一条就会在那一类页面上不注入，评论区属地永远不出现，且**构建不报错**。
    */
   'entrypoints/main-hook-comment-ip.content.ts',
+  /**
+   * 树状楼中楼的 MAIN 入口（与 IP 属地同族：两个独立开关、同一组 matches）。
+   *
+   * matches 与 `main-hook-comment-ip.content.ts` 逐字一致 —— 少一条就会在某一类
+   * 评论区页面上不注入树，且**构建不报错**。同属播放页入口，走同一条规则 2。
+   */
+  'entrypoints/main-hook-comment-tree.content.ts',
 ];
 
 /**

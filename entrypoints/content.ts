@@ -108,9 +108,11 @@ import { needsProxy, type StreamingIdentity } from '@shared/constants/streaming-
 import {
   BADGE_ENABLED_KEY,
   COMMENT_IP_ENABLED_KEY,
+  COMMENT_TREE_ENABLED_KEY,
   PCDN_FILTER_ENABLED_KEY,
   readBadgeEnabled,
   readCommentIpEnabled,
+  readCommentTreeEnabled,
   readPcdnFilterEnabled,
 } from '@platform/storage/ui-prefs-store';
 import { PCDN_RULES } from '@core/cdn/classify';
@@ -3608,6 +3610,29 @@ export default defineContentScript({
       });
 
     /**
+     * 树状楼中楼开关 → 镜像成 `documentElement[data-pluma-comment-tree]`（与 IP 属地同族）。
+     *
+     * ## 为什么要镜像
+     *
+     * 树观察器跑在 **MAIN world**（读组件 `__data` + 发只读 GET），而开关存在
+     * `storage.local`（ISOLATED 才能读）。DOM 属性是主世界可读、属性观察器可捕获的桥。
+     * 与 IP 属地**各用一个属性**，功能互不干扰（B5 隔离）。
+     *
+     * ## 先同步置 '0' 再异步读
+     *
+     * `document_start` 注入、读 storage 是异步的。读到之前必须有确定初值 ——
+     * 默认关（fail-closed）保证"读到之前不改评论区排版"。
+     */
+    document.documentElement.setAttribute('data-pluma-comment-tree', '0');
+    void readCommentTreeEnabled()
+      .then((on) => {
+        document.documentElement.setAttribute('data-pluma-comment-tree', on ? '1' : '0');
+      })
+      .catch(() => {
+        /* 读失败保持 '0'（关闭） */
+      });
+
+    /**
      * 角标开关（设置页「显示」分区）。
      *
      * 读一次 + 监听变化：设置页保存后**不用刷新页面**角标就消失/出现，
@@ -3771,6 +3796,21 @@ export default defineContentScript({
         document.documentElement.setAttribute(
           'data-pluma-comment-ip',
           commentIpChange.newValue === true ? '1' : '0',
+        );
+      }
+
+      /**
+       * 树状楼中楼开关 → 同步镜像到 DOM 属性。
+       *
+       * 主世界观察器只认 `documentElement[data-pluma-comment-tree === '1']`；
+       * 面板拨开关后**无需刷新**即时建树 / 摘除。只有显式 `=== true` 才算开，
+       * 其余（`undefined` 键被删 / 读失败）一律 `'0'`（fail-closed）。
+       */
+      const commentTreeChange = changes[COMMENT_TREE_ENABLED_KEY];
+      if (commentTreeChange) {
+        document.documentElement.setAttribute(
+          'data-pluma-comment-tree',
+          commentTreeChange.newValue === true ? '1' : '0',
         );
       }
 

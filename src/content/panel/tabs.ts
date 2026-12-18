@@ -699,6 +699,18 @@ export function displayTab(
      */
     commentIpEnabled: boolean;
     toggleCommentIp: (next: boolean) => void;
+    /**
+     * ── 树状楼中楼开关（2026-12-17）──
+     *
+     * 默认关的新增显示功能。`checked` 只反映用户选择；`onToggle` 由编排层负责
+     * 乐观更新 + 写 `storage.local`（`pluma:comment-tree-enabled`），
+     * 写完由 content 侧镜像成 DOM 属性即可生效，不涉及 DNR / 网络改写。
+     *
+     * 做成可选：与 `PanelActions` 同纪律 —— 面板缺它也能渲染（当"关"处理），
+     * 不强迫既有只构造 `displayTab` actions 桩的单测逐个补字段。
+     */
+    commentTreeEnabled?: boolean;
+    toggleCommentTree?: (next: boolean) => void;
   },
 ): HTMLElement {
   const box = el('div', 'tab-pane');
@@ -849,6 +861,23 @@ export function displayTab(
       hint: '在每条评论旁显示IP属地(仅登录后可见)',
       checked: actions.commentIpEnabled === true,
       onToggle: actions.toggleCommentIp,
+    }),
+  );
+
+  /**
+   * ── 树状楼中楼（2026-12-17）──
+   *
+   * 与上面的 IP 属地同属「显示 / 评论」分组、紧邻排列，但**两个开关完全独立**：
+   * 它把同一楼里平铺的子回复按父子关系缩进（封顶 2 层）、画竖线、支持按分支折叠。
+   * 只读评论组件 `__data` + 一条只读 GET 拿层级，**不拦网络、不改响应体**；
+   * 层级缺失时静默降级为只处理 DOM 已渲染的浅层。
+   */
+  box.appendChild(
+    switchRow({
+      label: '树状楼中楼',
+      hint: '按父子关系缩进楼中楼并可折叠分支(仅登录后显示完整层级)',
+      checked: actions.commentTreeEnabled === true,
+      onToggle: actions.toggleCommentTree ?? (() => undefined),
     }),
   );
 

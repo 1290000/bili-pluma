@@ -7,9 +7,7 @@
 > 🤖 **AI 代理 / 新接手者：先读 [AGENTS.md](../AGENTS.md)**，那是硬约束。
 > **本文件只是文档导航**——项目门面（免责声明、它做什么、怎么装）在根 [README.md](../README.md)。
 >
-> 仓库里有 4 个 `README.md`，各是不同目录的首页（GitHub 浏览该目录时会自动渲染）：
-> 根 = 项目门面 · `docs/` = 本文件 · `poc/q2-dnr-concurrency/` = Q2 操作手册 · `.githooks/` = 钩子说明。
-> **引用时请写"根 `README.md`"或 `docs/README.md`**，只写 `README.md` 会有歧义。
+> 仓库里有 4 个 `README.md`，各是不同目录的首页（GitHub 浏览该目录时会自动渲染）：根 = 项目门面 · `docs/` = 本文件 · `poc/q2-dnr-concurrency/` = Q2 操作手册 · `.githooks/` = 钩子说明。**引用时请写"根 `README.md`"或 `docs/README.md`**，只写 `README.md` 会有歧义。
 
 ---
 ## 先读这三份（约 30 分钟，读完就能开工）
@@ -111,9 +109,10 @@
 | [0047](./decisions/0047-pgc-pay-tip-overlay-hidden.md) | **番剧 / 国创页藏掉「本片是大会员专享内容」提示条**（用户 2026-11-28「根治遮挡」）：只注入**一条** CSS（`.bpx-player-toast-item:has([class*="PromptBar_container"])`，用 CSS Modules 组件名前缀通配，避免 hash 随发版变），闸门只认 `pgc`（走 `parsePlayPage()`，不写番剧正则），随「删除广告」总开关注入/移除、幂等、关掉即摘。**明确的作用面扩大**（ADR 0045 §五 此前列为「不做」）：不扫 DOM、不装 MutationObserver、不跑整套净化；失效是**静默**的（前缀变了规则不生效），复测探针写在 ADR §四 |
 | [0048](./decisions/0048-panel-entry-on-space-subdomain.md) | **面板入口扩到 `space.bilibili.com`**（UP 主主页 / 动态 / 投稿 / 合集左侧贴边条不出现）：根因是 `content-panel.content.ts` 的 `matches` 只登记了 www / live / search 三个域，而 `space` 是独立子域 → **Chrome 根本不注入**（构建不报错、单测也不红）。加第四个域，并把 `check-page-gate.mjs` 规则 2c 的 `requires` 同步扩为四项（含"缺 space → 四类页面没有面板入口"）。只注入面板：不跑净化、不碰取流、不发请求、不扫 DOM；动态 / 投稿是前端路由，首次注入后常驻 |
 | [0049](./decisions/0049-comment-ip-location-from-component.md) | **评论 IP 属地显示（组件数据直读，只读注入）**：桌面网页不渲染属地，但评论组件实例的 `el.__data.reply_control.location` 就有（`"IP属地：四川"`）。新增一个 **MAIN world** 入口沿已知组件链**定向**观察 comment / reply，`updateComplete` 后把属地 `textContent` 插到 `#pubdate` 之后、`#like` 之前（内联样式跟 `#pubdate`）。**不拦网络、不改响应体、不碰 `main-world.js` / DNR / `PATCH_*`、不读 cookie**。`__data` 缺失 / 结构漂移 → 静默不插、**绝不显示「未知」**。开关（默认关）由 ISOLATED 镜像成 `documentElement[data-pluma-comment-ip]`（**非 postMessage**），MAIN 侧属性观察器据此增删。v1 只覆盖 video + bangumi + festival；整条链路独立、可整段回滚 |
+| [0050](./decisions/0050-threaded-comment-tree.md) | **评论区树状楼中楼**：线是树的边而非行的装饰 —— 真实 `(rpid,parent)` → 逻辑树 → DFS 可见行 → 每个真实父一条有起止的 spine + 每条父子边一个 elbow，按实测几何画进**单个 SVG 覆盖层**（`pointer-events:none`，插在 `#expander` 内、内容之前）。取消 2 层缩进封顶，改渐变 + 120px gutter cap（用户拍板）；折叠后按新可见集重算，`ResizeObserver` + `window.resize` 重测重画，滚动用容器内相对坐标不重画。授权一次**只读 GET** `x/v2/reply/reply` 拿完整层级：不拦网络、不读凭据、不改响应；失败静默降级为 DOM 浅层。不碰 `main-world.js` / DNR / `PATCH_PATHS`，可随开关整段回滚 |
+| [0051](./decisions/0051-cross-page-parent-context.md) | **跨分页评论的父节点上下文**：真实 `parentId` 与展示状态正交 —— 父在本页走原树 / 原线；父跨页但 GET 带回 member/content 时在 reply 自己的 open shadow 内、`#body` 之前挂轻量上下文卡片（头像 / `@用户名` / 摘要 / 「来自第 N 页」/ 查看原评论），父信息全无时只显示 `回复 @X` 或「未知回复对象」，**不伪造、不画线**。只读 GET 的 `ps` 从 20 提到 50（静默 clamp 才退回 20），「查看原评论」点 B站 原生分页后 `scrollIntoView` + 1.5s 高亮，失败给轻提示；按需取父页仅点击后发一次、缓存去重、fail-soft。主题判定只读，不碰 DNR / 凭据 / 响应体 |
 
-> ⚠️ **这张表必须与实际 `docs/decisions/` 对账** —— 2026-10-30 发现它漏了 0029/0030
-> （新增 ADR 时忘了登记）。现在由 `check-adr-index` 自动断言，漏登记会红。
+> ⚠️ **这张表必须与实际 `docs/decisions/` 对账** —— 2026-10-30 发现它漏了 0029/0030（新增 ADR 时忘了登记）。现在由 `check-adr-index` 自动断言，漏登记会红。
 
 ADR 里没有的，查 [03-open-questions.md](./03-open-questions.md) 末尾的"决策记录"表格。
 

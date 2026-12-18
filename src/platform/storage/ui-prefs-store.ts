@@ -198,6 +198,37 @@ export async function writeCommentIpEnabled(enabled: boolean): Promise<void> {
 }
 
 /**
+ * 树状楼中楼显示开关（2026-12-17）。
+ *
+ * ## 与 IP 属地**完全独立**的两个开关
+ *
+ * 两者都在面板「显示」Tab 的「评论」分组、紧邻排列，但回答的是不同问题：
+ * IP 属地问「每条评论旁显示什么文本」，树状楼中楼问「楼中楼的父子层级怎么排」。
+ * 用户完全可能只开其中一个 —— 所以**各用一个键、各一个镜像属性、各一个 registry**。
+ *
+ * ## 默认关、fail-closed（与 IP 属地同纪律）
+ *
+ * 新增展示功能，默认开会让用户评论区突然多出缩进 / 连线，属于改变既有观感，
+ * 所以默认关（`=== true` 语义）；读数失败一律按关处理。
+ */
+const COMMENT_TREE_KEY = 'pluma:comment-tree-enabled';
+
+/** 供 content script 监听 `storage.onChanged` 时比对键名 */
+export const COMMENT_TREE_ENABLED_KEY = COMMENT_TREE_KEY;
+
+/** 是否启用树状楼中楼。默认 `false`（新增显示功能，用户不打开就不改排版） */
+export async function readCommentTreeEnabled(): Promise<boolean> {
+  const bag = await chrome.storage.local
+    .get(COMMENT_TREE_KEY)
+    .catch(() => ({}) as Record<string, unknown>);
+  return bag[COMMENT_TREE_KEY] === true;
+}
+
+export async function writeCommentTreeEnabled(enabled: boolean): Promise<void> {
+  await chrome.storage.local.set({ [COMMENT_TREE_KEY]: enabled });
+}
+
+/**
  * 视觉清理选项（ADR 0031 / 0032）。
  *
  * ## 为什么这里只做"存取"，不做校验

@@ -82,9 +82,11 @@ import { normalizeUpdateState, toStatusView } from '@core/update/state';
 import {
   PANEL_ENTRY_ENABLED_KEY,
   readCommentIpEnabled,
+  readCommentTreeEnabled,
   readFeedAccountEnabled,
   readPanelEntryEnabled,
   writeCommentIpEnabled,
+  writeCommentTreeEnabled,
 } from '@platform/storage/ui-prefs-store';
 /**
  * 孤儿态自愈提示（task-33）。
@@ -734,6 +736,14 @@ export default defineContentScript({
     let commentIpCache = false;
 
     /**
+     * ── 树状楼中楼开关的缓存（2026-12-17）──
+     *
+     * 与 `commentIpCache` 同形状、同纪律：默认 `false`，读失败也按 `false`。
+     * 两个缓存**互相独立**，绝不派生（B5 隔离）。
+     */
+    let commentTreeCache = false;
+
+    /**
      * 当前页是不是受支持的播放页 —— **每次取数重新解析**（2026-11-23，PLAN §3-F）。
      *
      * ## ⚠️ 曾经在这里缓存过一次，那是一处真实缺陷
@@ -913,6 +923,11 @@ export default defineContentScript({
       commentIpCache = await readCommentIpEnabled().catch(() => false);
     };
 
+    /** 读树状楼中楼开关的初值（挂载前调一次）。读失败按 `false`。 */
+    const ensureCommentTreeRead = async (): Promise<void> => {
+      commentTreeCache = await readCommentTreeEnabled().catch(() => false);
+    };
+
     /**
      * 拨开关 → 写 `storage.local`。
      *
@@ -1040,6 +1055,20 @@ export default defineContentScript({
             return writing;
           },
           /**
+           * ── 树状楼中楼开关（2026-12-17）──
+           *
+           * 与 IP 属地开关**完全独立**：各写各的 storage 键、各镜像各的 DOM 属性。
+           * 闭包返回写入的 Promise，让面板侧 `await` 能在写入失败时回滚 + 提示。
+           */
+          commentTreeEnabled: commentTreeCache,
+          toggleCommentTree: (next) => {
+            const writing = writeCommentTreeEnabled(next);
+            void writing.then(() => {
+              commentTreeCache = next;
+            });
+            return writing;
+          },
+          /**
            * ⚠️ 每次 `refreshModel()` 都**重新读缓存**，不是把值拷进去。
            *
            * `mountPanelBody()` 只在面板**首次挂载**时跑一次，而
@@ -1147,6 +1176,11 @@ export default defineContentScript({
      * 读失败按 `false` 处理，不影响面板出现。
      */
     await ensureCommentIpRead();
+    /**
+     * 树状楼中楼开关的初值也要在挂载前读好 —— 与 IP 属地那次 read **并列、独立**。
+     * 读失败按 `false`，不影响面板出现。
+     */
+    await ensureCommentTreeRead();
     paint();
 
     /**

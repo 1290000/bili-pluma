@@ -334,6 +334,17 @@ export interface PanelActions {
   commentIpEnabled?: boolean;
   /** 拨评论 IP 属地开关。写 `storage.local`；失败时面板回滚并提示 */
   toggleCommentIp?: (next: boolean) => void;
+
+  /**
+   * ── 树状楼中楼开关（2026-12-17）──
+   *
+   * 与 `commentIpEnabled` **完全独立**：同一「显示 / 评论」分组里的两个开关，
+   * 各写各的 `storage.local` 键、各镜像各的 DOM 属性。做成可选的理由同 IP 属地 ——
+   * 面板缺它也能渲染（当"关"处理），不强迫既有单测桩补字段。
+   */
+  commentTreeEnabled?: boolean;
+  /** 拨树状楼中楼开关。写 `storage.local`；失败时面板回滚并提示 */
+  toggleCommentTree?: (next: boolean) => void;
 }
 
 /**
@@ -900,6 +911,27 @@ export function mountPanelBody(actions: PanelActions): PanelController {
       commentIpEnabled = prev;
       render();
       showNotice('评论 IP 属地开关没保存成功 —— 稍后再拨一次', false);
+    }
+  };
+
+  /**
+   * ── 树状楼中楼开关的本地副本（2026-12-17）──
+   *
+   * 与 `commentIpEnabled` **同构、互不影响**：各自乐观更新、各自回滚。
+   * 开关类控件必须跟手 —— "点了没反应"是最糟的反馈。
+   */
+  let commentTreeEnabled = actions.commentTreeEnabled ?? false;
+
+  const toggleCommentTree = async (next: boolean): Promise<void> => {
+    const prev = commentTreeEnabled;
+    commentTreeEnabled = next;
+    render();
+    try {
+      await actions.toggleCommentTree?.(next);
+    } catch {
+      commentTreeEnabled = prev;
+      render();
+      showNotice('树状楼中楼开关没保存成功 —— 稍后再拨一次', false);
     }
   };
 
@@ -2270,6 +2302,9 @@ export function mountPanelBody(actions: PanelActions): PanelController {
             /** 评论 IP 属地（2026-12-04，ADR 0049）：传本地镜像，乐观更新见 `toggleCommentIp` */
             commentIpEnabled,
             toggleCommentIp: (n) => void toggleCommentIp(n),
+            /** 树状楼中楼（2026-12-17）：传本地镜像，乐观更新见 `toggleCommentTree` */
+            commentTreeEnabled,
+            toggleCommentTree: (n) => void toggleCommentTree(n),
           }),
         ]);
         break;

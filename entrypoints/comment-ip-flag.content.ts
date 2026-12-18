@@ -26,10 +26,17 @@
  * 动态页永远不会注入且**构建不报错** —— 这个坑 `check-page-gate.mjs` 的注释里记过。
  */
 
-import { COMMENT_IP_ENABLED_KEY, readCommentIpEnabled } from '@platform/storage/ui-prefs-store';
+import {
+  COMMENT_IP_ENABLED_KEY,
+  COMMENT_TREE_ENABLED_KEY,
+  readCommentIpEnabled,
+  readCommentTreeEnabled,
+} from '@platform/storage/ui-prefs-store';
 
-/** 开关镜像所在的 DOM 属性名（MAIN 观察器读它） */
+/** IP 属地开关镜像所在的 DOM 属性名（MAIN 观察器读它） */
 const ATTR = 'data-pluma-comment-ip';
+/** 树状楼中楼开关镜像所在的 DOM 属性名（与 IP 属地**独立**，B5 隔离） */
+const TREE_ATTR = 'data-pluma-comment-tree';
 
 export default defineContentScript({
   /** 只覆盖动态/空间动态页：opus + t.bilibili 短链 + UP 主空间。播放页由 `content.ts` 负责，无重叠。 */
@@ -53,11 +60,31 @@ export default defineContentScript({
      * 开关变化实时镜像到属性 —— 用户在别的 B站 标签页拨开关时，本页也能即时增删属地，
      * 无需刷新。
      */
+    /**
+     * 树状楼中楼开关的镜像 —— 与 IP 属地**同一个入口、各写各的属性**。
+     *
+     * 动态页没有 `content.ts`，所以这两个开关都得在这里镜像。INIT 先同步置 `'0'`
+     * （fail-closed），再异步读真实值；两个 `read` 相互独立，读失败都保持关。
+     */
+    document.documentElement.setAttribute(TREE_ATTR, '0');
+    void readCommentTreeEnabled()
+      .then((on) => {
+        document.documentElement.setAttribute(TREE_ATTR, on ? '1' : '0');
+      })
+      .catch(() => {
+        /* 读失败保持 '0'（关闭） */
+      });
+
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== 'local') return;
       const change = changes[COMMENT_IP_ENABLED_KEY];
-      if (!change) return;
-      document.documentElement.setAttribute(ATTR, change.newValue === true ? '1' : '0');
+      if (change) {
+        document.documentElement.setAttribute(ATTR, change.newValue === true ? '1' : '0');
+      }
+      const treeChange = changes[COMMENT_TREE_ENABLED_KEY];
+      if (treeChange) {
+        document.documentElement.setAttribute(TREE_ATTR, treeChange.newValue === true ? '1' : '0');
+      }
     });
   },
 });
