@@ -1,12 +1,15 @@
 /**
- * 树状楼中楼 —— **跨分页父节点上下文卡片**（跑在 reply 的 open shadow 内）。
+ * 树状楼中楼 —— **跨分页父节点的内联上下文提示**（跑在 reply 的 open shadow 内）。
  *
  * ## 它做什么（一句话）
  *
- * 在 `bili-comment-reply-renderer` 的 shadow 里、`div#body` **之前**放一个轻量装饰块，
- * 说明"这条回复的真实父不在本页"；父信息取不到时只渲染一行文本。
+ * 在 `bili-comment-reply-renderer` 的 shadow 里、`div#body` **之前**放一行低对比文本，
+ * 说明"这条回复的真实父不在本页"；父信息取不到时只渲染一行纯文本。
  * 它不是 `#expander-contents` 的 flex item，不会被当成真实评论节点，随
  * `style.order` / `margin-left` 一起走，随 `removeInjectedTree()` 精确摘除。
+ *
+ * R4 去卡片化：没有背景盒、边框、阴影、头像、摘要块或按钮外观；整行可点仅用于
+ * 保留「点击定位原评论」能力（见 ADR 0051 §八）。
  *
  * ## 纪律（ADR 0051 §三 / §5.3）
  *
@@ -48,49 +51,39 @@ const highlightTimers = new WeakMap<Element, ReturnType<typeof setTimeout>>();
 const hintTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
 
 /**
- * 卡片样式文本（本 shadow 内生效，含到下方 `#body` 的单段短竖线伪元素）。
+ * 内联提示样式文本（本 shadow 内生效）。
  *
- * 线色来自 `resolveLineColor()` 唯一入口（浅 `#5C5F66` / 深 `rgba(...,.20)`），
- * 每次确保卡片时重算一次 → 切主题后下一轮 reflow 自动换色；本函数只读主题。
+ * R4 去卡片化：不再有背景盒、边框、圆角、阴影、头像、摘要块，也不再用伪元素
+ * 画短引导线。它只是 `div#body` 上方一行低对比辅助文字，与 B站原生「回复 @X」
+ * 的语感一致；摘要哪天真要展示也只是同一行的省略文本，不占独立一行。
+ *
+ * 线色仍来自 `resolveLineColor()` 唯一入口（浅 `#5C5F66` / 深 `rgba(...,.20)`），
+ * 通过 `--pluma-ctx-line` 同源取色、用 `opacity` 降对比；不新增任何颜色常量。
  */
 function buildContextCss(color: string): string {
   const c = CONTEXT_CLASS;
   return [
     `:host { --pluma-ctx-line: ${color}; }`,
     `.${c} {`,
-    '  position:relative; box-sizing:border-box;',
-    '  display:flex; flex-wrap:wrap; align-items:center; gap:2px 8px;',
-    '  margin:4px 0 0; padding:2px 0 2px 4px;',
-    '  border-left:1px solid var(--pluma-ctx-line);',
-    '  font-size:12px; line-height:1.5; letter-spacing:0;',
-    '  color:var(--pluma-ctx-line); opacity:.86;',
-    '}',
-    `.${c}::before {`,
-    "  content:''; position:absolute; left:-1px; bottom:-8px;",
-    '  width:1px; height:8px; background:var(--pluma-ctx-line);',
-    '}',
-    `.${c}-avatar { width:18px; height:18px; border-radius:50%; object-fit:cover; flex:0 0 auto; }`,
-    `.${c}-label { opacity:.72; }`,
-    `.${c}-name { font-weight:500; }`,
-    `.${c}-page { opacity:.62; }`,
-    `.${c}-excerpt {`,
-    '  flex:1 1 100%; min-width:0;',
-    '  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;',
-    '  opacity:.72;',
+    '  box-sizing:border-box; display:flex; flex-wrap:nowrap; align-items:baseline;',
+    '  gap:0 4px; margin:2px 0 0; padding:0;',
+    '  border:0; background:transparent; box-shadow:none;',
+    '  font-size:12px; line-height:1.45; letter-spacing:0;',
+    '  color:var(--pluma-ctx-line); opacity:.62;',
+    '  white-space:nowrap;',
     '}',
     `.${c}-jump {`,
-    '  appearance:none; border:0; background:transparent; padding:0;',
-    '  font:inherit; color:inherit; text-decoration:underline; cursor:pointer;',
+    '  appearance:none; border:0; background:transparent; padding:0; margin:0;',
+    '  font:inherit; color:inherit; text-decoration:none; cursor:pointer;',
+    '  flex:0 0 auto; white-space:nowrap;',
     '}',
-    `.${c}-jump:hover { opacity:.7; }`,
-    `.${c}-hint { flex:1 1 100%; opacity:.72; }`,
-    /* missing-parent：只一行文本，无按钮 / 头像 / 引导线 / 伪元素 */
-    `.${c}[${CONTEXT_STATE_ATTR}="missing-parent"] { border-left:0; padding-left:0; display:block; }`,
-    `.${c}[${CONTEXT_STATE_ATTR}="missing-parent"]::before { display:none; }`,
+    `.${c}-jump:hover { text-decoration:underline; opacity:.85; }`,
+    `.${c}-hint { flex:1 1 auto; min-width:0; opacity:.72;`,
+    '  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }',
+    /* missing-parent：只一行纯文本，无按钮 / 头像 / 摘要 / 伪元素 */
+    `.${c}[${CONTEXT_STATE_ATTR}="missing-parent"] { display:block; opacity:.5; }`,
     `:host(.${CONTEXT_HIGHLIGHT_CLASS}) #body {`,
-    '  background:rgba(255, 214, 64, .18);',
-    '  box-shadow:inset 0 0 0 1px var(--pluma-ctx-line);',
-    '  border-radius:2px; transition:background .18s ease-out;',
+    '  background:rgba(255, 214, 64, .10); transition:background .18s ease-out;',
     '}',
   ].join('\n');
 }
@@ -118,35 +111,27 @@ function ensureContextStyle(replyEl: Element): HTMLStyleElement | null {
 }
 
 /**
- * 卡片内唯一的 click 委托：只认本卡片的「查看原评论」按钮。
+ * 内联提示的唯一 click 委托：整行可点，但只有 `external-parent` 且页码有效才定位。
  *
- * 页码从卡片属性读（不是闭包），确保 reflow 重建内容后回调仍是同一个监听器。
+ * R4 保留「点击上下文定位原评论」能力，同时去掉按钮外观：用户点任意一段辅助文字
+ * 都能跳，不必再寻找一个视觉上很重的按钮。页码从行属性读（不是闭包），确保
+ * reflow 重建内容后回调仍是同一个监听器。
  */
 function onCardClick(event: Event): void {
   const card = event.currentTarget;
   if (!(card instanceof HTMLElement)) return;
-  const target = event.target;
-  if (!(target instanceof Element)) return;
-  const button = target.closest(`.${CONTEXT_CLASS}-jump`);
-  if (button === null || !card.contains(button)) return;
+  if (card.getAttribute(CONTEXT_STATE_ATTR) !== 'external-parent') return;
   const page = Number(card.getAttribute(CONTEXT_PAGE_ATTR));
   if (!Number.isFinite(page) || page <= 0) return;
   jumpCallbacks.get(card)?.(Math.trunc(page));
 }
 
-/** 造一个 span（textContent，绝不 innerHTML） */
-function textSpan(doc: Document, className: string, text: string): HTMLSpanElement {
-  const el = doc.createElement('span');
-  el.className = className;
-  el.textContent = text;
-  return el;
-}
-
 /**
- * 按上下文构造卡片子节点。
+ * 构造正文上方的单行内联提示。
  *
- * `external-parent`：头像（可取时）/ `回复` / `@用户名` / `来自第N页` / 摘要 / 查看原评论；
- * `missing-parent`：只有一行 `回复 @X` 或 `未知回复对象`。
+ * `external-parent`：只显示 `回复 @X · 来自第 N 页`，整行可点；
+ * **不显示摘要**——正文本身已带「回复 @X：」前缀，再重复父摘要会抢占主体。
+ * `missing-parent`：只有 `回复 @X` 或 `未知回复对象`，无按钮、头像、摘要。
  */
 function buildCardChildren(ctx: ParentContext, doc: Document): HTMLElement[] {
   if (ctx.state === 'missing-parent') {
@@ -157,47 +142,22 @@ function buildCardChildren(ctx: ParentContext, doc: Document): HTMLElement[] {
     return [line];
   }
 
-  const nodes: HTMLElement[] = [];
-  if (ctx.avatarUrl !== null) {
-    const img = doc.createElement('img');
-    img.className = `${CONTEXT_CLASS}-avatar`;
-    img.setAttribute('alt', '');
-    img.setAttribute('src', ctx.avatarUrl);
-    nodes.push(img);
-  }
-  const main = doc.createElement('div');
-  main.className = `${CONTEXT_CLASS}-main`;
-  main.appendChild(textSpan(doc, `${CONTEXT_CLASS}-label`, '回复'));
-  if (ctx.uname !== null) main.appendChild(textSpan(doc, `${CONTEXT_CLASS}-name`, `@${ctx.uname}`));
-  if (ctx.sourcePage !== null) {
-    main.appendChild(textSpan(doc, `${CONTEXT_CLASS}-page`, `来自第 ${ctx.sourcePage} 页`));
-  }
-  nodes.push(main);
-
-  if (ctx.excerpt !== null && ctx.excerpt !== '') {
-    const excerpt = doc.createElement('div');
-    excerpt.className = `${CONTEXT_CLASS}-excerpt`;
-    excerpt.textContent = ctx.excerpt;
-    nodes.push(excerpt);
-  }
-
   const jump = doc.createElement('button');
   jump.className = `${CONTEXT_CLASS}-jump`;
   jump.setAttribute('type', 'button');
-  jump.textContent = '查看原评论';
-  nodes.push(jump);
-  return nodes;
+  const parts = [ctx.uname !== null ? `回复 @${ctx.uname}` : '回复原评论'];
+  if (ctx.sourcePage !== null) parts.push(`来自第 ${ctx.sourcePage} 页`);
+  jump.textContent = parts.join(' · ');
+  return [jump];
 }
 
-/** 卡片内容签名：状态 / 父 / 页 / 名字 / 摘要 / 头像全相同才算幂等 */
+/** 内容签名：状态 / 父 / 页 / 名字相同才算幂等（摘要/头像不渲染，不参与签名） */
 function signatureOf(ctx: ParentContext): string {
   return [
     ctx.state,
     ctx.parentId,
     ctx.sourcePage === null ? '' : String(ctx.sourcePage),
     ctx.uname ?? '',
-    ctx.avatarUrl ?? '',
-    ctx.excerpt ?? '',
     ctx.mentionOnly ? '1' : '0',
   ].join('|');
 }

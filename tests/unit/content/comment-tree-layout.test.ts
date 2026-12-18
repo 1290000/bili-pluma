@@ -19,10 +19,12 @@ import {
   BODY_GUTTER_PAD,
   DARK_LINE_COLOR,
   ELBOW_MIN_RUN,
+  ELBOW_TAIL_MIN,
   INDENT_STEP,
   indentForDepth,
   LIGHT_LINE_COLOR,
   OVERLAY_Z_INDEX,
+  clampElbowRadius,
   shouldDrawElbow,
   shouldDrawSpine,
   SPINE_START_GAP,
@@ -45,8 +47,9 @@ describe('R3 常量单一源', () => {
     expect(ELBOW_MIN_RUN).toBe(6);
     expect(AVATAR_GAP).toBe(4);
     expect(SPINE_START_GAP).toBe(2);
-    expect(BEND_OFFSET).toBe(9);
+    expect(BEND_OFFSET).toBe(0); // R4：落在子头像中心轴，不再是中心上方 9px
     expect(BEND_RADIUS).toBe(9);
+    expect(ELBOW_TAIL_MIN).toBe(3); // R4：圆角后必须留可见水平尾段
     expect(STROKE_WIDTH).toBe(1);
     expect(OVERLAY_Z_INDEX).toBe(0);
     expect(VIEW_MORE_ORDER).toBe(9999);
@@ -123,6 +126,26 @@ describe('shouldDrawSpine —— 分叉父 + 子树区间约束', () => {
     expect(shouldDrawSpine(Number.NaN, 1, 2)).toBe(false);
     expect(shouldDrawSpine(2, Number.NaN, 2)).toBe(false);
     expect(shouldDrawSpine(2, 1, Number.NaN)).toBe(false);
+  });
+});
+
+describe('clampElbowRadius —— 圆角不得吃掉全部水平段（R4）', () => {
+  it('8px 横向段只给 5px 圆角，至少留 3px 水平尾段', () => {
+    expect(clampElbowRadius(8, 100)).toBe(5);
+    expect(8 - clampElbowRadius(8, 100)).toBeGreaterThanOrEqual(ELBOW_TAIL_MIN);
+  });
+
+  it('大空间封顶 BEND_RADIUS，纵向空间不足时按纵向收窄', () => {
+    expect(clampElbowRadius(96, 96)).toBe(9);
+    expect(clampElbowRadius(96, 4)).toBe(4);
+    expect(clampElbowRadius(6, 100)).toBe(3);
+  });
+
+  it('横向/纵向不足或非法数值返回 0，绝不产出负半径 / NaN', () => {
+    expect(clampElbowRadius(3, 100)).toBe(0);
+    expect(clampElbowRadius(8, 0)).toBe(0);
+    expect(clampElbowRadius(Number.NaN, 10)).toBe(0);
+    expect(clampElbowRadius(10, Number.POSITIVE_INFINITY)).toBe(0);
   });
 });
 

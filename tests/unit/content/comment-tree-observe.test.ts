@@ -414,8 +414,8 @@ describe('installCommentTree —— 开关镜像驱动建树 / 摘除', () => {
     // 1→2→3 全是单子链：没有分叉父 → 0 spine，但有 2 条短肘线。
     expect(spineDs(built)).toEqual([]);
     expect(elbowDs(built)).toHaveLength(2);
-    expect(elbowDs(built)[0]).toContain('L 156 291');
-    expect(elbowDs(built)[1]).toContain('L 216 471');
+    expect(elbowDs(built)[0]).toContain('L 156 300');
+    expect(elbowDs(built)[1]).toContain('L 216 480');
     expect(injectedButtonCount(built.replies)).toBe(0);
     dispose();
   });
@@ -456,8 +456,8 @@ describe('installCommentTree —— 树序 / 减线渲染 / 原生交互 / 动�
     const dispose = installCommentTree();
     await flush();
 
-    // 1 号是唯一分叉父：cx=120, y0=140+2；末子 3 号转角=460+20−9=471。
-    expect(spineDs(built)).toEqual(['M 120 142 L 120 471']);
+    // 1 号是唯一分叉父：cx=120, y0=140+2；末子 3 号头像中心=460+20=480（R4 BEND_OFFSET=0）。
+    expect(spineDs(built)).toEqual(['M 120 142 L 120 480']);
     // 反例守卫：旧 root spine 从主评论 -58 起、到 rpid4 的 651 止。
     expect(spineDs(built).some((d) => d.includes('-'))).toBe(false);
     expect(elbowDs(built)).toHaveLength(2); // 1→2、1→3；root→1/root→4 不画
@@ -474,7 +474,7 @@ describe('installCommentTree —— 树序 / 减线渲染 / 原生交互 / 动�
     const dispose = installCommentTree();
     await flush();
     for (const reply of built.replies) expect(reply.style.display).toBe('');
-    expect(spineDs(built)).toEqual(['M 120 142 L 120 471']);
+    expect(spineDs(built)).toEqual(['M 120 142 L 120 480']);
     dispose();
   });
 
@@ -521,15 +521,17 @@ describe('installCommentTree —— 树序 / 减线渲染 / 原生交互 / 动�
     (built.root as unknown as { __data: unknown }).__data = { oid: 777 };
     const dispose = installCommentTree();
     await flush();
-    expect(observe).toHaveBeenCalledTimes(2); // #expander + #expander-contents
-    expect(spineDs(built)).toEqual(['M 120 142 L 120 471']);
+    // R4：除 #expander + #expander-contents 外，每条 #body 也纳入 ResizeObserver，
+    // 图片 / 表情导致单行高度变化时同样触发重测。
+    expect(observe).toHaveBeenCalledTimes(6);
+    expect(spineDs(built)).toEqual(['M 120 142 L 120 480']);
 
-    // rpid3 头像整体下移 60px → 末子转角 531。
+    // rpid3 头像整体下移 60px → 末子中心轴 540。
     built.offsets.set(3, 60);
     window.dispatchEvent(new Event('resize'));
     await flush();
     expect(raf).toHaveBeenCalled();
-    expect(spineDs(built)).toEqual(['M 120 142 L 120 531']);
+    expect(spineDs(built)).toEqual(['M 120 142 L 120 540']);
     // 相对坐标方案：滚动不改变几何，既不监听也不需要重画。
     expect(raf).toHaveBeenCalledTimes(1);
     dispose();
@@ -547,7 +549,7 @@ describe('installCommentTree —— 树序 / 减线渲染 / 原生交互 / 动�
     await flush();
     expect(injectedCount(built.replies)).toBe(3);
     expect(built.byId.get(3)?.style.order).toBe('2');
-    expect(spineDs(built)).toEqual(['M 120 142 L 120 471']);
+    expect(spineDs(built)).toEqual(['M 120 142 L 120 480']);
     expect(injectedButtonCount(built.replies)).toBe(0);
     dispose();
   });
@@ -588,7 +590,9 @@ describe('ADR 0051 —— 跨分页父节点上下文', () => {
     expect(cards[0]?.getAttribute('data-pluma-ctx-page')).toBe('1');
     expect(cards[0]?.textContent).toContain('@牧泠鸢');
     expect(cards[0]?.textContent).toContain('来自第 1 页');
-    expect(cards[0]?.textContent).toContain('查看原评论');
+    expect(cards[0]?.querySelector('.pluma-comment-tree-context-jump')?.textContent).toContain(
+      '回复 @牧泠鸢',
+    );
     expect(cards[0]?.querySelector('.pluma-comment-tree-context-jump')).not.toBeNull();
     // 卡片不是 #expander-contents 的 flex item；卡片节点与 #body 同属 reply shadow。
     expect(built.contents.querySelector('.pluma-comment-tree-context')).toBeNull();

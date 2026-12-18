@@ -24,6 +24,12 @@
  *   新增 `subtreeSpan` 约束：子树渲染行数不得小于可见子数，防止越界连线；
  * - 线色仍为低对比度、线宽 1px（`resolveLineColor()` 是唯一入口）。
  *
+ * ## R4 几何修订（2026-12-18）
+ *
+ * `BEND_OFFSET 9→0`（落子头像中心轴），新增 `ELBOW_TAIL_MIN=3` 与
+ * `clampElbowRadius()`（圆角不得吃掉全部水平段）；spine x、线色、线宽与
+ * 24/48/72 缩进全部不变。
+ *
  * ⚠️ 本文件属 `content` 层，但刻意不碰任何浏览器 API —— 可在 Node 单测里穷举。
  */
 
@@ -40,10 +46,17 @@ export const ELBOW_MIN_RUN = 6;
 export const AVATAR_GAP = 4;
 /** spine 起点相对父头像底边的间距（px） */
 export const SPINE_START_GAP = 2;
-/** elbow 转角 Y 相对子头像中心的偏移（px） */
-export const BEND_OFFSET = 9;
+/** elbow 落点相对子头像中心的垂直偏移（px）；R4 归零，落在头像中心轴 */
+export const BEND_OFFSET = 0;
 /** elbow 圆角半径上限（px） */
 export const BEND_RADIUS = 9;
+/**
+ * 圆角之后必须保留的水平尾段（px）。
+ *
+ * 实测根因：缩进 24px、头像半径 12px、AVATAR_GAP 4px → 可用横向段仅 8px；
+ * 旧 clamp 把 8px 全给圆角，路径末段 `Q … L ax cy` 变成零长度，视觉上退化为直角。
+ */
+export const ELBOW_TAIL_MIN = 3;
 /** 连接线描边宽度（px）—— 保持 R2 的 1px */
 export const STROKE_WIDTH = 1;
 /** 覆盖层在 shadow 内的 z-index（画在内容下层） */
@@ -122,6 +135,24 @@ export function shouldDrawSpine(
   if (ownerDepth <= 0 || Math.trunc(childCount) < 2) return false;
   // 子树区间必须容得下全部可见直接子，否则说明数据自相矛盾，宁可不画。
   return Math.trunc(subtreeSpan) >= Math.trunc(childCount);
+}
+
+/**
+ * 圆角半径的实际取值。
+ *
+ * R4 修复真机「直角/毛刺」：24px 缩进下可用横向段只有 8px，旧实现把 8px
+ * 全给圆角，路径末段 `Q … L ax cy` 零长度，视觉上退化为直角。现在强制
+ * 给水平段留下 `ELBOW_TAIL_MIN`，圆角只在剩余空间内取值。
+ *
+ * @param horizontalRun 可用横向段 `ax - px`（px）
+ * @param verticalRun   可用纵向段 `cy - y0`（px）
+ * @returns 非负、有限、且不会吃掉全部水平段的半径
+ */
+export function clampElbowRadius(horizontalRun: number, verticalRun: number): number {
+  if (!Number.isFinite(horizontalRun) || !Number.isFinite(verticalRun)) return 0;
+  const horizontalBudget = horizontalRun - ELBOW_TAIL_MIN;
+  if (horizontalBudget <= 0 || verticalRun <= 0) return 0;
+  return Math.min(BEND_RADIUS, horizontalBudget, verticalRun);
 }
 
 /**

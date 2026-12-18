@@ -24,11 +24,12 @@ import {
 import { resolveLineColor } from '../../../src/content/comment-tree/inject-dom';
 import {
   AVATAR_GAP,
-  BEND_OFFSET,
   DARK_LINE_COLOR,
+  ELBOW_TAIL_MIN,
   LIGHT_LINE_COLOR,
 } from '../../../src/content/comment-tree/layout';
 import {
+  buildBranchElbowPath,
   buildElbowPath,
   buildSpinePath,
   OVERLAY_CLASS,
@@ -114,9 +115,9 @@ function makeFixture(specs: Array<[string, number, number, string]>): Fixture {
 /**
  * 分叉夹具：900 → 101 → [102, 103]。
  * 101 头像 left=100/top=100 → cx=120, bottom=140；
- * 102 left=160/top=300 → ax=156, cy=320−9=311；
- * 103 left=220/top=500 → ax=216, cy=520−9=511。
- * 预期 spine 1 条：`M 120 142 L 120 511`；elbow 2 条（root→101 不画）。
+ * 102 left=160/top=300 → ax=156, cy=320（R4 BEND_OFFSET=0）；
+ * 103 left=220/top=500 → ax=216, cy=520。
+ * 预期 spine 1 条：`M 120 142 L 120 520`；fork 肘线 2 条从分支点起笔。
  */
 function forkFixture(): Fixture {
   return makeFixture([
@@ -170,13 +171,20 @@ afterEach(() => {
 
 describe('纯 path 生成', () => {
   it('spine 是一条连续竖线 M x y0 L x y1', () => {
-    expect(buildSpinePath(120, 142, 511)).toBe('M 120 142 L 120 511');
+    expect(buildSpinePath(120, 142, 520)).toBe('M 120 142 L 120 520');
   });
 
-  it('elbow 从 spine 同源 x 起笔，圆角后精确落在子头像左缘−4', () => {
-    // 反例守卫：旧实现把横向段封顶 24px → endpoint 64；现在必须到实测值。
-    expect(buildElbowPath(40, -58, 111, 96, 9)).toBe('M 40 -58 L 40 102 Q 40 111 49 111 L 96 111');
+  it('单子肘线从父头像下方起笔，圆角后精确落在子头像左缘−4', () => {
+    expect(buildElbowPath(40, -58, 120, 96, 9)).toBe('M 40 -58 L 40 111 Q 40 120 49 120 L 96 120');
     expect(96).toBe(100 - AVATAR_GAP);
+  });
+
+  it('R4 分叉肘线从 spine 分支点起笔，不再重复画竖段，且保留水平尾段', () => {
+    // run=8 时半径最多 5（8−ELBOW_TAIL_MIN），出弯点 45 → 终点 96，尾段 51px。
+    const d = buildBranchElbowPath(40, 120, 96, 5);
+    expect(d).toBe('M 40 115 Q 40 120 45 120 L 96 120');
+    expect(d).not.toContain('L 40 -58');
+    expect(96 - (40 + 5)).toBeGreaterThanOrEqual(ELBOW_TAIL_MIN);
   });
 });
 
@@ -217,44 +225,45 @@ describe('ensure —— 幂等 / 自愈 / 位置 / 层级', () => {
 });
 
 describe('update —— R3 树序连线渲染', () => {
-  it('分叉父画 spine；root 边不画；两条肘线与 spine 同源', () => {
+  it('分叉父画 spine；root 边不画；fork 肘线从分支点起笔且同源', () => {
     const f = forkFixture();
     f.renderer.ensure(f.replies);
     f.renderer.update(f.plan);
 
-    expect(spineDs(f)).toEqual(['M 120 142 L 120 511']);
+    expect(spineDs(f)).toEqual(['M 120 142 L 120 520']);
     expect(elbowDs(f)).toEqual([
-      `M 120 142 L 120 ${311 - 9} Q 120 311 129 311 L 156 311`,
-      `M 120 142 L 120 ${520 - BEND_OFFSET - 9} Q 120 511 129 511 L 216 511`,
+      'M 120 311 Q 120 320 129 320 L 156 320',
+      'M 120 511 Q 120 520 129 520 L 216 520',
     ]);
     // 反例守卫①：root spine 从主评论头像负 y 贯穿（旧值 M 40 -58 …）不得出现。
     expect(spineDs(f).some((d) => d.includes('-'))).toBe(false);
-    // 反例守卫②：root→101 肘线（ax=96, cy=111）不画。
+    // 反例守卫②：root→101 肘线（ax=96, cy=120）不画。
     expect(elbowDs(f)).toHaveLength(2);
-    expect(elbowDs(f).some((d) => d.endsWith('L 96 111'))).toBe(false);
+    expect(elbowDs(f).some((d) => d.endsWith('L 96 120'))).toBe(false);
+    // 反例守卫③：fork 肘线不再从 spine origin 重复画竖段。
+    for (const d of elbowDs(f)) expect(d).not.toContain('M 120 142');
   });
 
-  it('反例守卫③：spine 不越过子树末行栅栏（子树区间外没有无关线）', () => {
+  it('反例守卫④：spine 不越过子树末行栅栏（子树区间外没有无关线）', () => {
     const f = forkFixture();
     f.renderer.ensure(f.replies);
-    // 人为把栅栏移到 102（末子 103 之前），spine 必须被 clamp 到 102 的转角。
-    const spine = f.plan.spines[0];
-    if (spine === undefined) throw new Error('spine missing');
-    f.plan.spines[0] = { ...spine, subtreeLastRowId: '102' };
+    // 人为把栅栏移到 102（末子 103 之前），spine 必须被 clamp 到 102 的中心轴。
+    const first = f.plan.spines[0];
+    if (first === undefined) throw new Error('spine missing');
+    f.plan.spines[0] = { ...first, subtreeLastRowId: '102', lastChildId: '102' };
     f.renderer.update(f.plan);
-    expect(spineDs(f)).toEqual(['M 120 142 L 120 311']);
-    expect(elbowDs(f)).toHaveLength(2);
-    expect(elbowDs(f)[1]).toContain('Q 120 311'); // 末子的肘线也被同一栅栏 clamp
+    expect(spineDs(f)).toEqual(['M 120 142 L 120 320']);
+    expect(elbowDs(f)[1]).toContain('Q 120 320'); // 末子的肘线也被同一栅栏 clamp
   });
 
-  it('反例守卫④：单子父短肘线必须画（R2 会把 3 条边全砍掉）', () => {
+  it('反例守卫⑤：单子父短肘线仍自带竖段（R2 会把 3 条边全砍掉）', () => {
     const f = singleFixture();
     f.renderer.ensure(f.replies);
     f.renderer.update(f.plan);
     expect(spineDs(f)).toEqual([]); // 全单子链，无分叉 → 无 spine
     expect(elbowDs(f)).toEqual([
-      'M 120 142 L 120 302 Q 120 311 129 311 L 156 311',
-      'M 180 342 L 180 502 Q 180 511 189 511 L 216 511',
+      'M 120 142 L 120 311 Q 120 320 129 320 L 156 320',
+      'M 180 342 L 180 511 Q 180 520 189 520 L 216 520',
     ]);
   });
 
@@ -294,18 +303,23 @@ describe('update —— R3 树序连线渲染', () => {
     f.renderer.update(f.plan);
     expect(spineDs(f)).toEqual([]);
     expect(elbowDs(f)).toHaveLength(2);
-    expect(elbowDs(f)[0]).toContain('L 120 311');
+    // 8px 横向段只给 5px 圆角，落点与尾段都按实测值。
+    expect(elbowDs(f)[0]).toContain('L 120 320');
+    expect(elbowDs(f)[0]).toContain('Q 112 320 117 320');
   });
 
-  it('反例守卫⑤：d3 肘线恢复（R2 的 DEEP_NO_ELBOW_DEPTH=3 会砍掉）', () => {
+  it('反例守卫⑥：d3 肘线恢复且分叉线不再重复 spine 竖段（R2 的 DEEP_NO_ELBOW_DEPTH=3 会砍掉）', () => {
     const f = deepFixture();
     f.renderer.ensure(f.replies);
     f.renderer.update(f.plan);
 
-    expect(spineDs(f)).toEqual(['M 120 142 L 120 511', 'M 180 342 L 180 911']);
+    expect(spineDs(f)).toEqual(['M 120 142 L 120 520', 'M 180 342 L 180 920']);
     expect(elbowDs(f)).toHaveLength(4); // 101→102/103 + 102→104/105
-    expect(elbowDs(f).some((d) => d.endsWith('L 276 711'))).toBe(true);
-    expect(elbowDs(f).some((d) => d.endsWith('L 336 911'))).toBe(true);
+    expect(elbowDs(f).some((d) => d.endsWith('L 276 720'))).toBe(true);
+    expect(elbowDs(f).some((d) => d.endsWith('L 336 920'))).toBe(true);
+    expect(elbowDs(f).every((d) => !d.includes('M 120 142') && !d.includes('M 180 342'))).toBe(
+      true,
+    );
   });
 
   it('反例守卫⑥：横向段 <6px 的退化肘线不画；恢复后重画回来', () => {
@@ -320,7 +334,7 @@ describe('update —— R3 树序连线渲染', () => {
     pos.left = 124;
     f.renderer.update(f.plan);
     expect(elbowDs(f)).toHaveLength(1);
-    expect(elbowDs(f)[0]).toContain('L 216 511');
+    expect(elbowDs(f)[0]).toContain('L 216 520');
 
     pos.left = 160;
     f.renderer.update(f.plan);
@@ -354,9 +368,9 @@ describe('update —— R3 树序连线渲染', () => {
     pos.width = 0; // 模拟布局未稳：measureRect 的 guard 必须跳过这条头像
     f.renderer.update(f.plan);
     // spine 的末子 103 仍可量 → 竖线保留；102 的肘线跳过，103 的肘线照画。
-    expect(spineDs(f)).toEqual(['M 120 142 L 120 511']);
+    expect(spineDs(f)).toEqual(['M 120 142 L 120 520']);
     expect(elbowDs(f)).toHaveLength(1);
-    expect(elbowDs(f)[0]).toContain('L 216 511');
+    expect(elbowDs(f)[0]).toContain('L 216 520');
 
     pos.width = 40;
     f.renderer.update(f.plan);

@@ -8,6 +8,9 @@
  *
  * ## R3 连线判据（QA 会量）
  *
+ * R4 仅修几何：肘线落点回到子头像中心（`BEND_OFFSET=0`）、圆角保留 ≥3px
+ * 水平尾段、分叉肘线从 spine 分支点起笔不重复竖线；线色/线宽/spine x 一律不变。
+ *
  * 1. **调用方必须先写 `style.order`**：本文件只测量与画线，视觉序已是 DFS 树序，
  *    同一子树连续 → 线只走自身子树，天然没有全局贯穿线；
  * 2. **root 无 spine**：主评论头像在容器外，画了就是贯穿线；root→一级子的边不画；
@@ -33,15 +36,15 @@
  */
 
 import type { ConnectorPlan } from './core';
-import { getReplyAvatar, resolveLineColor } from './inject-dom';
+import { getReplyAvatar, getReplyBody, resolveLineColor } from './inject-dom';
 import {
   AVATAR_GAP,
   BEND_OFFSET,
-  BEND_RADIUS,
   OVERLAY_Z_INDEX,
   shouldDrawElbow,
   SPINE_START_GAP,
   STROKE_WIDTH,
+  clampElbowRadius,
 } from './layout';
 
 /** 覆盖层 class（QA 探针按它定位） */
@@ -123,6 +126,20 @@ export function buildElbowPath(px: number, y0: number, cy: number, ax: number, r
   );
 }
 
+/**
+ * R4 分叉子肘线：直接从 spine 上的转角起笔，**不重复画 spine 已有竖段**。
+ *
+ * 旧实现每个子分支都从 spine origin 起笔，路径里重复覆盖同一段竖线；多分支时
+ * 路径冗余、转角处叠加成毛刺。现在只画 `Q + 水平尾段`，视觉连续性由共享 spine 提供。
+ */
+export function buildBranchElbowPath(px: number, cy: number, ax: number, r: number): string {
+  const radius = Math.max(0, round2(r));
+  return (
+    `M ${fmt(px)} ${fmt(cy - radius)} ` +
+    `Q ${fmt(px)} ${fmt(cy)} ${fmt(px + radius)} ${fmt(cy)} L ${fmt(ax)} ${fmt(cy)}`
+  );
+}
+
 /** spine 的起笔信息，供同一 owner 的所有 elbow 复用（保证同源） */
 interface SpineOrigin {
   x: number;
@@ -146,6 +163,10 @@ export class OverlayRenderer {
   private resizeCallback: (() => void) | null = null;
   /** resize 监听的摘除函数 */
   private resizeStop: (() => void) | null = null;
+  /** 当前 ResizeObserver 实例（行高变化也要触发重测） */
+  private resizeObserver: ResizeObserver | null = null;
+  /** 当前已挂监听的元素集合（用于增量增删，避免每帧重复 observe） */
+  private resizeTargets = new Set<Element>();
 
   constructor(
     private readonly scope: ShadowRoot,
@@ -234,6 +255,7 @@ export class OverlayRenderer {
     path.setAttribute('stroke', color);
     path.setAttribute('stroke-width', String(STROKE_WIDTH));
     path.setAttribute('stroke-linecap', 'round');
+    path.setAttribute('stroke-linejoin', 'round');
     return path;
   }
 
@@ -293,7 +315,8 @@ export class OverlayRenderer {
       paths.push(this.makePath(SPINE_CLASS, buildSpinePath(x, y0, y1), color));
     }
 
-    // ② 分叉父子边的肘线：起点取同一 spine 的 x（同源），终点=实测子头像左缘−GAP。
+    // ② 分叉父子边的肘线：从 spine 上的分支点起笔，终点=实测子头像中心轴左缘−GAP。
+    //    R4：不再从 spine origin 重复画一段竖线（多分支时会叠成毛刺）。
     for (const elbow of plan.elbows) {
       if (isCrossPageChild(plan, elbow.childId)) continue;
       const origin = origins.get(elbow.parentId);
@@ -303,11 +326,10 @@ export class OverlayRenderer {
       const naturalCy = round2(childRect.cy - BEND_OFFSET);
       const cy = round2(Math.min(naturalCy, boundaries.get(elbow.parentId) ?? naturalCy));
       const ax = round2(childRect.left - AVATAR_GAP);
-      if (!shouldDrawElbow(elbow.childDepth, ax - origin.x)) continue;
-      const radius = Math.max(0, Math.min(BEND_RADIUS, ax - origin.x, cy - origin.y0));
-      paths.push(
-        this.makePath(ELBOW_CLASS, buildElbowPath(origin.x, origin.y0, cy, ax, radius), color),
-      );
+      const run = ax - origin.x;
+      if (!shouldDrawElbow(elbow.childDepth, run)) continue;
+      const radius = clampElbowRadius(run, cy - origin.y0);
+      paths.push(this.makePath(ELBOW_CLASS, buildBranchElbowPath(origin.x, cy, ax, radius), color));
     }
 
     // ③ 单子父短肘线：R2 曾因「无 spine → 无同源线」把这类父子边全砍掉。
@@ -329,13 +351,15 @@ export class OverlayRenderer {
       const y0 = round2(ownerRect.bottom + SPINE_START_GAP);
       const cy = round2(childRect.cy - BEND_OFFSET);
       const ax = round2(childRect.left - AVATAR_GAP);
-      if (!shouldDrawElbow(childNode.depth, ax - px)) continue;
-      const radius = Math.max(0, Math.min(BEND_RADIUS, ax - px, cy - y0));
+      const run = ax - px;
+      if (!shouldDrawElbow(childNode.depth, run)) continue;
+      const radius = clampElbowRadius(run, cy - y0);
       paths.push(this.makePath(ELBOW_CLASS, buildElbowPath(px, y0, cy, ax, radius), color));
     }
 
     // 用 replaceChildren 一次性替换：无残线、无半更新状态。
     this.svg.replaceChildren(...paths);
+    this.syncResizeTargets(plan);
   }
 
   /** 清空本组所有边；可在开关关闭 / dispose 后再次 update 时重建 */
@@ -355,32 +379,65 @@ export class OverlayRenderer {
   }
 
   /**
-   * 监听 `#expander` / `#expander-contents` 的尺寸变化和窗口 resize。
+   * 监听 `#expander` / `#expander-contents` / 每条 `#body` 的尺寸变化和窗口 resize。
    *
    * rAF 合并在调用方（observe.ts）完成，这里只负责把「几何变了」事件递上去。
-   * 滚动不改变容器内相对坐标，**不监听 scroll、不重画**。
+   * 图片加载 / 表情替换会改变单行高度，即使容器总高未变也要重测，所以把每条
+   * reply 的 `#body` 一并纳入。滚动不改变容器内相对坐标，**不监听 scroll、不重画**。
    */
   observeResize(onResize: () => void): void {
     this.resizeCallback = onResize;
     this.resetResize();
     if (this.container === null) return;
 
-    const targets: Element[] = [this.container];
-    const contents = this.container.querySelector('#expander-contents');
-    if (contents !== null && contents !== this.container) targets.push(contents);
-
-    let observer: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(() => onResize());
-      for (const target of targets) observer.observe(target);
+      this.resizeObserver = new ResizeObserver(() => onResize());
     }
     const onWindowResize = (): void => onResize();
     if (typeof window !== 'undefined') window.addEventListener('resize', onWindowResize);
 
     this.resizeStop = () => {
-      observer?.disconnect();
+      this.resizeObserver?.disconnect();
+      this.resizeObserver = null;
+      this.resizeTargets.clear();
       if (typeof window !== 'undefined') window.removeEventListener('resize', onWindowResize);
     };
+    this.syncResizeTargets();
+  }
+
+  /**
+   * 增量同步 ResizeObserver 目标：容器 + 内容列 + 当前每条回复的 `#body`。
+   *
+   * 在每次 `update()` 末尾调用：分页补渲染的新行会被纳入，脱离文档的行会被摘掉；
+   * 同一元素不重复 observe，避免每帧重挂造成抖动。
+   */
+  private syncResizeTargets(plan?: ConnectorPlan): void {
+    const observer = this.resizeObserver;
+    if (observer === null || this.container === null) return;
+
+    const desired = new Set<Element>([this.container]);
+    const contents = this.container.querySelector('#expander-contents');
+    if (contents !== null && contents !== this.container) desired.add(contents);
+    if (plan !== undefined) {
+      for (const row of plan.visibleRows) {
+        const replyEl = this.getReplyElement(row.replyId);
+        if (replyEl === null) continue;
+        const body = getReplyBody(replyEl);
+        if (body !== null) desired.add(body);
+      }
+    }
+
+    for (const target of Array.from(this.resizeTargets)) {
+      if (!desired.has(target)) {
+        observer.unobserve(target);
+        this.resizeTargets.delete(target);
+      }
+    }
+    for (const target of desired) {
+      if (this.resizeTargets.has(target)) continue;
+      observer.observe(target);
+      this.resizeTargets.add(target);
+    }
   }
 
   /** 还原容器原始 style.position，并清掉注入属性 */

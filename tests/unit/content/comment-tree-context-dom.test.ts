@@ -3,10 +3,10 @@
 /**
  * `src/content/comment-tree/context-dom.ts` 单测（jsdom）。
  *
- * 覆盖：卡片挂在 `#body` 之前且不进 `#expander-contents`、四态渲染差异、
- * 幂等 / 内容更新 / 精确摘除、跳转按钮事件、1.5s 高亮、失败轻提示、
- * 以及「只用 createElement + textContent，绝不 innerHTML」和反例守卫
- * （missing-parent 无按钮 / 无头像 / 无引导线）。
+ * R4 去卡片化：跨页上下文是 `#body` 之前的**单行内联提示**，不是独立卡片。
+ * 覆盖：挂载点、四态渲染差异、无 img / 无摘要块 / 无边框 / 无伪元素引导线、
+ * 整行点击定位、幂等 / 内容更新 / 精确摘除、1.5s 淡色高亮、失败轻提示、
+ * 以及「只用 createElement + textContent，绝不 innerHTML」。
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -59,30 +59,37 @@ afterEach(() => {
 });
 
 describe('ensureContextCard —— 挂载点与四态渲染', () => {
-  it('external-parent：卡片在 shadow 内 #body 之前，字段齐全，不是 expander 的 flex item', () => {
+  it('external-parent：单行内联提示在 shadow 内 #body 之前，不是 expander 的 flex item', () => {
     const { reply, body, shadow } = makeReply();
     expect(ensureContextCard(reply, ctx(), () => {})).toBe(true);
 
     const card = shadow.querySelector(`.${CONTEXT_CLASS}`);
     expect(card).not.toBeNull();
-    // shadow 子节点顺序：<style>（本 shadow 专属）→ 卡片 → #body。
+    // shadow 子节点顺序：<style>（本 shadow 专属）→ 提示 → #body。
     expect(card?.previousElementSibling?.tagName).toBe('STYLE');
     expect(card?.nextElementSibling).toBe(body);
-    // 卡片在 reply 自己的 shadow 里，绝不成为 #expander-contents 的子节点。
     expect(reply.parentElement?.querySelector(`.${CONTEXT_CLASS}`)).toBeNull();
     expect(card?.getAttribute(CONTEXT_STATE_ATTR)).toBe('external-parent');
     expect(card?.getAttribute(CONTEXT_PARENT_ATTR)).toBe('318559485057');
     expect(card?.getAttribute(CONTEXT_PAGE_ATTR)).toBe('1');
 
     const el = card as HTMLElement;
-    expect(el.querySelector(`.${CONTEXT_CLASS}-avatar`)?.getAttribute('src')).toBe(
-      'http://i0.hdslb.com/bfs/face/a.jpg',
+    // R4 反例守卫：不再是 mini 评论卡——无头像、无摘要块、无按钮外观文案。
+    expect(el.querySelector('img')).toBeNull();
+    expect(el.querySelectorAll('div')).toHaveLength(0);
+    expect(el.children).toHaveLength(1);
+    expect(el.querySelector(`.${CONTEXT_CLASS}-jump`)?.textContent).toBe(
+      '回复 @牧泠鸢 · 来自第 1 页',
     );
-    expect(el.querySelector(`.${CONTEXT_CLASS}-name`)?.textContent).toBe('@牧泠鸢');
-    expect(el.querySelector(`.${CONTEXT_CLASS}-page`)?.textContent).toBe('来自第 1 页');
-    expect(el.querySelector(`.${CONTEXT_CLASS}-excerpt`)?.textContent).toContain('网页端支持');
-    expect(el.querySelector(`.${CONTEXT_CLASS}-jump`)?.textContent).toBe('查看原评论');
+    expect(el.textContent).not.toContain('网页端支持'); // 不重复父摘要
     expect(el.querySelector('button')?.getAttribute('type')).toBe('button');
+
+    const css = shadow.querySelector(`style[${CONTEXT_STYLE_ATTR}]`)?.textContent ?? '';
+    expect(css).not.toContain('::before');
+    expect(css).not.toContain('border-left');
+    expect(css).not.toContain('border-radius');
+    expect(css).toContain('background:transparent');
+    expect(css).toContain('box-shadow:none');
   });
 
   it('normal / root：不建卡片，已有卡片会精确摘除（零卡片零新线）', () => {
@@ -118,10 +125,11 @@ describe('ensureContextCard —— 挂载点与四态渲染', () => {
     expect(card.querySelector('img')).toBeNull();
     expect(card.querySelector(`.${CONTEXT_CLASS}-excerpt`)).toBeNull();
     expect(card.hasAttribute(CONTEXT_PAGE_ATTR)).toBe(false);
-    // CSS 伪元素引导线在 missing-parent 下必须关掉。
+    // R4：整份样式里都不再有引导线伪元素 / 左边框 / 卡片背景。
     const css = shadow.querySelector(`style[${CONTEXT_STYLE_ATTR}]`)?.textContent ?? '';
     expect(css).toContain('missing-parent');
-    expect(css).toContain('display:none');
+    expect(css).not.toContain('::before');
+    expect(css).not.toContain('border-left');
   });
 
   it('C′：取不到用户名 → 「未知回复对象」，仍不画线不放按钮', () => {
@@ -142,13 +150,13 @@ describe('ensureContextCard —— 挂载点与四态渲染', () => {
     expect(card.querySelector('button')).toBeNull();
   });
 
-  it('头像 / 摘要 / 页码缺失时省略对应节点，不伪造内容', () => {
+  it('页码缺失时省略页码；摘要不渲染，不伪造内容', () => {
     const { reply, shadow } = makeReply();
     ensureContextCard(reply, ctx({ avatarUrl: null, excerpt: null, sourcePage: null }), () => {});
     const card = shadow.querySelector(`.${CONTEXT_CLASS}`) as HTMLElement;
     expect(card.querySelector('img')).toBeNull();
     expect(card.querySelector(`.${CONTEXT_CLASS}-excerpt`)).toBeNull();
-    expect(card.querySelector(`.${CONTEXT_CLASS}-page`)).toBeNull();
+    expect(card.textContent).toBe('回复 @牧泠鸢');
     expect(card.querySelector('button')).not.toBeNull();
   });
 });
@@ -162,10 +170,10 @@ describe('幂等 / 摘除 / 主题样式', () => {
     expect(shadow.querySelector(`.${CONTEXT_CLASS}`)).toBe(first);
     expect(shadow.querySelectorAll(`.${CONTEXT_CLASS}`)).toHaveLength(1);
 
-    ensureContextCard(reply, ctx({ excerpt: '新的摘要内容' }), () => {});
+    ensureContextCard(reply, ctx({ uname: '新用户名' }), () => {});
     expect(shadow.querySelectorAll(`.${CONTEXT_CLASS}`)).toHaveLength(1);
-    expect((first as HTMLElement).querySelector(`.${CONTEXT_CLASS}-excerpt`)?.textContent).toBe(
-      '新的摘要内容',
+    expect((first as HTMLElement).querySelector(`.${CONTEXT_CLASS}-jump`)?.textContent).toBe(
+      '回复 @新用户名 · 来自第 1 页',
     );
   });
 
@@ -186,6 +194,8 @@ describe('幂等 / 摘除 / 主题样式', () => {
     ensureContextCard(reply, ctx(), () => {});
     const css = shadow.querySelector(`style[${CONTEXT_STYLE_ATTR}]`)?.textContent ?? '';
     expect(css).toContain(LIGHT_LINE_COLOR);
+    expect(css).toContain('box-shadow:none');
+    expect(css).not.toContain('border-radius');
     expect(document.documentElement.className).toBe('');
     expect(document.cookie).toBe('');
   });
@@ -214,22 +224,30 @@ describe('幂等 / 摘除 / 主题样式', () => {
 });
 
 describe('交互：跳转 / 高亮 / 轻提示', () => {
-  it('只有点「查看原评论」才回调页码，点其他区域不触发', () => {
+  it('R4：整行任意位置点击都回调页码；missing-parent 整行点击不跳转', () => {
     const { reply, shadow } = makeReply();
     const onJump = vi.fn();
     ensureContextCard(reply, ctx({ sourcePage: 3 }), onJump);
     const card = shadow.querySelector(`.${CONTEXT_CLASS}`) as HTMLElement;
 
     card.dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true }));
-    expect(onJump).not.toHaveBeenCalled();
-    const label = card.querySelector(`.${CONTEXT_CLASS}-name`) as HTMLElement;
-    label.dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true }));
-    expect(onJump).not.toHaveBeenCalled();
+    expect(onJump).toHaveBeenCalledTimes(1);
+    expect(onJump).toHaveBeenCalledWith(3);
 
     const button = card.querySelector(`.${CONTEXT_CLASS}-jump`) as HTMLElement;
     button.dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true }));
-    expect(onJump).toHaveBeenCalledTimes(1);
-    expect(onJump).toHaveBeenCalledWith(3);
+    expect(onJump).toHaveBeenCalledTimes(2);
+
+    const { reply: missingReply, shadow: missingShadow } = makeReply();
+    const missingJump = vi.fn();
+    ensureContextCard(
+      missingReply,
+      ctx({ state: 'missing-parent', uname: '牧泠鸢', mentionOnly: true, sourcePage: null }),
+      missingJump,
+    );
+    const missing = missingShadow.querySelector(`.${CONTEXT_CLASS}`) as HTMLElement;
+    missing.dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true }));
+    expect(missingJump).not.toHaveBeenCalled();
   });
 
   it('高亮 1.5s 后自动移除 class', () => {
