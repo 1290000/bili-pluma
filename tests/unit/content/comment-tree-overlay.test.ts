@@ -4,7 +4,7 @@
  * `src/content/comment-tree/overlay.ts` 单测（jsdom + 手工 stub 几何）。
  *
  * 覆盖：
- * - path 生成纯函数（spine 按圆角窗口断开、每段纯竖线；elbow 终点=头像左缘−4）；
+ * - path 生成纯函数（spine 一条连续竖线；elbow 终点=头像左缘−4）；
  * - R3 反例守卫：**root 边不画**、**分叉父 spine 不越子树**、**单子父短肘线**、
  *   **d3 肘线恢复**、横向段 <6px 不画、低对比度 1px；
  * - ensure 幂等 / 自愈 / 插在 `#expander-contents` 之前 / `pointer-events:none`；
@@ -33,7 +33,6 @@ import {
   buildCollinearPath,
   buildElbowPath,
   buildSpinePath,
-  type SpineBend,
   COLLINEAR_CLASS,
   OVERLAY_CLASS,
   OVERLAY_CONTAINER_ATTR,
@@ -135,7 +134,7 @@ function forkFixture(): Fixture {
   ]);
 }
 
-/** 三兄弟夹具（24px 头像 / 24px 缩进）：验证连续多个圆角让位与竖段接续 */
+/** 三兄弟夹具（24px 头像 / 24px 缩进）：验证中间分叉穿过、末子让位的连续 spine */
 function threeChildFixture(): Fixture {
   return makeFixture(
     [
@@ -297,24 +296,24 @@ afterEach(() => {
 });
 
 describe('纯 path 生成', () => {
-  it('无 bend 时 spine 是一条连续竖线 M x y0 L x y1', () => {
-    expect(buildSpinePath(120, 142, 520)).toBe('M 120 142 L 120 520');
-  });
-
-  it('R8：spine 在圆角窗口让位，下一段从 cy 直着继续（无回程 Q）', () => {
-    const bends: SpineBend[] = [
-      { cy: 320, r: 9 },
-      { cy: 520, r: 9 },
-    ];
-    const d = buildSpinePath(120, 142, 520, bends);
-    expect(d).toBe('M 120 142 L 120 311 M 120 320 L 120 511');
-    expect(verticalAxisSegments(d)).toEqual([
-      { x: 120, y0: 142, y1: 311 },
-      { x: 120, y0: 320, y1: 511 },
-    ]);
-    // 反例①：连续 spine 会在 [311,320] 留下竖线；反例②：回程 Q 会出现曲线命令。
+  it('spine 是一条连续竖线 M x y0 L x y1（无断口、无回程 Q）', () => {
+    const d = buildSpinePath(120, 142, 511);
+    expect(d).toBe('M 120 142 L 120 511');
+    expect(verticalAxisSegments(d)).toEqual([{ x: 120, y0: 142, y1: 511 }]);
+    // 反例①：旧 R8 按每个分叉断开会产生多个 span；反例②：回程 Q 会出现曲线命令。
     expect(hasCurveCommand(d)).toBe(false);
     expect(d).not.toContain('Q 129 320');
+  });
+
+  it('spine 终点由调用方传成末子圆角起笔点 cy-r（本函数不猜半径）', () => {
+    // 末子 cy=520、r=9 → 调用方传 511；中间分叉 cy=320 仍被这条连续竖线覆盖。
+    const d = buildSpinePath(120, 142, 520 - 9);
+    expect(d).toBe('M 120 142 L 120 511');
+    const spans = verticalAxisSegments(d);
+    // 中间分叉窗口 [311,320] 被竖线正常穿过（用户："中间的可以"）。
+    expect(spans.some((s) => s.x === 120 && s.y0 <= 311 && s.y1 >= 320)).toBe(true);
+    // 末子圆角窗口 [511,520] 内没有竖线（用户："末尾的竖线不能穿过圆角"）。
+    expect(spans.some((s) => s.x === 120 && s.y0 < 520 && s.y1 > 511)).toBe(false);
   });
 
   it('单子肘线从父头像下方起笔，圆角后精确落在子头像左缘−4', () => {
@@ -377,7 +376,7 @@ describe('update —— R3 树序连线渲染', () => {
     f.renderer.ensure(f.replies);
     f.renderer.update(f.plan);
 
-    expect(spineDs(f)).toEqual(['M 120 142 L 120 311 M 120 320 L 120 511']);
+    expect(spineDs(f)).toEqual(['M 120 142 L 120 511']);
     expect(elbowDs(f)).toEqual([
       'M 120 311 Q 120 320 129 320 L 156 320',
       'M 120 511 Q 120 520 129 520 L 216 520',
@@ -446,7 +445,7 @@ describe('update —— R3 树序连线渲染', () => {
     f.renderer.ensure(f.replies);
     f.renderer.update(f.plan);
 
-    expect(spineDs(f)).toEqual(['M 120 142 L 120 311 M 120 320 L 120 511']);
+    expect(spineDs(f)).toEqual(['M 120 142 L 120 511']);
     expect(elbowDs(f)).toHaveLength(2);
     expect(elbowDs(f)[0]).toContain('L 156 320');
     expect(elbowDs(f)[1]).toContain('L 216 520');
@@ -491,10 +490,7 @@ describe('update —— R3 树序连线渲染', () => {
     f.renderer.ensure(f.replies);
     f.renderer.update(f.plan);
 
-    expect(spineDs(f)).toEqual([
-      'M 120 142 L 120 311 M 120 320 L 120 511',
-      'M 180 342 L 180 711 M 180 720 L 180 911',
-    ]);
+    expect(spineDs(f)).toEqual(['M 120 142 L 120 511', 'M 180 342 L 180 911']);
     expect(elbowDs(f)).toHaveLength(4); // 101→102/103 + 102→104/105
     expect(elbowDs(f).some((d) => d.endsWith('L 276 720'))).toBe(true);
     expect(elbowDs(f).some((d) => d.endsWith('L 336 920'))).toBe(true);
@@ -574,10 +570,7 @@ describe('R6 —— 连接计划与实测几何同源', () => {
     f.renderer.ensure(f.replies);
     f.renderer.update(f.plan);
 
-    expect(spineDs(f)).toEqual([
-      'M 112 126 L 112 207 M 112 212 L 112 507',
-      'M 136 526 L 136 627 M 136 632 L 136 767',
-    ]);
+    expect(spineDs(f)).toEqual(['M 112 126 L 112 507', 'M 136 526 L 136 767']);
     expect(elbowDs(f)).toHaveLength(4);
     // 末端两级的肘线仍落在子头像中心轴，不因末子有后代而提前截断或越界。
     expect(elbowDs(f)[3]).toContain('L 144 772');
@@ -589,10 +582,7 @@ describe('R6 —— 连接计划与实测几何同源', () => {
     f.renderer.ensure(f.replies);
     f.renderer.update(f.plan);
 
-    expect(spineDs(f)).toEqual([
-      'M 112 126 L 112 227 M 112 232 L 112 367',
-      'M 112 526 L 112 627 M 112 632 L 112 767',
-    ]);
+    expect(spineDs(f)).toEqual(['M 112 126 L 112 367', 'M 112 526 L 112 767']);
     expect(elbowDs(f)).toHaveLength(4);
     expect(elbowDs(f).some((d) => d.includes('L 120 372'))).toBe(true);
     expect(elbowDs(f).some((d) => d.includes('L 120 772'))).toBe(true);
@@ -648,13 +638,13 @@ describe('R6 —— 连接计划与实测几何同源', () => {
     const f = forkFixture();
     f.renderer.ensure(f.replies);
     f.renderer.update(f.plan);
-    expect(spineDs(f)).toEqual(['M 120 142 L 120 311 M 120 320 L 120 511']);
+    expect(spineDs(f)).toEqual(['M 120 142 L 120 511']);
 
     const pos = f.positions.get('103');
     if (pos === undefined) throw new Error('position missing');
     pos.top = 700; // 末子正文变高，头像整体下移
     f.renderer.update(f.plan);
-    expect(spineDs(f)).toEqual(['M 120 142 L 120 311 M 120 320 L 120 711']);
+    expect(spineDs(f)).toEqual(['M 120 142 L 120 711']);
     expect(elbowDs(f)[1]).toContain('L 216 720');
 
     // 滚动只改视口映射，不改相对 #expander 的坐标：不重画也应保持同一条 path。
@@ -663,7 +653,7 @@ describe('R6 —— 连接计划与实测几何同源', () => {
     expect(spineDs(f)).toEqual(afterResize);
     pos.top = 500;
     f.renderer.update(f.plan);
-    expect(spineDs(f)).toEqual(['M 120 142 L 120 311 M 120 320 L 120 511']);
+    expect(spineDs(f)).toEqual(['M 120 142 L 120 511']);
   });
 
   it('无子但有后续兄弟：叶子不发出任何线，兄弟只共享父 spine', () => {
@@ -679,34 +669,41 @@ describe('R6 —— 连接计划与实测几何同源', () => {
     f.renderer.ensure(f.replies);
     f.renderer.update(f.plan);
 
-    expect(spineDs(f)).toEqual(['M 112 126 L 112 227 M 112 232 L 112 367']);
+    expect(spineDs(f)).toEqual(['M 112 126 L 112 367']);
     expect(elbowDs(f)).toHaveLength(2);
     expect(elbowDs(f).every((d) => d.startsWith('M 112 '))).toBe(true);
     expect(collinearDs(f)).toEqual([]);
   });
 });
 
-describe('R8 —— 圆角窗口内无竖线、无回程 Q 括号', () => {
-  it('中间子分支：spine 在 [cy-r, cy] 断开，竖段止于 cy-r、下一段从 cy 继续', () => {
+describe('末子让位 —— spine 连续、只在末尾避开圆角、无回程 Q 括号', () => {
+  /**
+   * 为什么"中间分叉竖线穿过圆角"不算被否决的"竖线穿角"bug：
+   * 用户否掉的是**末尾**那段竖线继续穿进最后一个子的圆角、留下突出的尾；中间分叉
+   * 用户明确说"中间的可以"。旧 R8 把**每一处**分叉都当末尾断开，才造成中间断裂。
+   * 本方案：spine 一条连续竖线覆盖所有中间分叉 cy，只在末子收笔于 cy_last - r_last，
+   * 竖线不进末子圆角窗口；全程无回程 Q（不是括号），肘线仍是 Q 圆角（用户要保留）。
+   */
+  it('中间子分支：连续 spine 正常穿过 [cy-r, cy]，无断裂；肘线仍是 Q 圆角', () => {
     const f = forkFixture();
     f.renderer.ensure(f.replies);
     f.renderer.update(f.plan);
 
     const d = spineDs(f)[0] ?? '';
+    // 一条连续竖线，覆盖中间分叉 102 的 cy=320（不是断开成两段）。
+    expect(d).toBe('M 120 142 L 120 511');
     const spans = verticalAxisSegments(d);
-    expect(spans).toEqual([
-      { x: 120, y0: 142, y1: 311 },
-      { x: 120, y0: 320, y1: 511 },
-    ]);
-    // 反例：连续 spine（M 120 142 L 120 520）必然覆盖开区间 (311, 320)。
-    expect(spans.some((s) => s.x === 120 && s.y0 < 320 && s.y1 > 311)).toBe(false);
-    // 反例：e3b9570 的回程 Q 会把下一段接到 cy+r=329，并留下曲线命令。
+    expect(spans).toEqual([{ x: 120, y0: 142, y1: 511 }]);
+    expect(spans.some((s) => s.x === 120 && s.y0 <= 311 && s.y1 >= 320)).toBe(true);
+    // 反例①：R8 在所有分叉断开 → 只有两个短 span，本断言红。
+    // 反例②：回程 Q 括号 → hasCurveCommand 红。
     expect(hasCurveCommand(d)).toBe(false);
     expect(d).not.toContain('329');
+    // 分叉肘线仍是 Q 圆角、从 spine 上的圆角起点起笔（用户否决水平直线）。
     expect(elbowDs(f)[0]).toBe('M 120 311 Q 120 320 129 320 L 156 320');
   });
 
-  it('末子分支：spine 止于圆角起点，肘线仍精确落到子头像左缘−4', () => {
+  it('末子分支：spine 止于末子圆角起点 cy-r（不穿角），肘线精确落到头像左缘−4', () => {
     const f = forkFixture();
     f.renderer.ensure(f.replies);
     f.renderer.update(f.plan);
@@ -714,33 +711,35 @@ describe('R8 —— 圆角窗口内无竖线、无回程 Q 括号', () => {
     const d = spineDs(f)[0] ?? '';
     expect(d.endsWith('L 120 511')).toBe(true);
     expect(d.endsWith('L 120 520')).toBe(false);
+    const spans = verticalAxisSegments(d);
+    // 末子圆角窗口 [511, 520] 内没有竖线（反例：spine 画到 cy=520 会让本断言红）。
+    expect(spans.some((s) => s.x === 120 && s.y0 < 520 && s.y1 > 511)).toBe(false);
     expect(elbowDs(f)[1]).toBe('M 120 511 Q 120 520 129 520 L 216 520');
     expect(216).toBe(220 - AVATAR_GAP);
   });
 
-  it('三兄弟共享同一竖轴：每个圆角窗口都无竖线，且 spine 全程只有 M/L', () => {
+  it('三兄弟共享同一竖轴：中间分叉穿过、末子让位、spine 全程只有 M/L', () => {
     const f = threeChildFixture();
     f.renderer.ensure(f.replies);
     f.renderer.update(f.plan);
 
     const d = spineDs(f)[0] ?? '';
-    expect(d).toBe('M 112 126 L 112 267 M 112 272 L 112 407 M 112 412 L 112 547');
+    // 24px 头像 + 24px 缩进 → 8px 横向段、圆角 5px；末子 cy=552 → 收笔 547。
+    expect(d).toBe('M 112 126 L 112 547');
     const spans = verticalAxisSegments(d);
-    expect(spans).toEqual([
-      { x: 112, y0: 126, y1: 267 },
-      { x: 112, y0: 272, y1: 407 },
-      { x: 112, y0: 412, y1: 547 },
-    ]);
-    for (const cy of [272, 412, 552]) {
-      // 24px 头像 + 24px 缩进 → 可用横向段 8px、圆角 5px；窗口 [cy-5, cy] 内无竖线。
-      expect(spans.some((s) => s.x === 112 && s.y0 < cy && s.y1 > cy - 5)).toBe(false);
+    expect(spans).toEqual([{ x: 112, y0: 126, y1: 547 }]);
+    // 中间两个分叉 cy=272 / 412 的窗口被连续 spine 正常穿过。
+    for (const cy of [272, 412]) {
+      expect(spans.some((s) => s.x === 112 && s.y0 <= cy - 5 && s.y1 >= cy)).toBe(true);
     }
-    // 所有 M 都在同一竖轴上；回程 Q 从 x+r 起笔的形状（括号）不可能通过。
-    for (const match of d.matchAll(/M\s+(-?\d+(?:\.\d+)?)/g)) {
-      expect(Number(match[1])).toBe(112);
-    }
+    // 只有末子 cy=552 的窗口 [547,552] 内无竖线。
+    expect(spans.some((s) => s.x === 112 && s.y0 < 552 && s.y1 > 547)).toBe(false);
+    // 只有一段竖线、一个 M；回程 Q 从 x+r 起笔的形状（括号）不可能通过。
+    expect(Array.from(d.matchAll(/M/g))).toHaveLength(1);
     expect(hasCurveCommand(d)).toBe(false);
-    // 末条肘线仍是完整圆角 + 水平尾段，不是被改成直角或括号。
+    // 三条肘线仍是完整圆角 + 水平尾段，不是被改成直角或括号。
+    expect(elbowDs(f)[0]).toBe('M 112 267 Q 112 272 117 272 L 120 272');
+    expect(elbowDs(f)[1]).toBe('M 112 407 Q 112 412 117 412 L 120 412');
     expect(elbowDs(f)[2]).toBe('M 112 547 Q 112 552 117 552 L 120 552');
   });
 
@@ -759,7 +758,7 @@ describe('R8 —— 圆角窗口内无竖线、无回程 Q 括号', () => {
     const f = threeChildFixture();
     f.renderer.ensure(f.replies);
     f.renderer.update(f.plan);
-    expect(spineDs(f)[0]).toContain('M 112 272 L 112 407');
+    expect(spineDs(f)[0]).toBe('M 112 126 L 112 547');
     for (const path of f.expander.querySelectorAll(`svg.${OVERLAY_CLASS} path`)) {
       expect(path.getAttribute('stroke')).toBe(LIGHT_LINE_COLOR);
       expect(path.getAttribute('stroke-width')).toBe('1');

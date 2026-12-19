@@ -142,3 +142,14 @@ R5 的布局锚点不变；R6 只修连接计划与 SVG 几何的同源性，不
 最终方案：spine 在分叉处止于 `cy-r`，下一段以 `M x cy` 直接续纯竖线（全路径仅 M/L，无 Q/C/A 回程）；窗口内只有肘线 Q，末分支不再续线。
 半径与肘线同源、相邻分支各让半间距的 clamp 保留；所有 path 仍 `stroke-linecap=round`，`AVATAR_GAP=4`、线色 / 线宽 / spine x / 24-48-72 缩进 / 第 3 页合并 / artifact 修复均不变。
 与旧方案（连续 spine、回程 Q）冲突时以本节为准；反例：恢复连续 spine 或回程 Q，定向断言必须变红。
+
+---
+
+## 十六、R9 末子让位与连续 spine（2026-12-19）
+
+用户决定性规则：**末尾**竖线不能穿过圆角，**中间的可以**；分叉肘线保留 Q 圆角（否决水平直线）；全程无回程 Q（否决括号）。
+实现：`buildSpinePath` 一条连续 `M x y0 L x y1`，中间分叉 cy 全部由 spine 覆盖（正常穿过）；仅末子让位——spine 终点 `y1 = cy_last - r_last`（末条可画子边的圆角起笔点），与末子肘线 Q 起笔点同源无缝；fence 栅栏与 R6 candidate-first 保留。
+半径与肘线共用 clamp、相邻分支各让半间距不变；单子父短肘线 `buildElbowPath`、collinear 不动。
+覆盖关系：§十五（R8）「所有分叉都让位」被本节取代（那会造成中间断裂）；与前文「竖线穿过圆角」冲突处以本节为准——被否的仅是末子穿角，中间穿过圆角是用户接受的形态。
+冻结项：`AVATAR_GAP=4`、所有 path `stroke-linecap=round`、线色（浅 `#5C5F66` / 深 `rgba(255,255,255,0.20)`）与 `stroke-width=1`、spine x=父头像实测 `cx`、24/48/72 缩进与 72px 封顶、collinear、第 3 页合并、check-artifact 修复均不变。
+反向验证：恢复全分叉让位 / 末子 spine 画到 cy / 肘线改水平直线，定向断言必须变红。

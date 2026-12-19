@@ -12,15 +12,17 @@
  * R6 修**同源性**：spine 终点由"真正画得出来的最后一条子边"决定，而不是拓扑上的
  * `lastChildId`；可见子边一律取 `plan.elbows`（已按当前页可见父链派生），不读完整链
  * 的 `node.childIds`。线色 / 线宽 / spine x 一律不变。
- * R8 修**圆角窗口**：spine 在每个分叉的 `[cy-r, cy]` 断开，上半段只由肘线的 Q 占用；
- * 下一段竖线从 `cy` 直接继续（只有 M/L，没有任何回程 Q），所以既不是"竖线穿过圆角"，
- * 也不是"回程 Q 形成的括号"。
+ * 本轮修**断裂与穿角**：spine 恢复为一条连续竖线，中间所有分叉照常穿过（用户明确
+ * "中间的可以"）；只在**末子**处收笔于其圆角起笔点 `cy_last - r_last`，竖线不穿过
+ * 末子圆角（用户："末尾的竖线不能穿过圆角"）。全程只有 M/L，无回程 Q（不是括号），
+ * 末子与 spine 共用同一半径 clamp，收笔点与末子肘线 Q 的起点精确重合、无缝。
  *
  * 1. **调用方必须先写 `style.order`**：本文件只测量与画线，视觉序已是 DFS 树序，
  *    同一子树连续 → 线只走自身子树，天然没有全局贯穿线；
  * 2. **root 无 spine**：主评论头像在容器外，画了就是贯穿线；root→一级子的边不画；
- * 3. **分叉父 spine 带右端栅栏**：终点取「最后一条画得出来的子边转角」与
- *    「子树末行转角」的较小值；末子跨页 / 测不到 / 纵向错位时不会留悬空线头；
+ * 3. **分叉父 spine 带右端栅栏**：栅栏取「最后一条画得出来的子边转角」与
+ *    「子树末行转角」的较小值；spine 是连续竖线，收笔于末条子边的圆角起笔点
+ *    `cy_last - r_last`（末子跨页 / 测不到 / 纵向错位时不会留悬空线头）；
  * 4. **单子父短肘线**：无 spine 的真实父，从自身头像底中心画一条短肘线到子的左缘；
  *    可见唯一子经由未渲染中间父连接时也照画（旧实现读拓扑 childIds 会漏）；
  * 5. **肘线横向段 ≥6px 才画**（24px 缩进 − 头像半径 12 − GAP 4 = 8px）；
@@ -115,64 +117,23 @@ function fmt(value: number): string {
 }
 
 /**
- * spine 在一个分支圆角处的让位信息。
+ * 生成一条 spine 的 path：**一条连续竖线**（只有 M/L，没有 Q/C/A/H/V，也没有中途断口）。
  *
- * R8：圆角窗口 `[cy-r, cy]` 只由肘线的 Q 占用；spine 在 `cy-r` 收笔，
- * 下一段竖线从 `cy` 直接起笔。**没有回程 Q**，因此不会出现括号形折返。
+ * 中间所有分叉的竖线都照常穿过（用户明确"中间的可以"）；唯一的让位发生在末子：
+ * 调用方把终点 `y1` 直接传成末子圆角起笔点 `cy_last - r_last`，竖线因此止于末子圆角
+ * 起点、不穿过末子圆角（用户："末尾的竖线不能穿过圆角"）。末子肘线的 Q 也从这个
+ * 精确坐标起笔，两者无缝衔接。全程无回程 Q，因此不是"括号"。
+ *
+ * @param x  竖线 x（父头像实测中心）
+ * @param y0 起点 Y（父头像底 + SPINE_START_GAP）
+ * @param y1 终点 Y（末条可画子边的圆角起笔点 `cy_last - r_last`，已按栅栏 clamp）
  */
-export interface SpineBend {
-  /** 分支水平轴 Y（子头像中心 − BEND_OFFSET，已按栅栏 clamp） */
-  cy: number;
-  /** 圆角半径（已按相邻分支间距 clamp） */
-  r: number;
-}
-
-/**
- * 生成一条 spine 的 path：无 bend 时仍是单段竖线；有 bend 时在圆角窗口断开，
- * 每段都是同一 x 上的纯竖线（只有 M/L，没有 Q/C/A/H/V）。
- *
- * 上一段止于 `cy-r`（与肘线 Q 的起点重合），下一段从 `cy` 起笔 —— 两段之间的
- * `[cy-r, cy]` 完全留给圆角，竖线不再穿过它；下一段也不画任何回程曲线，
- * 所以兄弟共享的父级竖轴视觉上依旧是"直着往下"，而不是括号。
- *
- * @param x     竖线 x（父头像实测中心）
- * @param y0    起点 Y（父头像底 + SPINE_START_GAP）
- * @param y1    终点 Y（最后直接子 / 子树末行的转角，取较小值）
- * @param bends 圆角让位表（按 cy 递增；末条之后不再续竖线）
- */
-export function buildSpinePath(
-  x: number,
-  y0: number,
-  y1: number,
-  bends: readonly SpineBend[] = [],
-): string {
+export function buildSpinePath(x: number, y0: number, y1: number): string {
   const axis = fmt(x);
+  const start = round2(y0);
   const end = round2(y1);
-  let cursor = round2(y0);
-  const parts: string[] = [`M ${axis} ${fmt(cursor)}`];
-
-  /** 沿竖轴画到目标 Y；目标不高于当前位置时什么都不做 */
-  const lineTo = (target: number): void => {
-    const y = round2(target);
-    if (y <= cursor) return;
-    parts.push(`L ${axis} ${fmt(y)}`);
-    cursor = y;
-  };
-
-  for (const bend of bends) {
-    const cy = round2(bend.cy);
-    const radius = Math.max(0, round2(bend.r));
-    if (radius <= 0 || cy - radius < cursor || cy > end) continue;
-    lineTo(cy - radius);
-    // 圆角窗口内不画竖线：下一段竖线从分支水平轴直接开始，不回程、不折返。
-    // 末分支之后没有可画的竖段，连这个空 M 也不留，避免悬空线头。
-    if (cy >= end) return parts.join(' ');
-    parts.push(`M ${axis} ${fmt(cy)}`);
-    cursor = cy;
-  }
-
-  lineTo(end);
-  return parts.join(' ');
+  // 终点不高于起点时只留起点（调用方已保证 y1 > y0，这里是防御性收口）。
+  return end <= start ? `M ${axis} ${fmt(start)}` : `M ${axis} ${fmt(start)} L ${axis} ${fmt(end)}`;
 }
 
 /**
@@ -393,8 +354,8 @@ export class OverlayRenderer {
     const origins = new Map<string, SpineOrigin>();
     /** ownerId → spine 的 clamp Y（子树右端栅栏） */
     const boundaries = new Map<string, number>();
-    /** 边 → 与 spine 让位共用的圆角半径（保证竖线止点与肘线 Q 起点重合） */
-    const bendRadius = new Map<EdgeCandidate, number>();
+    /** 边 → 肘线圆角半径（末子与 spine 收笔点共用，保证竖线止点与 Q 起点重合） */
+    const elbowRadius = new Map<EdgeCandidate, number>();
 
     // ① 先确定每个 spine owner 的实测起点。终点还不知道：它必须由**真正画得出来的**
     //    最后一条子边决定，不能拿拓扑上的 lastChildId 直接当终点（跨页 / 测不到 /
@@ -476,8 +437,9 @@ export class OverlayRenderer {
       else bucket.push(candidate);
     }
 
-    // ③ spine 终点 = 最后一条**画得出来**的子边转角，并与子树末行栅栏取较小值。
-    //    `plan.spines.lastChildId` 只用于拓扑对账，不再单独决定 SVG 终点。
+    // ③ spine 是一条连续竖线，收笔于末条可画子边的圆角起笔点。
+    //    栅栏（fence）= 最后一条画得出来的子边转角 与 子树末行转角 的较小值；
+    //    `plan.spines.lastChildId` 只用于拓扑对账，不单独决定 SVG 终点。
     for (const spine of plan.spines) {
       const origin = origins.get(spine.ownerId);
       const drawn = candidatesByParent.get(spine.ownerId) ?? [];
@@ -486,26 +448,26 @@ export class OverlayRenderer {
       const last = drawn[drawn.length - 1];
       if (last === undefined) continue;
       const subtreeRect = this.measured.get(spine.subtreeLastRowId) ?? last.rect;
-      const y1 = round2(Math.min(last.cy, round2(subtreeRect.cy - BEND_OFFSET)));
-      if (y1 <= origin.y0) continue;
+      const fence = round2(Math.min(last.cy, round2(subtreeRect.cy - BEND_OFFSET)));
+      if (fence <= origin.y0) continue;
 
-      // R8：按分支把 spine 拆成"竖段 — 让位 — 竖段"。让位区间只交给肘线的 Q，
-      // 下一段竖线从 cy 直接继续（无回程 Q），所以没有括号，也没有竖线穿圆角。
+      // 每条分叉肘线的圆角半径：base clamp + 相邻分支各让出半个间距（圆角窗口互不重叠）。
+      // 半径必须在这里算、并与肘线共用，才能让末子 spine 收笔点与末子 Q 起点精确同源。
       const elbowRows = drawn
         .filter((candidate) => candidate.kind === 'elbow')
-        .map((candidate) => ({ candidate, cy: round2(Math.min(candidate.cy, y1)) }))
+        .map((candidate) => ({ candidate, cy: round2(Math.min(candidate.cy, fence)) }))
         .filter((row) => row.cy > origin.y0);
       // 栅栏 clamp 后多条边可能落在同一水平轴：只保留最后一条（它伸得最远）。
       const byCy = new Map<number, { candidate: EdgeCandidate; cy: number }>();
       for (const row of elbowRows) byCy.set(row.cy, row);
       const ordered = Array.from(byCy.values());
 
-      const bends: SpineBend[] = [];
+      let lastCy = fence;
+      let lastRadius = 0;
       for (let i = 0; i < ordered.length; i += 1) {
         const row = ordered[i];
         if (row === undefined) continue;
         let radius = clampElbowRadius(row.candidate.run, row.cy - origin.y0);
-        // 相邻分支各让出半个间距：圆角窗口不会碰到下一个分支的水平轴。
         const prev = ordered[i - 1];
         const next = ordered[i + 1];
         if (prev !== undefined) radius = Math.min(radius, round2((row.cy - prev.cy) / 2));
@@ -513,13 +475,17 @@ export class OverlayRenderer {
         radius = round2(Math.max(0, radius));
         // 同一水平轴上的重复边共用半径，出弯点才不会错位。
         for (const duplicate of elbowRows) {
-          if (duplicate.cy === row.cy) bendRadius.set(duplicate.candidate, radius);
+          if (duplicate.cy === row.cy) elbowRadius.set(duplicate.candidate, radius);
         }
-        if (radius > 0) bends.push({ cy: row.cy, r: radius });
+        lastCy = row.cy;
+        lastRadius = radius;
       }
 
-      boundaries.set(spine.ownerId, y1);
-      paths.push(this.makePath(SPINE_CLASS, buildSpinePath(origin.x, origin.y0, y1, bends), color));
+      // 只在末子让位：spine 收笔于 cy_last - r_last（末子圆角起笔点），不穿过末子圆角。
+      // 中间分叉的 cy 全部落在这条连续竖线上，用户明确接受"中间的可以"。
+      const y1 = round2(lastCy - lastRadius);
+      boundaries.set(spine.ownerId, fence);
+      paths.push(this.makePath(SPINE_CLASS, buildSpinePath(origin.x, origin.y0, y1), color));
     }
 
     // ④ 画真实子边：分叉子从 spine 分支点起笔（不重复竖段），单子父自带起点竖段；
@@ -565,7 +531,7 @@ export class OverlayRenderer {
       }
 
       const radius =
-        bendRadius.get(candidate) ?? clampElbowRadius(candidate.run, cy - candidate.y0);
+        elbowRadius.get(candidate) ?? clampElbowRadius(candidate.run, cy - candidate.y0);
       paths.push(
         this.makePath(
           ELBOW_CLASS,

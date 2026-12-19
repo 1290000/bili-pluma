@@ -486,7 +486,7 @@ describe('installCommentTree —— 树序 / 减线渲染 / 原生交互 / 动�
     await flush();
 
     // 1 号是唯一分叉父：cx=120, y0=140+2；末子 3 号头像中心=460+20=480（R4 BEND_OFFSET=0）。
-    expect(spineDs(built)).toEqual(['M 120 142 L 120 291 M 120 300 L 120 471']);
+    expect(spineDs(built)).toEqual(['M 120 142 L 120 471']);
     // 反例守卫：旧 root spine 从主评论 -58 起、到 rpid4 的 651 止。
     expect(spineDs(built).some((d) => d.includes('-'))).toBe(false);
     expect(elbowDs(built)).toHaveLength(2); // 1→2、1→3；root→1/root→4 不画
@@ -503,7 +503,7 @@ describe('installCommentTree —— 树序 / 减线渲染 / 原生交互 / 动�
     const dispose = installCommentTree();
     await flush();
     for (const reply of built.replies) expect(reply.style.display).toBe('');
-    expect(spineDs(built)).toEqual(['M 120 142 L 120 291 M 120 300 L 120 471']);
+    expect(spineDs(built)).toEqual(['M 120 142 L 120 471']);
     dispose();
   });
 
@@ -553,14 +553,14 @@ describe('installCommentTree —— 树序 / 减线渲染 / 原生交互 / 动�
     // R4：除 #expander + #expander-contents 外，每条 #body 也纳入 ResizeObserver，
     // 图片 / 表情导致单行高度变化时同样触发重测。
     expect(observe).toHaveBeenCalledTimes(6);
-    expect(spineDs(built)).toEqual(['M 120 142 L 120 291 M 120 300 L 120 471']);
+    expect(spineDs(built)).toEqual(['M 120 142 L 120 471']);
 
     // rpid3 头像整体下移 60px → 末子中心轴 540。
     built.offsets.set(3, 60);
     window.dispatchEvent(new Event('resize'));
     await flush();
     expect(raf).toHaveBeenCalled();
-    expect(spineDs(built)).toEqual(['M 120 142 L 120 291 M 120 300 L 120 531']);
+    expect(spineDs(built)).toEqual(['M 120 142 L 120 531']);
     // 相对坐标方案：滚动不改变几何，既不监听也不需要重画。
     expect(raf).toHaveBeenCalledTimes(1);
     dispose();
@@ -578,7 +578,7 @@ describe('installCommentTree —— 树序 / 减线渲染 / 原生交互 / 动�
     await flush();
     expect(injectedCount(built.replies)).toBe(3);
     expect(built.byId.get(3)?.style.order).toBe('2');
-    expect(spineDs(built)).toEqual(['M 120 142 L 120 291 M 120 300 L 120 471']);
+    expect(spineDs(built)).toEqual(['M 120 142 L 120 471']);
     expect(injectedButtonCount(built.replies)).toBe(0);
     dispose();
   });
@@ -607,18 +607,17 @@ describe('installCommentTree —— 树序 / 减线渲染 / 原生交互 / 动�
     expect(built.byId.get(3)?.style.marginLeft).toBe('72px');
     expect(built.byId.get(3)?.style.order).toBe('2');
     expect(built.byId.get(4)?.style.order).toBe('3');
-    expect(spineDs(built)).toEqual(['M 180 322 L 180 471 M 180 480 L 180 651']);
+    expect(spineDs(built)).toEqual(['M 180 322 L 180 651']);
     expect(elbowDs(built)).toHaveLength(3);
-    // 第 3 页补齐的分支同样不许竖线穿过圆角，也不许回程 Q 形成括号。
+    // 第 3 页补齐的分支：spine 一条连续竖线覆盖中间分叉 cy=480，只在末子收笔于
+    // cy_last-r_last=660-9=651，不穿末子圆角；全程无回程 Q 括号。
     const d = spineDs(built)[0] ?? '';
     const spans = verticalAxisSegments(d);
-    expect(spans).toEqual([
-      { x: 180, y0: 322, y1: 471 },
-      { x: 180, y0: 480, y1: 651 },
-    ]);
-    for (const cy of [480, 660]) {
-      expect(spans.some((s) => s.x === 180 && s.y0 < cy && s.y1 > cy - 9)).toBe(false);
-    }
+    expect(spans).toEqual([{ x: 180, y0: 322, y1: 651 }]);
+    // 中间分叉 cy=480 的窗口 [471,480] 被连续 spine 正常穿过（"中间的可以"）。
+    expect(spans.some((s) => s.x === 180 && s.y0 <= 471 && s.y1 >= 480)).toBe(true);
+    // 末子 cy=660 的窗口 [651,660] 内没有竖线（"末尾不能穿角"）。
+    expect(spans.some((s) => s.x === 180 && s.y0 < 660 && s.y1 > 651)).toBe(false);
     expect(d).not.toMatch(/[QCA]/);
     dispose();
   });
@@ -784,7 +783,7 @@ describe('ADR 0051 —— 跨分页父节点上下文', () => {
     expect(elbowDs(built)).toHaveLength(2);
     expect(elbowDs(built)[0]).toContain('L 156 300');
     expect(elbowDs(built)[1]).toContain('L 216 480');
-    expect(spineDs(built)).toEqual(['M 120 142 L 120 291 M 120 300 L 120 471']);
+    expect(spineDs(built)).toEqual(['M 120 142 L 120 471']);
     // 跨页父没有 DOM 锚点 → context 行保留，但不画到 PARENT 的线。
     expect(contextCards(built)).toHaveLength(1);
     expect(elbowDs(built).some((d) => d.endsWith('L 96 120'))).toBe(false);
