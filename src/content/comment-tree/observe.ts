@@ -50,6 +50,7 @@
 import {
   buildConnectorPlan,
   isThreadReplyId,
+  mergeReplyLinks,
   readReplyIdentity,
   type ConnectorPlan,
   type ReplyIdentity,
@@ -421,7 +422,11 @@ export function installCommentTree(): () => void {
 
       // 父子链：拿到完整层级后**整组**改用它（含未渲染的中间父），
       // 这样 depth / 树序 / spine 才算得对；未渲染节点在渲染循环里按 elById 缺失跳过。
-      let links: SubReplyThreadLink[] = group.fullLinks ?? buildLinksFromIdentities(group);
+      // GET 的链优先（权威拓扑），但只覆盖首屏；当前页 DOM 身份必须补齐后面的分页，
+      // 否则第 3 页以后根本不进 visibleRows，既没有缩进 / order 也没有连线。
+      const domLinks = buildLinksFromIdentities(group);
+      let links: SubReplyThreadLink[] =
+        group.fullLinks === null ? domLinks : mergeReplyLinks(group.fullLinks, domLinks);
       const rootId = pickIdentityField(group, 'rootId');
       // oid 优先取回复自身的 __data；拿不到再沿祖先组件兜底。
       const oid = pickIdentityField(group, 'oid') ?? readOidFromAncestors(group.el);
@@ -432,7 +437,7 @@ export function installCommentTree(): () => void {
         if (!isEnabled() || disposed || !groups.has(group.el)) return;
         if (fetched !== null) {
           group.fullLinks = fetched.links;
-          links = fetched.links;
+          links = mergeReplyLinks(fetched.links, domLinks);
           // 父信息来自已 await 过的那次 GET：不新增等待、不阻塞首次渲染。
           group.parentCache.clear();
           for (const info of fetched.parents) group.parentCache.set(info.replyId, info);

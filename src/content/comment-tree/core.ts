@@ -233,6 +233,32 @@ export function isThreadReplyId(replyId: string): boolean {
   return /^\d+$/.test(replyId) && replyId !== '0';
 }
 
+/**
+ * 合并两份父子链：primary 优先，secondary 只补齐缺失的 `replyId`。
+ *
+ * 只读 GET 只覆盖首屏（`ps=50` 常被服务端 clamp 到 20），但当前页 DOM 可能已经
+ * 渲染到第 3 页以后。若直接用 GET 结果替换，后面的回复就不会进入 `visibleRows`，
+ * 于是没有缩进 / order / 连线。此函数让 GET 负责权威拓扑，当前页 DOM 身份负责
+ * 补齐它没覆盖到的回复；重复 id 只保留第一条，不叠加缩进。
+ *
+ * @param primary  GET 返回的完整链（优先）
+ * @param secondary 当前页 DOM `__data` 推出来的链（补齐）
+ * @returns 按 primary → secondary 顺序去重的链
+ */
+export function mergeReplyLinks(
+  primary: ReadonlyArray<SubReplyThreadLink>,
+  secondary: ReadonlyArray<SubReplyThreadLink>,
+): SubReplyThreadLink[] {
+  const seen = new Set<string>();
+  const merged: SubReplyThreadLink[] = [];
+  for (const link of [...primary, ...secondary]) {
+    if (link.replyId === '' || link.replyId === '0' || seen.has(link.replyId)) continue;
+    seen.add(link.replyId);
+    merged.push({ replyId: link.replyId, parentId: link.parentId });
+  }
+  return merged;
+}
+
 /** 一条回复的「当前页可见布局锚点」——与真实 `parentId` / `depth` 分离 */
 export interface LayoutAnchor {
   /** 当前页可见父链层级（主评论层为 1） */

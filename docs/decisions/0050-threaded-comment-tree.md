@@ -125,3 +125,14 @@ R5 的布局锚点不变；R6 只修连接计划与 SVG 几何的同源性，不
 4. 16–20px/级不采用：头像半径 12px + `AVATAR_GAP=4` 下可用横向段仅 0/2/4px，低于 `ELBOW_MIN_RUN=6`，会砍掉肘线；保持 24/48/72 与 72px 封顶。
 
 与前文冲突的“spine 终点只看拓扑末子 / d≥4 同列边自然丢弃”以本节为准；反向验证（恢复 `lastChildId` 终点、恢复 `node.childIds` 判据、删除 collinear 降级）必须变红。
+
+---
+
+## 十四、R7 跨页补齐与拐弯线头（2026-12-19）
+
+1. 只读 GET 只覆盖首屏（`ps=50` 常被服务端 clamp 到 20）。`observe.ts` 不再用 GET 链接表整体替换 DOM 身份，改为 `mergeReplyLinks()`：GET 优先、当前页 DOM `__data` 补齐未覆盖的回复；重复 `replyId` 只保留第一条。否则楼中楼第 3 页以后不进 `visibleRows`，既没有缩进 / order 也没有连线。
+2. `AVATAR_GAP` 由 4px 压到 1px：24px 头像下 4px 空隙会形成"半空小钩子"，视觉上像竖线拐弯处突出；1px 仍不穿过头像，圆角水平尾段仍 ≥3px。
+3. 肘线起点改用 `stroke-linecap="butt"`（spine / collinear 仍为 round）：分叉路径起点落在 spine 上，圆线帽会在交点多出半圆头；平接头保留 Q 圆角，不新增颜色或线宽。
+4. 线色 / 线宽 / spine x / 24/48/72 缩进 / `BEND_OFFSET=0` / `ELBOW_TAIL_MIN=3` 全部不变；不新增网络请求（GET 仍一次）、不新增 UI 控件。
+
+与前文冲突的“GET 结果整组替换 DOM 链 / 头像间距 4px / 所有 path round 线帽”以本节为准；反向验证（用 GET 链覆盖 DOM 身份、恢复 `AVATAR_GAP=4`、肘线恢复 round）必须变红。

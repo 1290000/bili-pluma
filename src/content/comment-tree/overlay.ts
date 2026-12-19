@@ -292,8 +292,19 @@ export class OverlayRenderer {
     };
   }
 
-  /** 造一条 path（全部属性用 setAttribute，绝不 innerHTML） */
-  private makePath(className: string, d: string, color: string): SVGPathElement {
+  /**
+   * 造一条 path（全部属性用 setAttribute，绝不 innerHTML）。
+   *
+   * R7：肘线起点落在 spine 上，若继续用 round 线帽会在交点多出一个半圆头，
+   * 视觉上就是"竖线拐弯处突出"。肘线改用 butt 平接头，圆角仍由 Q 段表达；
+   * spine / collinear 保持 round，末端仍柔和。
+   */
+  private makePath(
+    className: string,
+    d: string,
+    color: string,
+    cap: 'round' | 'butt' = 'round',
+  ): SVGPathElement {
     const path = this.scope.ownerDocument.createElementNS(SVG_NS, 'path');
     path.setAttribute('class', className);
     path.setAttribute('aria-hidden', 'true');
@@ -301,7 +312,7 @@ export class OverlayRenderer {
     path.setAttribute('fill', 'none');
     path.setAttribute('stroke', color);
     path.setAttribute('stroke-width', String(STROKE_WIDTH));
-    path.setAttribute('stroke-linecap', 'round');
+    path.setAttribute('stroke-linecap', cap);
     path.setAttribute('stroke-linejoin', 'round');
     return path;
   }
@@ -475,6 +486,7 @@ export class OverlayRenderer {
               clampElbowRadius(candidate.run, cy - candidate.y0),
             ),
             color,
+            'butt',
           ),
         );
         continue;
@@ -490,6 +502,7 @@ export class OverlayRenderer {
             clampElbowRadius(candidate.run, cy - candidate.y0),
           ),
           color,
+          'butt',
         ),
       );
     }

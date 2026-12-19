@@ -21,6 +21,7 @@ import {
   deriveLayoutAnchors,
   hasThreadReplyPrefix,
   isThreadReplyId,
+  mergeReplyLinks,
   normalizeReplyId,
   readReplyIdentity,
   type ReplyTree,
@@ -565,6 +566,25 @@ describe('反例守卫 —— 脏 links 不叠加重复连接', () => {
     expect(plan.elbows.filter((edge) => edge.childId === 'B')).toHaveLength(1);
     expect(plan.tree.nodesById.get('B')?.layoutParentId).toBe('A');
     expect(plan.tree.nodesById.get('C')?.layoutDepth).toBe(3);
+  });
+});
+
+describe('mergeReplyLinks —— GET 首屏链 + 当前页 DOM 身份补齐', () => {
+  it('GET 优先，DOM 只补缺失的 replyId，重复引用不叠加', () => {
+    const fromGet: SubReplyThreadLink[] = [
+      { replyId: '1', parentId: '100' },
+      { replyId: '2', parentId: '1' },
+    ];
+    const fromDom: SubReplyThreadLink[] = [
+      { replyId: '2', parentId: '999' }, // 重复：GET 的 parentId 必须保留
+      { replyId: '21', parentId: '1' }, // 第 3 页，GET 未覆盖
+      { replyId: '0', parentId: '1' }, // 脏 id：跳过
+    ];
+    expect(mergeReplyLinks(fromGet, fromDom)).toEqual([
+      { replyId: '1', parentId: '100' },
+      { replyId: '2', parentId: '1' },
+      { replyId: '21', parentId: '1' },
+    ]);
   });
 });
 

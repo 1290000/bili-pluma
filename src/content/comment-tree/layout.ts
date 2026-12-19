@@ -32,10 +32,10 @@
  *
  * ## R6 缩进评估（不改数字）
  *
- * 用户建议的 16–20px/级**不采用**：真机头像半径 12px、`AVATAR_GAP=4`，
- * 可用横向段 = `indentStep − 12 − 4`。16px→0px、18px→2px、20px→4px，
- * 全部低于 `ELBOW_MIN_RUN=6`，会把当前能画的肘线整批砍掉（R2 已实测过）。
- * 保持浅层 24px（横向段 8px，`clampElbowRadius` 留 3px 水平尾段），
+ * 用户建议的 16–20px/级**不采用**：真机头像半径 12px、`AVATAR_GAP=1`（R7 由 4 压到 1），
+ * 可用横向段 = `indentStep − 12 − 1`。16px→3px、18px→5px、20px→7px；
+ * 16/18 仍低于 `ELBOW_MIN_RUN=6`，20px 虽可画但线头几乎贴住头像，信息密度不如 24px。
+ * 保持浅层 24px（横向段 11px，`clampElbowRadius` 留 3px 水平尾段），
  * 深层仍用 72px 视觉封顶保护正文宽度；同列退化边由 overlay 的同列竖直
  * continuation 表达，不再靠继续加缩进换横向空间。
  *
@@ -51,8 +51,13 @@ export const BODY_GUTTER_PAD = 8;
 /** 肘线最小横向段（px）；`ax-px < 6` 的退化线不画 */
 export const ELBOW_MIN_RUN = 6;
 
-/** elbow 终点与子头像左缘的间距（px）—— QA 判据 ① */
-export const AVATAR_GAP = 4;
+/**
+ * 肘线终点与子头像左缘的间距（px）。
+ *
+ * R7：4px 在 24px 头像上会形成"半空小钩子"，视觉上像竖线突出的曲线；
+ * 压到 1px 后线头贴近头像但仍不穿过头像，圆角尾段仍 ≥3px。
+ */
+export const AVATAR_GAP = 1;
 /** spine 起点相对父头像底边的间距（px） */
 export const SPINE_START_GAP = 2;
 /** elbow 落点相对子头像中心的垂直偏移（px）；R4 归零，落在头像中心轴 */
