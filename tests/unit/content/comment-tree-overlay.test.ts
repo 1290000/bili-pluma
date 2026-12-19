@@ -4,7 +4,7 @@
  * `src/content/comment-tree/overlay.ts` 单测（jsdom + 手工 stub 几何）。
  *
  * 覆盖：
- * - path 生成纯函数（spine 一条连续线；elbow 终点=头像左缘−4）；
+ * - path 生成纯函数（spine 按圆角窗口断开、每段纯竖线；elbow 终点=头像左缘−4）；
  * - R3 反例守卫：**root 边不画**、**分叉父 spine 不越子树**、**单子父短肘线**、
  *   **d3 肘线恢复**、横向段 <6px 不画、低对比度 1px；
  * - ensure 幂等 / 自愈 / 插在 `#expander-contents` 之前 / `pointer-events:none`；
@@ -33,6 +33,7 @@ import {
   buildCollinearPath,
   buildElbowPath,
   buildSpinePath,
+  type SpineBend,
   COLLINEAR_CLASS,
   OVERLAY_CLASS,
   OVERLAY_CONTAINER_ATTR,
@@ -134,6 +135,20 @@ function forkFixture(): Fixture {
   ]);
 }
 
+/** 三兄弟夹具（24px 头像 / 24px 缩进）：验证连续多个圆角让位与竖段接续 */
+function threeChildFixture(): Fixture {
+  return makeFixture(
+    [
+      ['p', 100, 100, '900'],
+      ['c1', 124, 260, 'p'],
+      ['c2', 124, 400, 'p'],
+      ['c3', 124, 540, 'p'],
+    ],
+    [],
+    24,
+  );
+}
+
 /** 深层夹具：101 → [102,103]；102 → [104,105]（d3 的肘线在 R3 必须画） */
 function deepFixture(): Fixture {
   return makeFixture([
@@ -216,6 +231,43 @@ function hiddenParentSingleFixture(): Fixture {
   );
 }
 
+/**
+ * 解析 path 里沿同一 x 的竖直线段；Q 的终点只是移动当前点，不算竖线。
+ * 用来直接断言"圆角窗口内没有竖线"，而不是只比对整条字符串。
+ */
+function verticalAxisSegments(d: string): Array<{ x: number; y0: number; y1: number }> {
+  const token =
+    /([MLQ])\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)(?:\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?))?/g;
+  let currentX = 0;
+  let currentY = 0;
+  const spans: Array<{ x: number; y0: number; y1: number }> = [];
+  let match: RegExpExecArray | null;
+  while ((match = token.exec(d)) !== null) {
+    const command = match[1];
+    const x = Number(match[2] ?? '0');
+    const y = Number(match[3] ?? '0');
+    if (command === 'M') {
+      currentX = x;
+      currentY = y;
+    } else if (command === 'L') {
+      if (currentX === x) {
+        spans.push({ x: currentX, y0: Math.min(currentY, y), y1: Math.max(currentY, y) });
+      }
+      currentX = x;
+      currentY = y;
+    } else {
+      currentX = Number(match[4] ?? '0');
+      currentY = Number(match[5] ?? '0');
+    }
+  }
+  return spans;
+}
+
+/** 反例判据：spine 里出现任何曲线命令（回程 Q / 括号）就返回 true */
+function hasCurveCommand(d: string): boolean {
+  return /[QCCAHSV]/.test(d);
+}
+
 function spineDs(f: Fixture): string[] {
   return Array.from(f.expander.querySelectorAll(`.${OVERLAY_CLASS}-spine`)).map(
     (el) => el.getAttribute('d') ?? '',
@@ -245,8 +297,24 @@ afterEach(() => {
 });
 
 describe('纯 path 生成', () => {
-  it('spine 是一条连续竖线 M x y0 L x y1', () => {
+  it('无 bend 时 spine 是一条连续竖线 M x y0 L x y1', () => {
     expect(buildSpinePath(120, 142, 520)).toBe('M 120 142 L 120 520');
+  });
+
+  it('R8：spine 在圆角窗口让位，下一段从 cy 直着继续（无回程 Q）', () => {
+    const bends: SpineBend[] = [
+      { cy: 320, r: 9 },
+      { cy: 520, r: 9 },
+    ];
+    const d = buildSpinePath(120, 142, 520, bends);
+    expect(d).toBe('M 120 142 L 120 311 M 120 320 L 120 511');
+    expect(verticalAxisSegments(d)).toEqual([
+      { x: 120, y0: 142, y1: 311 },
+      { x: 120, y0: 320, y1: 511 },
+    ]);
+    // 反例①：连续 spine 会在 [311,320] 留下竖线；反例②：回程 Q 会出现曲线命令。
+    expect(hasCurveCommand(d)).toBe(false);
+    expect(d).not.toContain('Q 129 320');
   });
 
   it('单子肘线从父头像下方起笔，圆角后精确落在子头像左缘−4', () => {
@@ -309,7 +377,7 @@ describe('update —— R3 树序连线渲染', () => {
     f.renderer.ensure(f.replies);
     f.renderer.update(f.plan);
 
-    expect(spineDs(f)).toEqual(['M 120 142 L 120 520']);
+    expect(spineDs(f)).toEqual(['M 120 142 L 120 311 M 120 320 L 120 511']);
     expect(elbowDs(f)).toEqual([
       'M 120 311 Q 120 320 129 320 L 156 320',
       'M 120 511 Q 120 520 129 520 L 216 520',
@@ -331,7 +399,7 @@ describe('update —— R3 树序连线渲染', () => {
     if (first === undefined) throw new Error('spine missing');
     f.plan.spines[0] = { ...first, subtreeLastRowId: '102', lastChildId: '102' };
     f.renderer.update(f.plan);
-    expect(spineDs(f)).toEqual(['M 120 142 L 120 320']);
+    expect(spineDs(f)).toEqual(['M 120 142 L 120 311']);
     expect(elbowDs(f)[1]).toContain('Q 120 320'); // 末子的肘线也被同一栅栏 clamp
   });
 
@@ -378,7 +446,7 @@ describe('update —— R3 树序连线渲染', () => {
     f.renderer.ensure(f.replies);
     f.renderer.update(f.plan);
 
-    expect(spineDs(f)).toEqual(['M 120 142 L 120 520']);
+    expect(spineDs(f)).toEqual(['M 120 142 L 120 311 M 120 320 L 120 511']);
     expect(elbowDs(f)).toHaveLength(2);
     expect(elbowDs(f)[0]).toContain('L 156 320');
     expect(elbowDs(f)[1]).toContain('L 216 520');
@@ -423,7 +491,10 @@ describe('update —— R3 树序连线渲染', () => {
     f.renderer.ensure(f.replies);
     f.renderer.update(f.plan);
 
-    expect(spineDs(f)).toEqual(['M 120 142 L 120 520', 'M 180 342 L 180 920']);
+    expect(spineDs(f)).toEqual([
+      'M 120 142 L 120 311 M 120 320 L 120 511',
+      'M 180 342 L 180 711 M 180 720 L 180 911',
+    ]);
     expect(elbowDs(f)).toHaveLength(4); // 101→102/103 + 102→104/105
     expect(elbowDs(f).some((d) => d.endsWith('L 276 720'))).toBe(true);
     expect(elbowDs(f).some((d) => d.endsWith('L 336 920'))).toBe(true);
@@ -478,7 +549,8 @@ describe('update —— R3 树序连线渲染', () => {
     pos.width = 0; // 模拟布局未稳：measureRect 的 guard 必须跳过这条头像
     f.renderer.update(f.plan);
     // spine 的末子 103 仍可量 → 竖线保留；102 的肘线跳过，103 的肘线照画。
-    expect(spineDs(f)).toEqual(['M 120 142 L 120 520']);
+    // 只剩一个分叉 → spine 止于该圆角起点 511，不留穿过圆角的尾巴。
+    expect(spineDs(f)).toEqual(['M 120 142 L 120 511']);
     expect(elbowDs(f)).toHaveLength(1);
     expect(elbowDs(f)[0]).toContain('L 216 520');
 
@@ -502,7 +574,10 @@ describe('R6 —— 连接计划与实测几何同源', () => {
     f.renderer.ensure(f.replies);
     f.renderer.update(f.plan);
 
-    expect(spineDs(f)).toEqual(['M 112 126 L 112 512', 'M 136 526 L 136 772']);
+    expect(spineDs(f)).toEqual([
+      'M 112 126 L 112 207 M 112 212 L 112 507',
+      'M 136 526 L 136 627 M 136 632 L 136 767',
+    ]);
     expect(elbowDs(f)).toHaveLength(4);
     // 末端两级的肘线仍落在子头像中心轴，不因末子有后代而提前截断或越界。
     expect(elbowDs(f)[3]).toContain('L 144 772');
@@ -514,7 +589,10 @@ describe('R6 —— 连接计划与实测几何同源', () => {
     f.renderer.ensure(f.replies);
     f.renderer.update(f.plan);
 
-    expect(spineDs(f)).toEqual(['M 112 126 L 112 372', 'M 112 526 L 112 772']);
+    expect(spineDs(f)).toEqual([
+      'M 112 126 L 112 227 M 112 232 L 112 367',
+      'M 112 526 L 112 627 M 112 632 L 112 767',
+    ]);
     expect(elbowDs(f)).toHaveLength(4);
     expect(elbowDs(f).some((d) => d.includes('L 120 372'))).toBe(true);
     expect(elbowDs(f).some((d) => d.includes('L 120 772'))).toBe(true);
@@ -547,7 +625,8 @@ describe('R6 —— 连接计划与实测几何同源', () => {
     f.renderer.update(f.plan);
 
     // 旧实现按 plan.spines.lastChildId=103 画到 520，但 103 的肘线被跳过 → 悬空。
-    expect(spineDs(f)).toEqual(['M 120 142 L 120 320']);
+    // 现在只剩 102 一条可画分支：spine 止于它的圆角起点 311。
+    expect(spineDs(f)).toEqual(['M 120 142 L 120 311']);
     expect(elbowDs(f)).toEqual(['M 120 311 Q 120 320 129 320 L 156 320']);
   });
 
@@ -569,13 +648,13 @@ describe('R6 —— 连接计划与实测几何同源', () => {
     const f = forkFixture();
     f.renderer.ensure(f.replies);
     f.renderer.update(f.plan);
-    expect(spineDs(f)).toEqual(['M 120 142 L 120 520']);
+    expect(spineDs(f)).toEqual(['M 120 142 L 120 311 M 120 320 L 120 511']);
 
     const pos = f.positions.get('103');
     if (pos === undefined) throw new Error('position missing');
     pos.top = 700; // 末子正文变高，头像整体下移
     f.renderer.update(f.plan);
-    expect(spineDs(f)).toEqual(['M 120 142 L 120 720']);
+    expect(spineDs(f)).toEqual(['M 120 142 L 120 311 M 120 320 L 120 711']);
     expect(elbowDs(f)[1]).toContain('L 216 720');
 
     // 滚动只改视口映射，不改相对 #expander 的坐标：不重画也应保持同一条 path。
@@ -584,7 +663,7 @@ describe('R6 —— 连接计划与实测几何同源', () => {
     expect(spineDs(f)).toEqual(afterResize);
     pos.top = 500;
     f.renderer.update(f.plan);
-    expect(spineDs(f)).toEqual(['M 120 142 L 120 520']);
+    expect(spineDs(f)).toEqual(['M 120 142 L 120 311 M 120 320 L 120 511']);
   });
 
   it('无子但有后续兄弟：叶子不发出任何线，兄弟只共享父 spine', () => {
@@ -600,10 +679,92 @@ describe('R6 —— 连接计划与实测几何同源', () => {
     f.renderer.ensure(f.replies);
     f.renderer.update(f.plan);
 
-    expect(spineDs(f)).toEqual(['M 112 126 L 112 372']);
+    expect(spineDs(f)).toEqual(['M 112 126 L 112 227 M 112 232 L 112 367']);
     expect(elbowDs(f)).toHaveLength(2);
     expect(elbowDs(f).every((d) => d.startsWith('M 112 '))).toBe(true);
     expect(collinearDs(f)).toEqual([]);
+  });
+});
+
+describe('R8 —— 圆角窗口内无竖线、无回程 Q 括号', () => {
+  it('中间子分支：spine 在 [cy-r, cy] 断开，竖段止于 cy-r、下一段从 cy 继续', () => {
+    const f = forkFixture();
+    f.renderer.ensure(f.replies);
+    f.renderer.update(f.plan);
+
+    const d = spineDs(f)[0] ?? '';
+    const spans = verticalAxisSegments(d);
+    expect(spans).toEqual([
+      { x: 120, y0: 142, y1: 311 },
+      { x: 120, y0: 320, y1: 511 },
+    ]);
+    // 反例：连续 spine（M 120 142 L 120 520）必然覆盖开区间 (311, 320)。
+    expect(spans.some((s) => s.x === 120 && s.y0 < 320 && s.y1 > 311)).toBe(false);
+    // 反例：e3b9570 的回程 Q 会把下一段接到 cy+r=329，并留下曲线命令。
+    expect(hasCurveCommand(d)).toBe(false);
+    expect(d).not.toContain('329');
+    expect(elbowDs(f)[0]).toBe('M 120 311 Q 120 320 129 320 L 156 320');
+  });
+
+  it('末子分支：spine 止于圆角起点，肘线仍精确落到子头像左缘−4', () => {
+    const f = forkFixture();
+    f.renderer.ensure(f.replies);
+    f.renderer.update(f.plan);
+
+    const d = spineDs(f)[0] ?? '';
+    expect(d.endsWith('L 120 511')).toBe(true);
+    expect(d.endsWith('L 120 520')).toBe(false);
+    expect(elbowDs(f)[1]).toBe('M 120 511 Q 120 520 129 520 L 216 520');
+    expect(216).toBe(220 - AVATAR_GAP);
+  });
+
+  it('三兄弟共享同一竖轴：每个圆角窗口都无竖线，且 spine 全程只有 M/L', () => {
+    const f = threeChildFixture();
+    f.renderer.ensure(f.replies);
+    f.renderer.update(f.plan);
+
+    const d = spineDs(f)[0] ?? '';
+    expect(d).toBe('M 112 126 L 112 267 M 112 272 L 112 407 M 112 412 L 112 547');
+    const spans = verticalAxisSegments(d);
+    expect(spans).toEqual([
+      { x: 112, y0: 126, y1: 267 },
+      { x: 112, y0: 272, y1: 407 },
+      { x: 112, y0: 412, y1: 547 },
+    ]);
+    for (const cy of [272, 412, 552]) {
+      // 24px 头像 + 24px 缩进 → 可用横向段 8px、圆角 5px；窗口 [cy-5, cy] 内无竖线。
+      expect(spans.some((s) => s.x === 112 && s.y0 < cy && s.y1 > cy - 5)).toBe(false);
+    }
+    // 所有 M 都在同一竖轴上；回程 Q 从 x+r 起笔的形状（括号）不可能通过。
+    for (const match of d.matchAll(/M\s+(-?\d+(?:\.\d+)?)/g)) {
+      expect(Number(match[1])).toBe(112);
+    }
+    expect(hasCurveCommand(d)).toBe(false);
+    // 末条肘线仍是完整圆角 + 水平尾段，不是被改成直角或括号。
+    expect(elbowDs(f)[2]).toBe('M 112 547 Q 112 552 117 552 L 120 552');
+  });
+
+  it('单子父短肘线不受影响：仍自带起点竖段', () => {
+    const f = singleFixture();
+    f.renderer.ensure(f.replies);
+    f.renderer.update(f.plan);
+    expect(spineDs(f)).toEqual([]);
+    expect(elbowDs(f)).toEqual([
+      'M 120 142 L 120 311 Q 120 320 129 320 L 156 320',
+      'M 180 342 L 180 511 Q 180 520 189 520 L 216 520',
+    ]);
+  });
+
+  it('线色 / 线宽 / 圆角线帽冻结', () => {
+    const f = threeChildFixture();
+    f.renderer.ensure(f.replies);
+    f.renderer.update(f.plan);
+    expect(spineDs(f)[0]).toContain('M 112 272 L 112 407');
+    for (const path of f.expander.querySelectorAll(`svg.${OVERLAY_CLASS} path`)) {
+      expect(path.getAttribute('stroke')).toBe(LIGHT_LINE_COLOR);
+      expect(path.getAttribute('stroke-width')).toBe('1');
+      expect(path.getAttribute('stroke-linecap')).toBe('round');
+    }
   });
 });
 
