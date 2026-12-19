@@ -19,12 +19,14 @@
  * ## 检查什么（四项，对每个 `dist/pluma-<版本>.zip`）
  *
  * 1. `manifest.json` 的 `icons` 非空 —— 没有图标，工具栏上是灰块
- * 2. `content_scripts` 里有 `world === 'MAIN'` 的那一条 —— 没有它 = 主世界脚本没人执行
+ * 2. `content_scripts` 里有 `world === 'MAIN'` 的声明 —— 没有它 = 主世界脚本没人执行
  * 3. **没有** `web_accessible_resources` —— 2026-10-28 已删（那是死配置），
  *    留着等于让全站页面能 `fetch` 主世界脚本
- * 4. **主世界代码真的进到产物里了**：从 `manifest.content_scripts` 里取
- *    `world === 'MAIN'` 那条声明的 JS 文件，断言它含四段特征串（见 `MAIN_WORLD_SIGNATURES`）。
- *    构建产物 `.output/` 存在时，zip 那份还必须与构建产物那份**同样含这四段**。
+ * 4. **主世界代码真的进到产物里了**：manifest 可能声明**多条** MAIN 入口
+ *    （`main-hook-comment-ip.js` / `main-hook-comment-tree.js` / `main-hook.js`），
+ *    只取第一条会误报。这里校验所有 MAIN 声明的 JS 都在 zip / `.output` 里，
+ *    并在其中**含四段 PGC 特征串的那条**（见 `MAIN_WORLD_SIGNATURES`）上做两层断言：
+ *    zip 那份与 `.output` 那份都必须全命中。
  *
  * ## ⚠️ 为什么不再检查 `-with-source.zip` 的 `BUILD.md`（2026-11-17 删除）
  *
@@ -140,19 +142,34 @@ const MAIN_WORLD_SIGNATURES = [
 ];
 
 /**
- * 从 manifest 里取出 `world === 'MAIN'` 那条 content_scripts 声明的 JS 路径。
+ * 从 manifest 里取出**所有** `world === 'MAIN'` 声明的 JS 路径（保序去重）。
+ *
+ * ⚠️ 2026-12-19 实测：manifest 里有两条 MAIN 声明 —— 第一条带
+ * `main-hook-comment-ip.js` / `main-hook-comment-tree.js`，PGC 四段特征串在第二条
+ * 的 `main-hook.js` 里。旧实现 `list.find(...).js[0]` 只检查第一条，于是正常产物
+ * 被判红。**不能改回 `find()`**：多条入口是合法布局，按内容选才是判据。
  *
  * 路径**从 manifest 读，不硬编码**：WXT 改输出布局时（比如把入口挪进
  * `content-scripts/` 之外的目录）这里会自动跟上，而硬编码会假红。
  *
  * @param {any} manifest
- * @returns {string | null} 相对产物根的路径；没有 MAIN 那条时返回 null
+ * @returns {string[]} 相对产物根的路径；没有 MAIN 声明时返回空数组
  */
-function findMainWorldScript(manifest) {
+function findMainWorldScripts(manifest) {
   const list = Array.isArray(manifest?.content_scripts) ? manifest.content_scripts : [];
-  const main = list.find((c) => c && c.world === 'MAIN');
-  const js = Array.isArray(main?.js) ? main.js : [];
-  return typeof js[0] === 'string' && js[0] ? js[0] : null;
+  /** @type {string[]} */
+  const paths = [];
+  const seen = new Set();
+  for (const declaration of list) {
+    if (!declaration || declaration.world !== 'MAIN') continue;
+    const js = Array.isArray(declaration.js) ? declaration.js : [];
+    for (const rel of js) {
+      if (typeof rel !== 'string' || !rel || seen.has(rel)) continue;
+      seen.add(rel);
+      paths.push(rel);
+    }
+  }
+  return paths;
 }
 
 /**
@@ -349,11 +366,14 @@ function checkZip(buf) {
         '0.9.0 的 zip 就是这样：main-world.js 打进去了，但没有任何脚本执行它',
     );
   } else {
-    const js = (mainWorld[0].js ?? []).join(',');
+    const js = mainWorld
+      .flatMap((entry) => (Array.isArray(entry?.js) ? entry.js : []))
+      .filter((rel) => typeof rel === 'string' && rel)
+      .join(',');
     notes.push(
-      `content_scripts ${String(contentScripts.length)} 条，MAIN world → ${js || '(未声明 js)'}`,
+      `content_scripts ${String(contentScripts.length)} 条，MAIN world（${String(mainWorld.length)} 条声明）→ ${js || '(未声明 js)'}`,
     );
-    if (!js) problems.push("那条 world:'MAIN' 的 content_scripts 没有声明 js —— 等于空操作");
+    if (!js) problems.push("world:'MAIN' 的 content_scripts 没有声明任何 js —— 等于空操作");
   }
 
   // ── 断言 3：不许有 web_accessible_resources ──
@@ -387,13 +407,13 @@ function checkZip(buf) {
  *
  * ## 两层判据
  *
- * - **一层（永远做）**：zip 的 manifest 里 `world:'MAIN'` 那条声明的 JS，
- *   必须含 `MAIN_WORLD_SIGNATURES` 里每个特征串。这层不需要 `.output`，
- *   "只拿到产物、没构建过"的机器上也能跑。
- * - **二层（`.output` 存在时做）**：构建产物里同一个路径的文件也必须含这些特征串。
- *   两层都过，才说明这个 zip 是由当前源码构建的（B-01 的根因是产物落后于源码）。
+ * - **一层（永远做）**：manifest 声明的**所有** MAIN JS 都必须在 zip 里；
+ *   其中至少一条须含 `MAIN_WORLD_SIGNATURES` 四段特征串（真正的 PGC 主世界脚本）。
+ *   其他 MAIN 入口（如 comment-ip / comment-tree）不含这些串是正常的，不能拿第一条当判据。
+ * - **二层（`.output` 存在时做）**：所有 MAIN JS 也都在 `.output` 里，且含特征串的那条
+ *   在 `.output` 里同样全命中。两层都过，才说明 zip 由当前源码构建（B-01 的根因是产物落后）。
  *
- * ⚠️ **`.output` 存在但找不到 MAIN 那条 JS** 是**硬错误**，不是"跳过"：
+ * ⚠️ **`.output` 存在但找不到 MAIN JS** 是**硬错误**，不是"跳过"：
  * 说明构建坏了（或者 WXT 又改了输出布局）。它和"这台机器没构建过"是两件
  * 完全不同的事，第二版脚本把它们混成一句话，等于让真问题静默通过。
  *
@@ -404,89 +424,112 @@ function checkZip(buf) {
  * @param {string[]} notes
  */
 function checkMainWorldContent(buf, byName, manifest, problems, notes) {
-  const relPath = findMainWorldScript(manifest);
-  if (!relPath) {
+  const relPaths = findMainWorldScripts(manifest);
+  if (relPaths.length === 0) {
     // 断言 2 已经报过"没有 world:'MAIN' 那条"，这里不重复报同一件事
     notes.push('主世界特征串检查已跳过（manifest 里没有 world:MAIN 那条，见上一条问题）');
     return;
   }
 
-  // ── 一层：zip 里那份 ──
-  const entry = byName.get(relPath);
-  if (!entry) {
+  const hasBuild = existsSync(BUILD_DIR);
+  /** @type {Map<string, string>} */
+  const zipTexts = new Map();
+  let broken = false;
+
+  // 所有 MAIN 声明都必须有实际文件：缺一个就是浏览器加载时的一条 404。
+  for (const rel of relPaths) {
+    const entry = byName.get(rel);
+    if (!entry) {
+      problems.push(
+        `manifest 声明了 world:'MAIN' 的 ${rel}，但 zip 里没有这个文件 —— ` +
+          '浏览器加载时这条脚本会 404，对应主世界逻辑静默失效',
+      );
+      broken = true;
+      continue;
+    }
+    try {
+      zipTexts.set(rel, readEntry(buf, entry).toString('utf8'));
+    } catch (err) {
+      problems.push(
+        `zip 里的 ${rel} 读不出来：${err instanceof Error ? err.message : String(err)}`,
+      );
+      broken = true;
+    }
+    if (hasBuild && !existsSync(join(BUILD_DIR, rel))) {
+      problems.push(
+        `${relative(ROOT, BUILD_DIR)} 存在，但里面没有 manifest 声明的 ${rel} —— ` +
+          '构建产物不完整（或 WXT 又改了输出布局）。重新 `pnpm build`；' +
+          '若布局真的变了，请同步更新本脚本而不是删掉这条断言',
+      );
+      broken = true;
+    }
+  }
+  if (broken || zipTexts.size === 0) return;
+
+  // 按内容选而不是按数组位置选：PGC 特征串只出现在其中一条 MAIN 入口里。
+  /** @type {Array<[string, Array<{ token: string, what: string, count: number }>]>} */
+  const carriers = [];
+  /** @type {string[]} */
+  const nonCarriers = [];
+  for (const [rel, text] of zipTexts) {
+    const hits = measureSignatures(text);
+    if (hits.every((hit) => hit.count > 0)) carriers.push([rel, hits]);
+    else {
+      nonCarriers.push(
+        `${rel}（缺 ${hits
+          .filter((hit) => hit.count === 0)
+          .map((hit) => hit.token)
+          .join('/')}）`,
+      );
+    }
+  }
+  if (nonCarriers.length > 0) {
+    notes.push(`其余 MAIN 入口不含 PGC 特征串（正常，由专门入口承担）：${nonCarriers.join('、')}`);
+  }
+  if (carriers.length === 0) {
     problems.push(
-      `manifest 声明了 world:'MAIN' 的 ${relPath}，但 zip 里没有这个文件 —— ` +
-        '浏览器加载时这条脚本会 404，所有响应改写静默失效',
+      `所有 world:'MAIN' 脚本都没有完整的 PGC 特征串：${nonCarriers.join('、')} —— ` +
+        '没有一条入口承担 ADR 0017/0021/0022 的响应改写，产物比源码旧或构建漏了入口',
     );
     return;
   }
 
-  let zipText;
-  try {
-    zipText = readEntry(buf, entry).toString('utf8');
-  } catch (err) {
-    problems.push(
-      `zip 里的 ${relPath} 读不出来：${err instanceof Error ? err.message : String(err)}`,
-    );
-    return;
-  }
-
-  const zipHits = measureSignatures(zipText);
-  const zipMissing = zipHits.filter((h) => h.count === 0);
-  if (zipMissing.length > 0) {
-    const list = zipMissing.map((h) => `${h.token}（${h.what}）`).join('、');
-    problems.push(
-      `zip 里的 ${relPath} 缺少这些特征串：${list} —— 说明产物里的主世界脚本比源码旧，` +
-        '对应那几类响应改写没进产物（B-01 的表现）',
-    );
-  } else {
+  // 对每条"携带特征串"的 MAIN 入口做两层核对。
+  for (const [rel, zipHits] of carriers) {
     notes.push(
-      `zip 内 ${relPath} 特征串齐全（${zipHits.map((h) => `${h.token}×${String(h.count)}`).join(' ')}）`,
+      `zip 内 ${rel} 特征串齐全（${zipHits.map((hit) => `${hit.token}×${String(hit.count)}`).join(' ')}）`,
+    );
+    if (!hasBuild) continue;
+
+    const outFile = join(BUILD_DIR, rel);
+    let outText;
+    try {
+      outText = readFileSync(outFile, 'utf8');
+    } catch (err) {
+      problems.push(
+        `读不到 ${relative(ROOT, outFile)}：${err instanceof Error ? err.message : String(err)}`,
+      );
+      continue;
+    }
+    const outMissing = measureSignatures(outText).filter((hit) => hit.count === 0);
+    if (outMissing.length > 0) {
+      const list = outMissing.map((hit) => `${hit.token}（${hit.what}）`).join('、');
+      problems.push(
+        `${relative(ROOT, outFile)} 缺少这些特征串：${list} —— 源码里有但构建产物里没有，` +
+          '多半是最后一次 build 早于这些改动。重新 `pnpm build` 再打包',
+      );
+      continue;
+    }
+    notes.push(
+      `与构建产物一致（${rel} 特征串全命中，共 ${String(zipTexts.get(rel)?.length ?? 0)} 字符）`,
     );
   }
 
-  // ── 二层：与当前构建产物比 ──
-  if (!existsSync(BUILD_DIR)) {
+  if (!hasBuild) {
     notes.push(
       `与构建产物比对已跳过：这台机器没有 ${relative(ROOT, BUILD_DIR)}（没构建过），无法判断 zip 是否由当前源码产出`,
     );
-    return;
   }
-
-  const outFile = join(BUILD_DIR, relPath);
-  if (!existsSync(outFile)) {
-    // ⚠️ 硬错误，不是跳过：.output 在，但里面没有 MAIN 那条 JS —— 构建坏了
-    problems.push(
-      `${relative(ROOT, BUILD_DIR)} 存在，但里面没有 manifest 声明的 ${relPath} —— ` +
-        '构建产物不完整（或 WXT 又改了输出布局）。重新 `pnpm build`；' +
-        '若布局真的变了，请同步更新本脚本而不是删掉这条断言',
-    );
-    return;
-  }
-
-  let outText;
-  try {
-    outText = readFileSync(outFile, 'utf8');
-  } catch (err) {
-    problems.push(
-      `读不到 ${relative(ROOT, outFile)}：${err instanceof Error ? err.message : String(err)}`,
-    );
-    return;
-  }
-
-  const outHits = measureSignatures(outText);
-  const outMissing = outHits.filter((h) => h.count === 0);
-  if (outMissing.length > 0) {
-    const list = outMissing.map((h) => `${h.token}（${h.what}）`).join('、');
-    problems.push(
-      `${relative(ROOT, outFile)} 缺少这些特征串：${list} —— 源码里有但构建产物里没有，` +
-        '多半是最后一次 build 早于这些改动。重新 `pnpm build` 再打包',
-    );
-    return;
-  }
-
-  // 两份都齐 → 才算"zip 与当前源码同步"
-  notes.push(`与构建产物一致（${relPath} 特征串全命中，共 ${String(zipText.length)} 字符）`);
 }
 
 /**

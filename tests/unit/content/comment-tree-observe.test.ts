@@ -414,8 +414,8 @@ describe('installCommentTree —— 开关镜像驱动建树 / 摘除', () => {
     // 1→2→3 全是单子链：没有分叉父 → 0 spine，但有 2 条短肘线。
     expect(spineDs(built)).toEqual([]);
     expect(elbowDs(built)).toHaveLength(2);
-    expect(elbowDs(built)[0]).toContain('L 159 300');
-    expect(elbowDs(built)[1]).toContain('L 219 480');
+    expect(elbowDs(built)[0]).toContain('L 156 300');
+    expect(elbowDs(built)[1]).toContain('L 216 480');
     expect(injectedButtonCount(built.replies)).toBe(0);
     dispose();
   });
@@ -457,7 +457,7 @@ describe('installCommentTree —— 树序 / 减线渲染 / 原生交互 / 动�
     await flush();
 
     // 1 号是唯一分叉父：cx=120, y0=140+2；末子 3 号头像中心=460+20=480（R4 BEND_OFFSET=0）。
-    expect(spineDs(built)).toEqual(['M 120 142 L 120 480']);
+    expect(spineDs(built)).toEqual(['M 120 142 L 120 291 M 129 300 Q 120 300 120 309 L 120 471']);
     // 反例守卫：旧 root spine 从主评论 -58 起、到 rpid4 的 651 止。
     expect(spineDs(built).some((d) => d.includes('-'))).toBe(false);
     expect(elbowDs(built)).toHaveLength(2); // 1→2、1→3；root→1/root→4 不画
@@ -474,7 +474,7 @@ describe('installCommentTree —— 树序 / 减线渲染 / 原生交互 / 动�
     const dispose = installCommentTree();
     await flush();
     for (const reply of built.replies) expect(reply.style.display).toBe('');
-    expect(spineDs(built)).toEqual(['M 120 142 L 120 480']);
+    expect(spineDs(built)).toEqual(['M 120 142 L 120 291 M 129 300 Q 120 300 120 309 L 120 471']);
     dispose();
   });
 
@@ -524,14 +524,14 @@ describe('installCommentTree —— 树序 / 减线渲染 / 原生交互 / 动�
     // R4：除 #expander + #expander-contents 外，每条 #body 也纳入 ResizeObserver，
     // 图片 / 表情导致单行高度变化时同样触发重测。
     expect(observe).toHaveBeenCalledTimes(6);
-    expect(spineDs(built)).toEqual(['M 120 142 L 120 480']);
+    expect(spineDs(built)).toEqual(['M 120 142 L 120 291 M 129 300 Q 120 300 120 309 L 120 471']);
 
     // rpid3 头像整体下移 60px → 末子中心轴 540。
     built.offsets.set(3, 60);
     window.dispatchEvent(new Event('resize'));
     await flush();
     expect(raf).toHaveBeenCalled();
-    expect(spineDs(built)).toEqual(['M 120 142 L 120 540']);
+    expect(spineDs(built)).toEqual(['M 120 142 L 120 291 M 129 300 Q 120 300 120 309 L 120 531']);
     // 相对坐标方案：滚动不改变几何，既不监听也不需要重画。
     expect(raf).toHaveBeenCalledTimes(1);
     dispose();
@@ -549,7 +549,7 @@ describe('installCommentTree —— 树序 / 减线渲染 / 原生交互 / 动�
     await flush();
     expect(injectedCount(built.replies)).toBe(3);
     expect(built.byId.get(3)?.style.order).toBe('2');
-    expect(spineDs(built)).toEqual(['M 120 142 L 120 480']);
+    expect(spineDs(built)).toEqual(['M 120 142 L 120 291 M 129 300 Q 120 300 120 309 L 120 471']);
     expect(injectedButtonCount(built.replies)).toBe(0);
     dispose();
   });
@@ -578,7 +578,7 @@ describe('installCommentTree —— 树序 / 减线渲染 / 原生交互 / 动�
     expect(built.byId.get(3)?.style.marginLeft).toBe('72px');
     expect(built.byId.get(3)?.style.order).toBe('2');
     expect(built.byId.get(4)?.style.order).toBe('3');
-    expect(spineDs(built)).toEqual(['M 180 322 L 180 660']);
+    expect(spineDs(built)).toEqual(['M 180 322 L 180 471 M 189 480 Q 180 480 180 489 L 180 651']);
     expect(elbowDs(built)).toHaveLength(3);
     dispose();
   });
@@ -742,12 +742,12 @@ describe('ADR 0051 —— 跨分页父节点上下文', () => {
     expect(built.byId.get(2)?.style.marginLeft).toBe('48px');
     expect(built.byId.get(3)?.style.marginLeft).toBe('48px');
     expect(elbowDs(built)).toHaveLength(2);
-    expect(elbowDs(built)[0]).toContain('L 159 300');
-    expect(elbowDs(built)[1]).toContain('L 219 480');
-    expect(spineDs(built)).toEqual(['M 120 142 L 120 480']);
+    expect(elbowDs(built)[0]).toContain('L 156 300');
+    expect(elbowDs(built)[1]).toContain('L 216 480');
+    expect(spineDs(built)).toEqual(['M 120 142 L 120 291 M 129 300 Q 120 300 120 309 L 120 471']);
     // 跨页父没有 DOM 锚点 → context 行保留，但不画到 PARENT 的线。
     expect(contextCards(built)).toHaveLength(1);
-    expect(elbowDs(built).some((d) => d.endsWith('L 99 120'))).toBe(false);
+    expect(elbowDs(built).some((d) => d.endsWith('L 96 120'))).toBe(false);
     dispose();
   });
 
@@ -780,7 +780,7 @@ describe('ADR 0051 —— 跨分页父节点上下文', () => {
     ).toBeNull();
     expect(contextCards(built)).toHaveLength(1);
     expect(elbowDs(built)).toHaveLength(1);
-    expect(elbowDs(built)[0]).toContain('L 99 320');
+    expect(elbowDs(built)[0]).toContain('L 96 320');
     // 真实 parentId 一字不改。
     expect((built.byId.get(CHILD) as unknown as { __data: { parent: number } }).__data.parent).toBe(
       PARENT,

@@ -128,11 +128,10 @@ R5 的布局锚点不变；R6 只修连接计划与 SVG 几何的同源性，不
 
 ---
 
-## 十四、R7 跨页补齐与拐弯线头（2026-12-19）
+## 十四、跨页补齐与 spine 圆角分段（2026-12-19）
 
 1. 只读 GET 只覆盖首屏（`ps=50` 常被服务端 clamp 到 20）。`observe.ts` 不再用 GET 链接表整体替换 DOM 身份，改为 `mergeReplyLinks()`：GET 优先、当前页 DOM `__data` 补齐未覆盖的回复；重复 `replyId` 只保留第一条。否则楼中楼第 3 页以后不进 `visibleRows`，既没有缩进 / order 也没有连线。
-2. `AVATAR_GAP` 由 4px 压到 1px：24px 头像下 4px 空隙会形成"半空小钩子"，视觉上像竖线拐弯处突出；1px 仍不穿过头像，圆角水平尾段仍 ≥3px。
-3. 肘线起点改用 `stroke-linecap="butt"`（spine / collinear 仍为 round）：分叉路径起点落在 spine 上，圆线帽会在交点多出半圆头；平接头保留 Q 圆角，不新增颜色或线宽。
-4. 线色 / 线宽 / spine x / 24/48/72 缩进 / `BEND_OFFSET=0` / `ELBOW_TAIL_MIN=3` 全部不变；不新增网络请求（GET 仍一次）、不新增 UI 控件。
+2. spine 不再以一条贯穿竖线穿过子分支圆角：按“真正画得出来”的肘线候选把竖线拆段，圆角区间 `[cy-r, cy+r]` 的上半段由肘线 Q 承担、下半段由 spine 回程 Q 接回同一竖轴；末分支的 spine 止于 `cy-r`，不再留下穿过曲线的竖线尾。相邻分支各让出半个间距避免回程 Q 碰到下一圆角，回程 Q 与肘线 Q 共用同一 clamp 半径和出弯点。
+3. 线色 / 线宽 / spine x / `AVATAR_GAP=4` / 24/48/72 缩进 / `BEND_OFFSET=0` / `ELBOW_TAIL_MIN=3` / 所有 path 的 `round` 线帽全部不变；不新增网络请求（GET 仍一次）、不新增 UI 控件、不改既有响应体改写授权。
 
-与前文冲突的“GET 结果整组替换 DOM 链 / 头像间距 4px / 所有 path round 线帽”以本节为准；反向验证（用 GET 链覆盖 DOM 身份、恢复 `AVATAR_GAP=4`、肘线恢复 round）必须变红。
+与前文冲突的“GET 结果整组替换 DOM 链 / spine 一条贯穿竖线穿过所有分支”以本节为准；反向验证（用 GET 链覆盖 DOM 身份、恢复直贯 spine、清空 bends）必须变红。

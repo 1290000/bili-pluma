@@ -45,7 +45,7 @@ describe('R3 常量单一源', () => {
     expect(VISUAL_INDENT_CAP).toBe(72);
     expect(BODY_GUTTER_PAD).toBe(8);
     expect(ELBOW_MIN_RUN).toBe(6);
-    expect(AVATAR_GAP).toBe(1);
+    expect(AVATAR_GAP).toBe(4);
     expect(SPINE_START_GAP).toBe(2);
     expect(BEND_OFFSET).toBe(0); // R4：落在子头像中心轴，不再是中心上方 9px
     expect(BEND_RADIUS).toBe(9);
