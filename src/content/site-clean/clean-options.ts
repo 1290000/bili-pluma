@@ -33,6 +33,8 @@ export const CLEAN_OPTION_KEYS = [
   'adEnabled',
   'adPreserveEventBanner',
   'adDebug',
+  /** 保留动态页推广卡（反向语义：默认删除，开启才保留；受 `adEnabled` 控制） */
+  'adPreserveDynamicPromo',
   /** 隐藏顶部大图推荐位（首页净化） */
   'homeHideSwipe',
 ] as const;
@@ -81,6 +83,11 @@ export const DEFAULT_CLEAN_OPTIONS: CleanOptions = {
    * 因为调试的目的是看到真实元素。见 `resolveAdRenderMode()`。
    */
   adDebug: false,
+  /**
+   * **保留**动态页推广卡（默认 `false` = 随「删除广告」一起隐藏）。
+   * 与 `adPreserveEventBanner` 同为反向语义子项：只有打开它，动态页广告才不被删除。
+   */
+  adPreserveDynamicPromo: false,
   /**
    * 隐藏首页顶部大图推荐位 —— **默认 `false`**。
    *
@@ -144,6 +151,11 @@ export const CLEAN_OPTION_META: readonly CleanOptionMeta[] = [
     key: 'adPreserveEventBanner',
     label: '保留活动横幅',
     hint: '',
+  },
+  {
+    key: 'adPreserveDynamicPromo',
+    label: '保留动态页推广卡',
+    hint: '开启后保留动态首页右侧栏推广卡；关闭且「删除广告」开启时一并隐藏',
   },
   {
     key: 'adDebug',

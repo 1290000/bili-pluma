@@ -81,6 +81,11 @@ function buildHistoryHideRules(): string {
 /** 页面容器：全宽 gutter + 内容最大 1440 居中；标题区 / 筛选栏 / 主内容同一条对齐线 */
 function buildHistoryLayoutRules(): string {
   return [
+    // 切换 tabs 时 B站 会短暂清空内容 → 滚动条消失 → 视口宽 +14px，顶栏/筛选胶囊跟着跳宽闪烁；
+    // 固定滚动条槽位，让宿主与胶囊宽度恒定（ADR 0067）
+    `${SCOPE} {`,
+    `  scrollbar-gutter: stable;`,
+    `}`,
     `${H} ${HISTORY_ROOT_SELECTOR.replace('main.', 'main.')} {`,
     `  background: transparent;`,
     `  padding-bottom: 56px;`,
@@ -234,6 +239,9 @@ function buildHistoryFilterBarRules(): string {
     `  height: auto;`,
     `  padding: 0 var(--pluma-home-gutter);`,
     `  background: transparent;`,
+    // B站 下滑后给全宽 .main-breadcrumbs 加 0 2px 4px 阴影，胶囊两侧（gutter 内）会露出
+    // 两小段「隐隐约约的横线」；外层阴影一律压掉，只留下面 .breadcrumbs 胶囊自己的发丝边
+    `  box-shadow: none !important;`,
     `}`,
     `${bar} {`,
     `  width: 100%;`,
@@ -245,7 +253,8 @@ function buildHistoryFilterBarRules(): string {
     `  background: var(--pluma-home-card-bg);`,
     `  -webkit-backdrop-filter: var(--pluma-home-glass-filter);`,
     `  backdrop-filter: var(--pluma-home-glass-filter);`,
-    `  box-shadow: var(--pluma-home-card-edge), var(--pluma-elevation-glow);`,
+    // 只留发丝边 + 轻阴影，去掉 16px 大扩散柔光（胶囊两端会露出淡淡弧线，像多余线条突出）
+    `  box-shadow: var(--pluma-home-card-edge);`,
     `}`,
     `${top} {`,
     `  display: flex;`,
@@ -611,8 +620,10 @@ function buildHistoryTimelineRules(): string {
     `  border-radius: 2px;`,
     `  background: var(--pluma-line-strong);`,
     `}`,
+    // B站 从筛选栏连到「今天」日期标签的渐变引导线（绝对定位，胶囊下方伸出 94px）→
+    // 美化后筛选栏已独立成玻璃胶囊，这条淡线显得像「隐隐约约的线条突出」，隐藏
     `${timeline} .timeline-start-track {`,
-    `  background-image: linear-gradient(0deg, var(--pluma-line-strong) 0%, transparent 100%);`,
+    `  display: none;`,
     `}`,
     `${item} .section-title {`,
     `  color: var(--pluma-home-card-title);`,

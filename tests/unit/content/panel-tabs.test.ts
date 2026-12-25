@@ -257,7 +257,7 @@ describe('画质 Tab', () => {
 });
 
 describe('净化 Tab', () => {
-  it('一级 Tab 只有广告三项（隐藏顶部大图归二级，不重复出现）', () => {
+  it('一级 Tab 广告四项（含「保留动态页推广卡」；隐藏顶部大图归二级，不重复出现）', () => {
     /**
      * ⚠️ 任务书写"四个开关"，但 `homeHideSwipe` 属于**首页净化**、与 9 个分类
      * 一起放在二级浮层。一级 Tab 再放一个就是**同一个开关出现在两处** ——
@@ -275,7 +275,12 @@ describe('净化 Tab', () => {
     const labels = [...box.querySelectorAll('.row .row-label')].map(
       (n) => n.firstElementChild?.textContent,
     );
-    expect(labels.slice(0, 3)).toEqual(['删除广告', '保留活动横幅', '调试模式']);
+    expect(labels.slice(0, 4)).toEqual([
+      '删除广告',
+      '保留活动横幅',
+      '保留动态页推广卡',
+      '调试模式',
+    ]);
     // 隐藏顶部大图**不该**在一级出现
     expect(labels).not.toContain('隐藏顶部大图推荐');
   });
@@ -292,7 +297,7 @@ describe('净化 Tab', () => {
       toggleOption: () => undefined,
       openSub: () => undefined,
     });
-    for (const label of ['删除广告', '保留活动横幅', '调试模式']) {
+    for (const label of ['删除广告', '保留活动横幅', '保留动态页推广卡', '调试模式']) {
       expect(checkboxFor(box, label)?.disabled, `${label} 应被禁用`).toBe(true);
     }
   });
@@ -305,6 +310,7 @@ describe('净化 Tab', () => {
     expect(checkboxFor(box, '删除广告')?.disabled).toBe(false);
     expect(checkboxFor(box, '保留活动横幅')?.disabled).toBe(true);
     expect(checkboxFor(box, '调试模式')?.disabled).toBe(true);
+    expect(checkboxFor(box, '保留动态页推广卡')?.disabled).toBe(true);
   });
 
   it('广告总开关打开后子项可点', () => {

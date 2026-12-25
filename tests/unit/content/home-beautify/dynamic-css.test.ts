@@ -418,4 +418,9 @@ describe('动态首页美化：柔光玻璃克制 / 动效 / 回退 / !important
       expect(allowed.has(line), `白名单外的 !important：${line}`).toBe(true);
     }
   });
+
+  it('ADR 0067：分类 tabs 用 border-box 与发布框 / 动态卡同宽，不向右突出 8px', () => {
+    const rules = buildRules({ motion: false });
+    expect(rules).toContain('.bili-dyn-list-tabs {\n  box-sizing: border-box;\n  width: 100%;');
+  });
 });

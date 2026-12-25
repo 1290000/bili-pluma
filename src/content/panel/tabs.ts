@@ -479,7 +479,18 @@ export function qualityTab(
  * 这条过滤是**按归组**而不是"少写一项"：`homeHideSwipe` 在二级页里有明确的家，
  * 见 `homeCleanPane`。
  */
-const AD_OPTION_KEYS = new Set<CleanOptionKey>(['adEnabled', 'adPreserveEventBanner', 'adDebug']);
+const AD_OPTION_KEYS = new Set<CleanOptionKey>([
+  'adEnabled',
+  'adPreserveEventBanner',
+  'adPreserveDynamicPromo',
+  'adDebug',
+]);
+/** 这三项是 `adEnabled` 的子项（总开关关着时置灰） */
+const AD_SUB_OPTION_KEYS = new Set<CleanOptionKey>([
+  'adPreserveEventBanner',
+  'adPreserveDynamicPromo',
+  'adDebug',
+]);
 
 export function cleanTab(
   prefs: CleanPreferences | null,
@@ -514,7 +525,7 @@ export function cleanTab(
      * 判据与设置页 `clean.tsx` 的 `isSubAdOption` 一致 —— 两处必须同语义，
      * 否则用户在面板里能点、在设置页里点不了（或反之），会以为其中一个坏了。
      */
-    const isSub = meta.key !== 'adEnabled';
+    const isSub = AD_SUB_OPTION_KEYS.has(meta.key);
     const dim = isSub && options?.adEnabled !== true;
 
     box.appendChild(

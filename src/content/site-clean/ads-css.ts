@@ -94,6 +94,21 @@ body.${BODY_CLASS.modeDebug} [data-pluma-ad="1"] {
 body.${BODY_CLASS.modeHide} [data-pluma-ad="1"] {
   display: none !important;
 }
+
+/*
+ * ── 动态页推广卡：随 adEnabled 总开关隐藏，受「保留动态页推广卡」反向控制 ──
+ * - adEnabled=true（mode-hide）且没开保留 → 隐藏（连外层 <section>，避免留下 8px 空白）；
+ * - adDebug=true（mode-debug）→ 不隐藏，遵循调试优先；
+ * - 动态页不跑广告扫描/观察器，只注入本样式 + 同步 body 类名（见 content-home.content.ts）。
+ */
+body.${BODY_CLASS.modeHide}:not(.${BODY_CLASS.preserveDynamicPromo}) .bili-dyn-ads,
+body.${BODY_CLASS.modeHide}:not(.${BODY_CLASS.preserveDynamicPromo}) aside.right > section:has(.bili-dyn-ads) {
+  display: none !important;
+}
+/* 保留开启时覆盖通用判据（.bili-dyn-home--member .bili-dyn-ads 仍会打 data-pluma-ad） */
+body.${BODY_CLASS.preserveDynamicPromo} .bili-dyn-ads {
+  display: block !important;
+}
 `;
 
 /**

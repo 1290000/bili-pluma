@@ -182,6 +182,7 @@ describe('★ 读—改—写：只改一个键，其余三个必须原样写回
         adEnabled: false,
         adPreserveEventBanner: true,
         adDebug: true,
+        adPreserveDynamicPromo: true,
         homeHideSwipe: true,
       },
       hideCategories: ['番剧'],
@@ -194,13 +195,20 @@ describe('★ 读—改—写：只改一个键，其余三个必须原样写回
 
     // 改的那一个变了
     expect(written.adEnabled).toBe(true);
-    // ★ 另外三个原样保留
+    // ★ 其余选项原样保留
     expect(written.adPreserveEventBanner).toBe(true);
     expect(written.adDebug).toBe(true);
+    expect(written.adPreserveDynamicPromo).toBe(true);
     expect(written.homeHideSwipe).toBe(true);
-    // 四个键一个都不能少
+    // 五个键一个都不能少
     expect(Object.keys(written).sort()).toEqual(
-      ['adDebug', 'adEnabled', 'adPreserveEventBanner', 'homeHideSwipe'].sort(),
+      [
+        'adDebug',
+        'adEnabled',
+        'adPreserveDynamicPromo',
+        'adPreserveEventBanner',
+        'homeHideSwipe',
+      ].sort(),
     );
   });
 

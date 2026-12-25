@@ -379,4 +379,19 @@ describe('历史记录页美化：柔光玻璃克制 / 动效 / 回退', () => {
     expect(rules).toContain('-webkit-backdrop-filter: none;');
     expect(rules).toContain('backdrop-filter: none;');
   });
+
+  it('ADR 0067：滚动条槽位稳定 + 隐藏时间线引导线 + 筛选胶囊去掉 16px 大扩散柔光', () => {
+    const rules = buildRules();
+    expect(rules).toContain('scrollbar-gutter: stable;');
+    expect(rules).toContain('.timeline-start-track {\n  display: none;\n}');
+    const bar = rules.slice(rules.indexOf('.main-breadcrumbs .breadcrumbs {'));
+    const firstBlock = bar.slice(0, bar.indexOf('}\n'));
+    expect(firstBlock).toContain('box-shadow: var(--pluma-home-card-edge);');
+    expect(firstBlock).not.toContain('var(--pluma-elevation-glow)');
+    // 外层全宽 .main-breadcrumbs 滚动时的阴影必须压掉（否则胶囊两端露出横线）
+    const crumbsBlock = rules.slice(rules.indexOf('.main-breadcrumbs {'));
+    expect(crumbsBlock.slice(0, crumbsBlock.indexOf('}\n'))).toContain(
+      'box-shadow: none !important;',
+    );
+  });
 });

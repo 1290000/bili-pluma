@@ -415,6 +415,8 @@ function buildDynamicTabsRules(): string {
   const tabs = `${DP} ${DYNAMIC_TABS_SELECTOR}`;
   return [
     `${tabs} {`,
+    `  box-sizing: border-box;`,
+    `  width: 100%;`,
     `  height: auto;`,
     `  padding: 4px;`,
     `  background: var(--pluma-home-card-bg);`,

@@ -103,6 +103,7 @@ function model(): PanelModel {
         adEnabled: false,
         adPreserveEventBanner: false,
         adDebug: false,
+        adPreserveDynamicPromo: false,
         homeHideSwipe: false,
       },
       hideCategories: [],

@@ -32,6 +32,7 @@ import {
   installAdObserver,
   markAdElements,
 } from '@/src/content/site-clean/ads';
+import { applyBodyClasses } from '@/src/content/site-clean/body-classes';
 import {
   normalizeCleanPreferences,
   type CleanPreferences,
@@ -263,11 +264,26 @@ export default defineContentScript({
       controller.apply(state);
       ctx.onInvalidated(() => controller.dispose());
 
+      // 动态页不跑整套广告扫描，但净化面板的「隐藏动态页广告」独立开关需要样式 + body 类名
+      if (kind === 'dynamic' || kind === 'dynamic-detail') {
+        ensureAdStyle();
+        applyBodyClasses(prefs.options, document.body);
+      }
+
       chrome.storage.onChanged.addListener((changes, area) => {
         if (area !== 'local') return;
         if (changes[HOME_BEAUTIFY_ENABLED_KEY] || changes[HOME_BEAUTIFY_SETTINGS_KEY]) {
           state = applyHomeBeautifyChange(state, changes);
           controller.apply(state);
+        }
+        if (
+          (kind === 'dynamic' || kind === 'dynamic-detail') &&
+          changes[CLEAN_OPTIONS_CHANGED_KEY]
+        ) {
+          applyBodyClasses(
+            normalizeCleanPreferences(changes[CLEAN_OPTIONS_CHANGED_KEY].newValue).options,
+            document.body,
+          );
         }
       });
       return;

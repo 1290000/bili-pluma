@@ -185,7 +185,8 @@ describe('★★★ 入口接线：闸门接上且早退', () => {
 
   it('★★ 整套净化各只有一处调用（没被复制到 pgc 分支里）', () => {
     const count = (needle: string): number => SOURCE.split(needle).length - 1;
-    expect(count('ensureAdStyle();')).toBe(1);
+    // 首屏 + 动态页分支（只注入样式，不跑扫描/观察器）；pgc 分支仍为 0
+    expect(count('ensureAdStyle();')).toBe(2);
     expect(count('applyAdClean(prefs.options, document);')).toBe(2); // 首屏 + onChanged
     expect(count('installAdObserver(document')).toBe(1);
   });

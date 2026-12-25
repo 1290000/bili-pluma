@@ -38,6 +38,8 @@ export const BODY_CLASS = {
   preserveEventBanner: 'pluma-clean-preserve-event-banner',
   /** 隐藏首页顶部大图（首页净化） */
   homeHideSwipe: 'pluma-clean-home-hide-swipe',
+  /** 保留动态页推广卡（反向语义：有该类 = 保留，没有且 mode-hide = 删除） */
+  preserveDynamicPromo: 'pluma-clean-preserve-dynamic-promo',
   /** 渲染模式：完全隐藏 */
   modeHide: 'pluma-clean-mode-hide',
   /** 渲染模式：调试（不隐藏 + 红框） */
@@ -75,6 +77,7 @@ export function applyBodyClasses(opts: CleanOptions, body: Element | null = docu
   const want: Array<[string, boolean]> = [
     [BODY_CLASS.preserveEventBanner, opts.adPreserveEventBanner],
     [BODY_CLASS.homeHideSwipe, opts.homeHideSwipe],
+    [BODY_CLASS.preserveDynamicPromo, opts.adPreserveDynamicPromo],
   ];
   /** 三个模式类都参与"是否变化"的比较，保证先清后挂 */
   for (const cls of Object.values(MODE_CLASSES)) {
