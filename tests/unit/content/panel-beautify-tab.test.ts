@@ -225,7 +225,7 @@ describe('★★ 渲染：5 个控件 + 固定顺序 + 当前值/单位（无材
     const master = rowFor(box, '美化');
     expect(inputOf(master).checked).toBe(true);
     expect(master.querySelector('.row-hint')?.textContent).toBe(
-      '在 B站首页、搜索结果页、视频播放页、个人空间、动态（首页 / 详情）、历史记录与直播播放页生效',
+      '在 B站首页、搜索结果页、视频播放页、个人空间、动态（首页 / 详情）、历史记录、直播播放页与消息中心生效',
     );
 
     const hover = rowFor(box, '悬浮效果');

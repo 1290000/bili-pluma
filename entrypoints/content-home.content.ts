@@ -98,7 +98,14 @@ async function readBeautifyZoom(): Promise<number> {
 
 /** 本页要做什么（类型由 `pgc-pay-tip-css.ts` 定义，与注入闸门共用一份；ADR 0058 增 search，ADR 0060 增 space，ADR 0062 增 dynamic，ADR 0063 增 dynamic-detail，ADR 0064 增 history，ADR 0065 增 live） */
 type PageKind =
-  PayTipPageKind | 'search' | 'space' | 'dynamic' | 'dynamic-detail' | 'history' | 'live';
+  | PayTipPageKind
+  | 'search'
+  | 'space'
+  | 'dynamic'
+  | 'dynamic-detail'
+  | 'history'
+  | 'live'
+  | 'message';
 
 /**
  * 判断当前页属于哪一类。
@@ -121,6 +128,8 @@ function detectPage(url: string): PageKind {
   if (u.hostname === 'search.bilibili.com') return 'search';
   // 个人空间页（space.bilibili.com 独立子域，ADR 0060）：只做美化，不做广告 / 首页净化
   if (u.hostname === 'space.bilibili.com') return 'space';
+  // 消息中心页（message.bilibili.com 独立子域，ADR 0070）：整站只做美化（哈希路由 #/whisper / #/reply / …）
+  if (u.hostname === 'message.bilibili.com') return 'message';
   // 直播播放页（live.bilibili.com 独立子域，ADR 0065）：只认「直播间」路径
   // （`/<数字房间号>` 与 `/blanc/<数字房间号>`）；直播首页 / 分区页 / 活动页 → 'other' 不动作
   if (u.hostname === 'live.bilibili.com') {
@@ -185,6 +194,7 @@ export default defineContentScript({
     '*://space.bilibili.com/*',
     '*://t.bilibili.com/*',
     '*://live.bilibili.com/*',
+    '*://message.bilibili.com/*',
   ],
 
   /**
@@ -249,7 +259,8 @@ export default defineContentScript({
       kind === 'dynamic' ||
       kind === 'dynamic-detail' ||
       kind === 'history' ||
-      kind === 'live'
+      kind === 'live' ||
+      kind === 'message'
     ) {
       const controller = createHomeBeautifyController({
         doc: document,

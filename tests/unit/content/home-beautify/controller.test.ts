@@ -1436,3 +1436,49 @@ describe('直播播放页（ADR 0065）：page:live', () => {
     controller.dispose();
   });
 });
+
+describe('消息中心页（ADR 0070）：page:message', () => {
+  function setupMessageDom() {
+    document.body.innerHTML = [
+      '<header id="message-pc-header"><div class="bili-header bili-header--mini"></div></header>',
+      '<div id="app">',
+      '<div class="message-bgc"></div><div class="message-bg"></div>',
+      '<div class="message-layout"><aside class="message-aside"></aside><main class="message-main"></main></div>',
+      '</div>',
+    ].join('');
+  }
+
+  it('detectBeautifyPage：message.bilibili.com 任意哈希路由 → message', () => {
+    const pageOf = (href: string): string =>
+      detectBeautifyPage({
+        location: {
+          hostname: 'message.bilibili.com',
+          pathname: '/',
+          href,
+        },
+      } as unknown as Document);
+    expect(pageOf('https://message.bilibili.com/#/whisper')).toBe('message');
+    expect(pageOf('https://message.bilibili.com/#/reply')).toBe('message');
+    expect(pageOf('https://message.bilibili.com/#/config')).toBe('message');
+  });
+
+  it('锚点齐全（#message-pc-header + .message-layout）→ 注入消息页 CSS + Shadow 顶栏，隐藏原 header', () => {
+    setupMessageDom();
+    const warn = vi.fn();
+    const controller = createHomeBeautifyController({
+      doc: document,
+      page: 'message',
+      tokensCss: TOKENS_CSS,
+      warn,
+    });
+    controller.apply(makeState());
+    expect(warn).not.toHaveBeenCalled();
+    expect(document.documentElement.getAttribute('data-pluma-home-beautify')).toBe('on');
+    expect(styleText()).toContain('#message-pc-header');
+    expect(styleText()).toContain('.message-layout');
+    expect(document.getElementById('pluma-home-topbar-host')).not.toBeNull();
+    controller.dispose();
+    expect(document.getElementById('pluma-home-topbar-host')).toBeNull();
+    expect(document.documentElement.hasAttribute('data-pluma-home-beautify')).toBe(false);
+  });
+});

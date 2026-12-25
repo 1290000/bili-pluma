@@ -507,3 +507,41 @@ export const LIVE_SIDE_BAR_SELECTOR = '.side-bar-cntr';
 export const LIVE_FOOTER_SELECTOR = '.link-footer';
 /** 注入的 Pluma 入口按钮（`.link-navbar .right-part` 首位；`live-entry.ts` 挂载） */
 export const LIVE_ENTRY_ID = 'pluma-live-entry';
+
+/* ── 消息中心页（message.bilibili.com，ADR 0070） ── */
+
+/** 原顶栏宿主（`header#message-pc-header`，内部仍是共享 `.bili-header` 组件） */
+export const MESSAGE_HEADER_HOST_SELECTOR = '#message-pc-header';
+/** 页面根（`.message-layout`：左侧导航 + 主区，CSR） */
+export const MESSAGE_ROOT_SELECTOR = '.message-layout';
+/** 原站背景层（`.message-bgc` 纯色底 / `.message-bg` 纹理层 → 隐藏，换我们的壁纸） */
+export const MESSAGE_BG_LAYER_SELECTOR = '.message-bgc, .message-bg';
+/** 布局壳 */
+export const MESSAGE_LAYOUT_SELECTOR = '.message-layout';
+export const MESSAGE_ASIDE_SELECTOR = '.message-aside';
+export const MESSAGE_SIDEBAR_SELECTOR = '.message-sidebar';
+export const MESSAGE_SIDEBAR_TITLE_SELECTOR = '.message-sidebar__title';
+export const MESSAGE_SIDEBAR_ITEM_SELECTOR = '.message-sidebar__item';
+export const MESSAGE_SIDEBAR_SETTINGS_SELECTOR = '.message-sidebar__settings';
+export const MESSAGE_MAIN_SELECTOR = '.message-main';
+/** 各子页共用的标题条（`.message-header`） */
+export const MESSAGE_HEADER_SELECTOR = '.message-header';
+export const MESSAGE_HEADER_TITLE_SELECTOR = '.message-header__title';
+/** 内容区通用壳 */
+export const MESSAGE_CONTENT_SELECTOR = '.message-content';
+export const MESSAGE_CONTENT_WRAPPER_SELECTOR = '.message-content__wrapper';
+export const MESSAGE_CONTENT_INNER_SELECTOR = '.message-content__inner';
+/** 卡片容器（`.message-section`） */
+export const MESSAGE_SECTION_SELECTOR = '.message-section';
+/** 私信页（`#/whisper`） */
+export const MESSAGE_WHISPER_SELECTOR = '.whisper';
+export const MESSAGE_IM_SELECTOR = '.im-container';
+/** 回复 / @ / 收到的赞（`#/reply` / `#/at` / `#/love`）：共用 `.interaction-item` */
+export const MESSAGE_INTERACTION_ITEM_SELECTOR = '.interaction-item';
+/** 系统通知（`#/system`） */
+export const MESSAGE_SYSTEM_SELECTOR = '.system';
+export const MESSAGE_NOTIFY_ITEM_SELECTOR = '.notify-item';
+/** 消息设置（`#/config`） */
+export const MESSAGE_CONFIG_SELECTOR = '.config';
+export const MESSAGE_CONFIG_SECTION_SELECTOR = '.config-section';
+export const MESSAGE_CONFIG_RADIO_SELECTOR = '.m-radio';

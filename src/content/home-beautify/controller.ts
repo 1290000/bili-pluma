@@ -37,6 +37,7 @@ import { buildDynamicDetailBeautifyCss } from './dynamic-detail-css';
 import { buildHistoryBeautifyCss } from './history-css';
 import { mountLiveEntry, type LiveEntryHandle } from './live-entry';
 import { buildLiveBeautifyCss } from './live-css';
+import { buildMessageBeautifyCss } from './message-css';
 import { mountResultbar, type ResultbarHandle } from './resultbar';
 import { buildSearchBeautifyCss } from './search-css';
 import { buildSpaceBeautifyCss } from './space-css';
@@ -52,6 +53,8 @@ import {
   HISTORY_ROOT_SELECTOR,
   LIVE_HEADER_SELECTOR,
   LIVE_ROOT_SELECTOR,
+  MESSAGE_HEADER_HOST_SELECTOR,
+  MESSAGE_ROOT_SELECTOR,
   ROOT_ATTR,
   SEARCH_INPUT_EL_SELECTOR,
   SEARCH_LAYOUT_SELECTOR,
@@ -66,7 +69,15 @@ import { FALLBACK_TOPBAR_DATA, readTopbarData, type TopbarData } from './topbar-
 
 /** 美化作用页类型（ADR 0058 / 0059 / 0060 / 0062 / 0063 / 0064 / 0065）：首页 / 搜索结果页 / 视频详情页 / 个人空间页 / 动态首页 / 动态详情页 / 历史记录页 / 直播播放页 */
 export type BeautifyPage =
-  'home' | 'search' | 'video' | 'space' | 'dynamic' | 'dynamic-detail' | 'history' | 'live';
+  | 'home'
+  | 'search'
+  | 'video'
+  | 'space'
+  | 'dynamic'
+  | 'dynamic-detail'
+  | 'history'
+  | 'live'
+  | 'message';
 
 /** 控制器入参 */
 export interface HomeBeautifyControllerOptions {
@@ -99,6 +110,8 @@ export function detectBeautifyPage(doc: Document): BeautifyPage {
     const host = doc.location?.hostname;
     if (host === 'search.bilibili.com') return 'search';
     if (host === 'space.bilibili.com') return 'space';
+    // 消息中心页（message.bilibili.com，ADR 0070）：哈希路由（#/whisper / #/reply / …），整站只做美化
+    if (host === 'message.bilibili.com') return 'message';
     const path = doc.location?.pathname ?? '';
     if (host === 't.bilibili.com') {
       return path === '' || path === '/' || path === '/index.html' ? 'dynamic' : 'dynamic-detail';
@@ -307,7 +320,9 @@ export function createHomeBeautifyController(
           ? HISTORY_HEADER_HOST_SELECTOR
           : page === 'live'
             ? LIVE_HEADER_SELECTOR
-            : HEADER_SELECTOR;
+            : page === 'message'
+              ? MESSAGE_HEADER_HOST_SELECTOR
+              : HEADER_SELECTOR;
     if (doc.querySelector(headerSelector) === null) missing.push(headerSelector);
     const pageRoot =
       page === 'search'
@@ -324,7 +339,9 @@ export function createHomeBeautifyController(
                   ? HISTORY_ROOT_SELECTOR
                   : page === 'live'
                     ? LIVE_ROOT_SELECTOR
-                    : FEED_ROOT_SELECTOR;
+                    : page === 'message'
+                      ? MESSAGE_ROOT_SELECTOR
+                      : FEED_ROOT_SELECTOR;
     if (doc.querySelector(pageRoot) === null) missing.push(pageRoot);
     return missing;
   }
@@ -338,6 +355,7 @@ export function createHomeBeautifyController(
     if (page === 'dynamic-detail') return buildDynamicDetailBeautifyCss(current, { tokensCss });
     if (page === 'history') return buildHistoryBeautifyCss(current, { tokensCss });
     if (page === 'live') return buildLiveBeautifyCss(current, { tokensCss });
+    if (page === 'message') return buildMessageBeautifyCss(current, { tokensCss });
     return buildHomeBeautifyCss(current, { tokensCss });
   }
 
@@ -557,7 +575,8 @@ export function createHomeBeautifyController(
           page === 'dynamic' ||
           page === 'dynamic-detail' ||
           page === 'history' ||
-          page === 'live') &&
+          page === 'live' ||
+          page === 'message') &&
         startAnchorWait()
       ) {
         return;

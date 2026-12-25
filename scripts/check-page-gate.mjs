@@ -220,14 +220,15 @@ const NON_PLAY_PAGE_ENTRIES = [
       '*://space.bilibili.com/*',
       '*://t.bilibili.com/*',
       '*://live.bilibili.com/*',
+      '*://message.bilibili.com/*',
     ],
     onlyMatch: false,
     why:
       '这个入口负责 www 站内（首页 + 视频页清广告，ADR 0031；首页 / 视频页美化，ADR 0052 / 0059）、' +
       '搜索结果页美化（ADR 0058）、个人空间页美化（ADR 0060）、动态首页 / 动态详情页美化（ADR 0062 / 0063）、' +
-      '历史记录页美化（ADR 0064）与直播播放页美化（ADR 0065：search / space / t / live 均为独立子域，' +
+      '历史记录页美化（ADR 0064）、直播播放页美化（ADR 0065）与消息中心页美化（ADR 0070：search / space / t / live / message 均为独立子域，' +
       '运行时只走美化分支，不跑广告 / 首页净化；直播页只认房间路径）。缺 www = 广告清理与首页 / 视频页 / 历史记录页美化整块失效；' +
-      '缺 search / space / t / live = 对应页美化静默不生效；多一项就是无谓扩大注入面',
+      '缺 search / space / t / live / message = 对应页美化静默不生效；多一项就是无谓扩大注入面',
   },
   /**
    * 页内侧栏面板入口（ADR 0033 决定二）。
@@ -252,14 +253,16 @@ const NON_PLAY_PAGE_ENTRIES = [
       '*://search.bilibili.com/*',
       '*://space.bilibili.com/*',
       '*://t.bilibili.com/*',
+      '*://message.bilibili.com/*',
     ],
     onlyMatch: false,
     why:
-      '面板要在首页 / 视频页 / 直播页 / 搜索页 / UP 主空间 / 动态首页都能唤起（ADR 0033 决定二、ADR 0048、ADR 0062），五个域缺一不可：' +
+      '面板要在首页 / 视频页 / 直播页 / 搜索页 / UP 主空间 / 动态首页 / 消息中心页都能唤起（ADR 0033 决定二、ADR 0048、ADR 0062、ADR 0070），六个域缺一不可：' +
       '缺 www → 首页和视频页没有面板；缺 live → 直播页没有面板；' +
       '缺 search → 搜索页（search.bilibili.com 独立子域）没有面板入口；' +
       '缺 space → UP 主主页 / 动态 / 投稿 / 合集（space.bilibili.com 独立子域）没有面板入口；' +
-      '缺 t → 动态首页（t.bilibili.com 独立子域）顶栏 Pluma 按钮点了没反应。' +
+      '缺 t → 动态首页（t.bilibili.com 独立子域）顶栏 Pluma 按钮点了没反应；' +
+      '缺 message → 消息中心页（message.bilibili.com 独立子域）顶栏 Pluma 按钮点了没反应。' +
       '五种情况都是**构建不报错、单测不覆盖**的静默失效 —— 只有这条断言会发现',
   },
   /**

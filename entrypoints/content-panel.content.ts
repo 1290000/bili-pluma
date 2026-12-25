@@ -218,6 +218,7 @@ export default defineContentScript({
     '*://search.bilibili.com/*',
     '*://space.bilibili.com/*',
     '*://t.bilibili.com/*',
+    '*://message.bilibili.com/*',
   ],
 
   /** 与 content-home 同帧启动，避免顶栏 Pluma 按钮滞后（见文件头 ADR 0068） */

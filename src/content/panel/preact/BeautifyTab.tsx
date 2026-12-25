@@ -143,7 +143,7 @@ export function BeautifyTab(props: BeautifyTabProps): JSX.Element {
       {/* ① 总开关（永远可点） */}
       <SwitchRow
         label="美化"
-        hint="在 B站首页、搜索结果页、视频播放页、个人空间、动态（首页 / 详情）、历史记录与直播播放页生效"
+        hint="在 B站首页、搜索结果页、视频播放页、个人空间、动态（首页 / 详情）、历史记录、直播播放页与消息中心生效"
         checked={enabled}
         onToggle={props.onToggleEnabled}
       />
