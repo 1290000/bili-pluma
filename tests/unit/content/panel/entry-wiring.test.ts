@@ -249,3 +249,31 @@ describe('★★ 直播页内联入口 → 隐藏面板胶囊（ADR 0065）', ()
     expect(ENTRY).toContain('attributeFilter: [PANEL_INLINE_ENTRY_ATTR]');
   });
 });
+
+describe('★★ 顶栏 Pluma 按钮与其余按钮同帧出现（ADR 0068）', () => {
+  it('入口 runAt 为 document_start，与 content-home 同步启动', () => {
+    expect(ENTRY).toContain("runAt: 'document_start'");
+  });
+
+  it('启动期 9 项存储读取并行（Promise.all），不串行 await', () => {
+    const marker = ENTRY.indexOf('挂载前把开关与全部缓存初值一次并行读完');
+    expect(marker, '找不到启动期并行读取注释').toBeGreaterThan(-1);
+    const start = ENTRY.indexOf('await Promise.all([', marker);
+    expect(start, '找不到启动期并行读取').toBeGreaterThan(-1);
+    const block = ENTRY.slice(start, start + 900);
+    for (const fn of [
+      'readPanelEntryEnabled()',
+      'ensureStreamingIdentityRead()',
+      'ensureFeedAccountRead()',
+      'ensureCommentIpRead()',
+      'ensureCommentTreeRead()',
+      'ensureAmbilightEnabledRead()',
+      'ensureAmbilightDiffusionRead()',
+      'ensureHomeBeautifyRead()',
+      'ensurePanelFloatPosRead()',
+    ]) {
+      expect(block, `并行批次缺少 ${fn}`).toContain(fn);
+    }
+    expect(block).toContain('paint();');
+  });
+});

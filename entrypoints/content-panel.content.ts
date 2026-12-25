@@ -33,11 +33,14 @@
  * 取流由 `content.ts` 负责。两者互不调用、各自独立失效 ——
  * 与 `content-home.content.ts` 的边界划分同一个原则（ADR 0031）。
  *
- * ## 为什么是 `document_idle`
+ * ## 为什么改为 `document_start`（ADR 0068）
  *
- * 面板不抢任何时序：它不参与页面首屏布局，也不需要在解析期插入。
- * `document_start` 只会让解析期多一次 DOM 操作，还会把
- * `document.body === null` 那条兜底路径真的走上（见 `panel/host.ts` 的注释）。
+ * 原先是 `document_idle`，但视频详情页资源重（播放器 / 推荐流），`window.load` 才触发 idle，
+ * 导致顶栏的 Pluma 按钮比其它按钮晚几百毫秒～数秒才出现（其它按钮由 `document_start` 的
+ * `content-home` 渲染，仅 `.pt-pluma` 等 `PANEL_READY_ATTR`，而该属性是本入口挂好后才写的）。
+ * 面板宿主挂在 `document.body ?? document.documentElement`（`host.ts` 已兜底），
+ * 全程只操作 Shadow DOM，不依赖 `body`、不参与首屏布局；提前到 `document_start` 后与
+ * `content-home` 同步启动，并把启动期的 9 次 storage 读并行成一次，Pluma 按钮与其它按钮同帧出现。
  */
 
 import { ensurePanelHost, removePanelHost } from '@/src/content/panel/host';
@@ -217,8 +220,8 @@ export default defineContentScript({
     '*://t.bilibili.com/*',
   ],
 
-  /** 不抢跑时序，见文件头 */
-  runAt: 'document_idle',
+  /** 与 content-home 同帧启动，避免顶栏 Pluma 按钮滞后（见文件头 ADR 0068） */
+  runAt: 'document_start',
 
   async main(ctx): Promise<void> {
     /** 用户是否允许显示悬浮入口（popup 唯一的开关，ADR 0033 决定三） */
@@ -1374,41 +1377,25 @@ export default defineContentScript({
       void loadOnce();
     };
 
-    enabled = await readPanelEntryEnabled();
     /**
-     * 先在挂载前把取流身份读好。
-     *
-     * 为什么必须 `await` 在这里而不是在 `ensurePanelHost` 的 build 回调里：
-     * 那个回调是**同步**的（要立刻返回 shadow root），而这是异步消息。
-     *
-     * 代价：面板首次挂载前多一次消息往返（`storage.local` 级，通常 <5ms）。
-     * 用"读失败也挂载"兜底：`readStreamingIdentity` 内部已 `catch` 成 `null`，
-     * 所以即使 background 没应答，面板也照常出现，只是不渲染胶囊 ——
-     * **不因为一个附属信息读不到就让整个面板不出现**。
+     * 挂载前把开关与全部缓存初值一次并行读完（ADR 0068）：
+     * 原先 9 次串行 `await` 是 9 个 storage IPC 往返，视频页重负载时顶栏 Pluma 按钮
+     * 因此比其它按钮晚出现。这些读彼此独立，用 `Promise.all` 收成一批。
+     * 读失败按各自兜底值处理，不阻断面板挂载。
      */
-    await ensureStreamingIdentityRead();
-    /**
-     * 推荐流开关的初值也要在挂载前读好 —— 与身份那次 read **并列**，不是嵌套。
-     *
-     * ⚠️ 两次读可以并行（`Promise.all`），但这里保持顺序 await 是刻意的：
-     * 两者独立、互不依赖，先写哪个都不影响正确性；
-     * 分成两行是为了让"这是两件不同的事"在代码形状上也看得见。
-     */
-    await ensureFeedAccountRead();
-    /**
-     * 评论 IP 属地开关的初值也要在挂载前读好 —— 与上面两次 read **并列、独立**。
-     * 读失败按 `false` 处理，不影响面板出现。
-     */
-    await ensureCommentIpRead();
-    /**
-     * 树状楼中楼开关的初值也要在挂载前读好 —— 与 IP 属地那次 read **并列、独立**。
-     * 读失败按 `false`，不影响面板出现。
-     */
-    await ensureCommentTreeRead();
-    await ensureAmbilightEnabledRead();
-    await ensureAmbilightDiffusionRead();
-    await ensureHomeBeautifyRead();
-    await ensurePanelFloatPosRead();
+    await Promise.all([
+      readPanelEntryEnabled().then((v) => {
+        enabled = v;
+      }),
+      ensureStreamingIdentityRead(),
+      ensureFeedAccountRead(),
+      ensureCommentIpRead(),
+      ensureCommentTreeRead(),
+      ensureAmbilightEnabledRead(),
+      ensureAmbilightDiffusionRead(),
+      ensureHomeBeautifyRead(),
+      ensurePanelFloatPosRead(),
+    ]);
     paint();
 
     /**

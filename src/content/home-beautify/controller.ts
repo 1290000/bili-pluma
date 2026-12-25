@@ -40,6 +40,7 @@ import { buildLiveBeautifyCss } from './live-css';
 import { mountResultbar, type ResultbarHandle } from './resultbar';
 import { buildSearchBeautifyCss } from './search-css';
 import { buildSpaceBeautifyCss } from './space-css';
+import { mountSpaceScroll, type SpaceScrollHandle } from './space-scroll';
 import { buildVideoBeautifyCss } from './video-css';
 import {
   CONTAINER_SELECTOR,
@@ -169,6 +170,7 @@ export function createHomeBeautifyController(
   let anchorObserver: MutationObserver | null = null;
   let anchorTimer: ReturnType<typeof setTimeout> | null = null;
   let liveEntry: LiveEntryHandle | null = null;
+  let spaceScroll: SpaceScrollHandle | null = null;
 
   function warnOnce(message: string): void {
     if (warned) return;
@@ -459,6 +461,10 @@ export function createHomeBeautifyController(
       liveEntry.dispose();
       liveEntry = null;
     }
+    if (spaceScroll) {
+      spaceScroll.dispose();
+      spaceScroll = null;
+    }
     if (topbar) {
       topbar.destroy();
       topbar = null;
@@ -523,6 +529,9 @@ export function createHomeBeautifyController(
       topbar.setState({ motion: settings.motion, hoverFx: settings.hoverFx });
     }
     ensureResultbar();
+    if (page === 'space' && !spaceScroll) {
+      spaceScroll = mountSpaceScroll(doc);
+    }
   }
 
   /**
