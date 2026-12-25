@@ -646,9 +646,9 @@ v2 不再改造原 `.bili-header__bar`（v1 胶囊化已删）：**隐藏原 `.b
 **B-lite T02 起整栏由 Preact + `@ui-kit` 渲染**（`src/content/home-beautify/topbar/` 13 文件）；shadow `<style>` = `scopeKitTokensForShadow(--mui)` + kit CSS 子集 + `TOPBAR_CSS`（全 `--mui-*`；T04 起不再注入 `--pluma-*`，页面级 style 由 controller 注入）。
 
 - **几何（v3.1）**：`.pt-nav` 宽 `100%`（删 v2 的 `max-width: 1120px`，与内容同宽 = 视口 − 2×gutter）、高 52 / 48（≤1023）/ 44（≤767，圆角 22 / 20）、圆角 24、top 12；柔光玻璃放在 `.pt-nav::before`（半透底 + `backdrop-filter` + 边/影；滚动期间不改材质），避免 `.pt-nav` 自身成为 backdrop root 导致弹层失焦；`.pt-shell` padding-inline 16 / 24（≥768）/ 32（≥1024）/ 40（≥1280）/ 48（≥1440）/ 64（≥1920）、<560 → 8；`#app` 顶部留白 76px；滚动不再出现频道栏 / 横幅。
-- **内容**：logo 改 Preview 同款（TV 描边 SVG 22×22 + `bilibili` 18/700，无「哔哩哔哩」）；**6 项导航（首页 / 分区 / 游戏中心 / 会员购 / 漫画 / 赛事）**——「直播」已从顶栏移除，只保留在分区弹窗快捷入口（ADR 0061）；搜索放大（40 高 / 14px / 160–420 宽 / 图标 18；**无「×」清除按钮**；输入联动**搜索联想面板**：同步隐藏原站 input（B站 自己的联想请求）→ 读 `.search-panel` → Shadow 内 MIUIX 玻璃下拉：联想词高亮 / 搜索历史 chips（清空 / 单删走原站动作）/ bilibili 热搜；↑↓/Enter/Esc/外点关闭；提交跳 `https://search.bilibili.com/all?keyword=`）；**Pluma 面板入口**（`.pt-pluma`，主色 sparkle + 11px「Pluma」，面板就绪才渲染，随 `data-pluma-panel-open` / `data-pluma-panel-update` 切激活态 / 新版本圆点）+ 五入口（大会员 / 消息 / 动态 / 收藏 / 历史）+ 创作中心（kit `Button variant="tonal"`）+ 投稿 + 头像（全部真实 `<a href>`，读原 DOM + 实测兜底表；**收藏 / 头像点击时读隐藏原站锚点实时 href**，避免登录态 uid 未回填时落到根地址）。
-- **分区浮层**（`aria-haspopup="dialog"` / `aria-expanded` / `aria-controls`，同一时刻仅一个弹层）：v3.1 两组 —— 分区组 21 可见 + 「更多」就地展开 18 隐藏（热门并入分区组第一项）、快捷入口组 6；删「默认」组与「全部」；全部真实 href；**锚定在「分区」按钮旁展开**（左缘对齐触发按钮，clamp 在 nav 内 8px；更多 / 账号更多右缘对齐）；Esc / 点外部关闭并把焦点还给触发按钮。
-- **hover 浮层（B-lite T02 + v3.1）**：10 个入口（游戏 / 漫画 / 赛事 / 大会员 / 消息 / 动态 / 收藏 / 历史 / 投稿 / 头像）带 `data-hover`，250ms 意图延迟后打开 `.pt-hoverpop`（玻璃壳，7 档 `[data-kind]` 宽度；`max-height: min(560px, 72vh)` + `overscroll-behavior: contain` 可上下滚动）；读不到原站 `.v-popover` 时静态兜底 `linkList` 并 warn 一次；**功能对齐原站**：历史 tabs（视频/直播/专栏）与收藏文件夹可点击切换（代理点击隐藏 vpop → 等内容标题签名变化 + `data-mod` 归属校验 + 连续稳定才刷新，防接口乱序导致「所选文件夹与视频不符」）；赛事「精彩预告」订阅按钮；头像「推荐服务 / 主题 / 退出登录」原站动作；动态头部（正在直播 / 查看更多）+ 直播 UP 条 + 历史动态分隔 + 右侧封面；收藏为**左收藏夹栏（152px，可滚动）+ 右视频列（96×54 封面 + 时长角标 + 两行标题 + 作者，可滚动）+ 底部全部收藏夹**；历史 / 动态封面统一 80×45。
+- **内容**：logo 改 Preview 同款（TV 描边 SVG 22×22 + `bilibili` 18/700，无「哔哩哔哩」）；**6 项导航（首页 / 分区 / 游戏中心 / 会员购 / 漫画 / 赛事）**——「直播」已从顶栏移除，只保留在分区弹窗快捷入口（ADR 0061）；搜索放大（40 高 / 14px / 160–420 宽 / 图标 18；**无「×」清除按钮**；输入联动**搜索联想面板**：同步隐藏原站 input（B站 自己的联想请求）→ 读 `.search-panel` → Shadow 内 MIUIX 玻璃下拉：联想词高亮 / 搜索历史 chips（清空 / 单删走原站动作）/ bilibili 热搜；↑↓/Enter/Esc/外点关闭；搜索面板 wheel 只滚弹窗不带动整页；提交先复用原站 `.nav-search-btn` 写入搜索历史，再跳 `https://search.bilibili.com/all?keyword=`）；**Pluma 面板入口**（`.pt-pluma`，主色 sparkle + 11px「Pluma」，面板就绪才渲染，随 `data-pluma-panel-open` / `data-pluma-panel-update` 切激活态 / 新版本圆点）+ 五入口（大会员 / 消息 / 动态 / 收藏 / 历史）+ 创作中心（kit `Button variant="tonal"`）+ 投稿 + 头像（全部真实 `<a href>`，读原 DOM + 实测兜底表；**收藏 / 头像点击时读隐藏原站锚点实时 href**，避免登录态 uid 未回填时落到根地址）。
+- **分区浮层**（`aria-haspopup="dialog"` / `aria-expanded` / `aria-controls`，同一时刻仅一个弹层）：v3.1 两组 —— 分区组 21 可见 + 「更多」就地展开 18 隐藏（热门并入分区组第一项）、快捷入口组 6；删「默认」组与「全部」；全部真实 href；**水平居中于触发按钮**（ADR 0066；左右放不下才 clamp 在视口内 8px，Pluma 按钮除外；zoom 物理/逻辑坐标归一，更多 / 账号更多同口径）；Esc / 点外部关闭并把焦点还给触发按钮。
+- **hover 浮层（B-lite T02 + v3.1）**：10 个入口（游戏 / 漫画 / 赛事 / 大会员 / 消息 / 动态 / 收藏 / 历史 / 投稿 / 头像）带 `data-hover`，250ms 意图延迟后打开 `.pt-hoverpop`（玻璃壳，7 档 `[data-kind]` 宽度；`max-height: min(620px, 78vh)` + `overscroll-behavior: contain` 可上下滚动）；读不到原站 `.v-popover` 时静态兜底 `linkList` 并 warn 一次；**功能对齐原站**：历史 tabs（视频/直播/专栏）与收藏文件夹可点击切换（代理点击隐藏 vpop → 等内容标题签名变化 + `data-mod` 归属校验 + 连续稳定才刷新，防接口乱序导致「所选文件夹与视频不符」）；赛事「精彩预告」订阅按钮；头像「推荐服务 / 主题 / 退出登录」原站动作；动态头部（正在直播 / 查看更多）+ 直播 UP 条 + 历史动态分隔 + 右侧封面；收藏为**左收藏夹栏（152px，可滚动）+ 右视频列（96×54 封面 + 时长角标 + 两行标题 + 作者，可滚动）+ 底部全部收藏夹**；历史 / 动态卡片放大（历史 480 宽 / 136×76 缩略图 / 14px 标题，动态 440 宽 / 112×63 封面 / 36px 头像 / 14px 标题）；动态浮层下滑距底 80px 内向原站 `#biliHeaderDynScrollCon` 派发 `scroll` 加载更多历史动态（实测 12 → 25）；头像统计等 5 项齐全且稳定 160ms 后再缓存（不把异步 0 缓存住）；浮层水平居中于触发按钮，仅左右放不下时 clamp 在视口内。
 - **右侧悬浮栏（v3.1）**：只保留 3 个 40×40 圆角 16 的**柔光玻璃**按钮 —— 稍后再看（`.watchlater-pip-button`，图标居中无文字）、刷新内容（`.flexible-roll-btn`，图标居中无文字）、回到顶部（`.to-top-btn`，图标 18 + 9px「顶部」）；隐藏 `.fixed-card`（广告卡）与 `.storage-box`（反馈 / 客服 / 更多）；`left:auto !important; right:16px; transform:none` 防 B站 inline left 溢出；显隐用 opacity / translateY / scale + visibility 延迟 150ms 过渡。
 - **滚动条（v3.1）**：弹层 / 搜索面板 / 收藏双栏 / 扩展面板 `.panel-content` 统一 Showcase 配方 —— 透明轨道 + 8px 圆角 thumb（`--mui-color-outline`，hover `--mui-color-text-tertiary`）。
 - **响应式**：容器查询按宿主宽（= 布局视口宽，只有 `:host` 声明 `container-type`）1319（gap 8 / 入口 40）/ 1115 / 955 / 780 / 671 / 560 / 464 / 420（「更多」/「账号更多」按 `resolveNavTier` 的 `NAV_VISIBLE` 列溢出项，溢出 0 不开空弹层）；窄档搜索折叠为图标内联展开。
@@ -873,6 +873,38 @@ SPA 换页时面板不重挂：面板开着跨 SPA 时数据可能停在旧页�
 - **TA的动态 / 主播卡 / 浮钮 / 页脚**：`.room-feed` 透明 + `.new-tabs` 48 高玻璃胶囊分段 tabs（隐藏粉色下划线）+ 复用 `buildDynamicFeedRules(FEED)` / `buildDynamicMoreCardsRules`；`.room-info-cntr` 玻璃卡 + 分段胶囊 tabs；`.side-bar-btn` 44×48 柔光玻璃浮钮（**真实 `backdrop-filter`**，文字 inline 品牌色 `!important` 压回）；`.link-footer` 透明 + 内容 1301 居中。
 - **柔光玻璃口径**：页面级 `backdrop-filter` 只给顶栏胶囊与侧栏浮钮 2 处；静态卡片 / 侧栏 / 弹幕 / 动态卡不铺 blur；B站 顶栏 hover 面板与搜索下拉在胶囊内改用实色页表面；回退显式关闭。
 - **限制**：深色未真机实测；直播站业务浮层（头像卡片 / 关注与电池下拉 / 礼物面板弹层 / 活动引导卡）保留 B站 组件样式；更窄窗口沿用 B站 响应式（1115 视口下导航自动收敛为 5 项 + 快捷项只留图标，搜索框 254 宽；1395 下 306 宽）；房间主题皮肤 / 品牌徽标 / 礼物栏活动入口保留品牌原图原色。
+
+### 5.2.8 顶栏弹窗居中锚定与交互修复（2026-12-25，[ADR 0066](./decisions/0066-topbar-popover-anchor-and-hover-fixes.md)）
+
+- **锚定口径**：`topbar/anchor.ts` 的 `computeAnchoredLeft` 统一 `.pt-hoverpop` 与 `.pt-popover`（分区 / 更多 / 账号更多），弹窗中心尽量对齐触发按钮中心、上下 `top: calc(100% + 8px)` 紧贴；仅左右放不下时 clamp 到视口 `[8, 视口宽 − 弹窗宽 − 8]`；按 `nav.offsetWidth / navRect.width` 归一站点 `zoom` 补偿的物理 / 逻辑坐标差；Pluma 按钮 / 扩展面板除外。
+- **交互修复**：历史 / 动态卡片放大；动态浮层下滑向原站 `#biliHeaderDynScrollCon` 派发 `scroll` 加载更多；搜索面板 `onWheel` 隔离滚轮；搜索提交经原站 `.nav-search-btn` 写历史；头像浮层等 5 项统计齐全并稳定 160ms 后缓存。
+
+### 5.2.9 历史 / 视频 / 动态页细节修复（2026-12-25，[ADR 0067](./decisions/0067-history-video-dynamic-polish-and-clean-option.md)）
+
+- **历史页**：`scrollbar-gutter: stable` 固定滚动条槽位（切 tabs 时顶栏 / 筛选胶囊宽度不跳变）；隐藏 `.timeline-start-track` 渐变引导线；筛选胶囊去 16px 大扩散柔光，外层全宽 `.main-breadcrumbs` 阴影一律 `none !important`（下滑后胶囊两侧不再露出淡横线）。
+- **视频页**：点赞 / 投币 / 收藏 / 分享四按钮统一 84px 宽、图标文字 6px 间距；分享 hover 时 B站「点击复制」文案与复制功能保留，胶囊 `overflow: hidden` + hover 时 `padding: 0 3px` 让文案完整落在固定胶囊内、不溢出不跳动；标签行下方横线留 12px 间距。
+- **动态页**：分类 tabs `box-sizing: border-box; width: 100%` 与发布框 / 动态卡同宽；净化面板新增「保留动态页推广卡」（`adPreserveDynamicPromo`，反向语义子项）——开启「删除广告」后默认隐藏 `.bili-dyn-ads` 及外层 section，仅开启保留时恢复，切换即时生效。
+
+### 5.2.10 Pluma 按钮时序、空间页回顶与弹窗边界（2026-12-25，[ADR 0068](./decisions/0068-pluma-entry-timing-space-scroll-and-popover-bounds.md)）
+
+- **顶栏 Pluma 按钮**：`content-panel` 与 `content-home` 同在 `document_start` 注入，启动期全部存储读取并行，按钮与其它顶栏按钮同帧出现；
+- **弹窗锚定**：`.pt-hoverpop` / `.pt-popover` 视口 clamp 上界取 `documentElement.clientWidth × scale`（不含滚动条），投稿 / 头像等右侧入口弹窗不越过窗口边缘；
+- **头像统计**：就绪阈值 `stats >= 5` + 350ms 稳定等待，浮层打开期间有界轮询隐藏原站 `.v-popover`，异步回填的关注 / 粉丝 / 动态实时同步；
+- **个人空间页**：SPA 切换 Tab（主页 / 动态 / 投稿 / 收藏…）与前进 / 后退时立即 `scrollTo(0, 0)`，消除旧滚动位置残留与切换闪烁。
+
+### 5.2.11 收藏弹窗卡片与视频页收藏夹对话框（2026-12-25，[ADR 0069](./decisions/0069-fav-popover-cards-and-video-fav-dialog.md)）
+
+- **首页收藏悬浮弹窗**：660 宽，收藏夹选项 40px / 14px，视频卡 128×72 封面 / 14px 标题 / 12px 作者，双栏滚动区最大高 420px；
+- **视频页「添加到收藏夹」**：Showcase 口径 420px / r32 柔光玻璃圆角卡（0.62 透度 + `blur(20px) saturate(1.6)` + 高光描边与柔光阴影，本页唯一瞬态 `backdrop-filter`，scrim 约 31%），60px 标题条 + 48px 收藏夹行 + 18px 令牌化复选框（勾选态强调蓝底白勾、hover 不重叠）+ 40px 全圆角胶囊「确定」；**只保留一个** MIUIX OS4 8px 圆角滑动指示器；新建收藏夹为 Outlined 胶囊（与列表间无分隔线，左右精确对齐勾选框与 `x/1000` 末尾）；`reduced-transparency` / 不支持 blur 回退为无模糊。
+
+### 5.2.12 消息中心页（2026-12-25，[ADR 0070](./decisions/0070-message-center-page-beautify.md)）
+
+- 作用域：`message.bilibili.com` 整站（`#/whisper`、`#/reply`、`#/at`、`#/love`、`#/system`、`#/config`）；隐藏 `#message-pc-header` / `.message-bgc` / `.message-bg`，复用 Shadow 顶栏与共享壁纸；锚点 `#message-pc-header` + `.message-layout`（CSR 有界等待）；
+- 布局：`min(1120px, 100vw - 48px)` 居中 + 20 gap + 176 sticky 导航卡；标题条 52px 玻璃卡（18/600）；
+- 私信页：会话列表卡 260px（52 列表头 + 68 会话行 + 40 圆头像）+ 聊天窗卡（52 标题 + 浅强调消息区 + 白底气泡 14/1.6 圆角 14 + 输入区工具钮 / 圆角编辑框 / 计数 / 强调胶囊发送钮），高度 `calc(100vh - 172px)`；
+- 回复 / @ / 赞：玻璃卡 + `.interaction-item` 行（16×20、hover 软强调、发丝分隔、48px 头像 / 多头像叠放、强调色 UP 名、112×63 封面、28px 回复 / 点赞胶囊）；
+- 系统通知：每条 `.notify-item` 独立玻璃卡；消息设置：每个 `.config-content` 独立卡 + 18px 令牌化单选（选中蓝底白点）+ 屏蔽词胶囊 + 空区块隐藏；
+- **柔光玻璃**：本页无任何页面级 `backdrop-filter`（静态 tint + 发丝边 + 柔光阴影），真玻璃只在 Shadow 顶栏；`reduced-transparency` / 不支持 blur 回退实色页表面。
 
 ### 5.3 「关于」Tab（2026-11-16，自动更新）
 

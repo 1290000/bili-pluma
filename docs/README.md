@@ -2,9 +2,7 @@
 
 > **Pluma**（`bili-pluma`）— B站助手 · 画质与净化 · 许可证：GPL-3.0-only + [附加条款](../ADDITIONAL-TERMS.md)
 >
-> ⚠️ 使用前请先读 [README](../README.md) 首屏的免责声明与合规提示
-> 🤖 **AI 代理 / 新接手者：先读 [AGENTS.md](../AGENTS.md)**，那是硬约束。
-> **本文件只是文档导航**——项目门面（免责声明、它做什么、怎么装）在根 [README.md](../README.md)。
+> ⚠️ 使用前请先读 [README](../README.md) 首屏的免责声明与合规提示；🤖 **AI 代理 / 新接手者：先读 [AGENTS.md](../AGENTS.md)**（硬约束）。**本文件只是文档导航**，项目门面在根 [README.md](../README.md)。
 >
 > 仓库里有 4 个 `README.md`，各是不同目录的首页（GitHub 浏览该目录时会自动渲染）：根 = 项目门面 · `docs/` = 本文件 · `poc/q2-dnr-concurrency/` = Q2 操作手册 · `.githooks/` = 钩子说明。**引用时请写"根 `README.md`"或 `docs/README.md`**，只写 `README.md` 会有歧义。
 
@@ -123,6 +121,11 @@
 | [0063](./decisions/0063-dynamic-detail-page-beautify.md) | **美化扩展到动态详情页**：`t.bilibili.com/<id>` 与 `www.bilibili.com/opus/<id>` 两套 DOM 共用一套视觉；复用动态首页 hide / 动态卡 / 链接卡 / 内嵌卡规则 + 视频页评论区 shadow 变量重映射（`buildCommentShadowVars`）；主列 720 / 760 居中 + 右侧悬浮操作栏（点赞 / 收藏 / 转发 / 评论）与「顶部」按钮柔光玻璃（页面级唯二 blur）；评论区 tabs 分段胶囊；opus 正文作者名压回标题色 / 话题 chip / 图片圆角 / 代码块 / 链接卡；赞与转发列表 + 关注软强调胶囊；锚点 `#app > .content, #app > .opus-detail`（CSR 有界等待） |
 | [0064](./decisions/0064-history-page-beautify.md) | **美化扩展到历史记录页**：`www.bilibili.com/history` 复用首页规格（令牌 / 壁纸 / `#app` 表面 / 共享构建器）与 Shadow 顶栏（`#biliMainHeader`）；锚点 `#biliMainHeader` + `main.history-record`（CSR 有界等待）；1440 居中 + gutter；页头图标软底方片 + 记录开关 + 视图切换；sticky 筛选玻璃胶囊（72px）+ 分段胶囊 tabs + 更多筛选 chips / 日期触发器 / 日期弹层（复用搜索页）；复用空间页视频卡规则（`buildSpaceVideoCardRules` 参数化）+ 直播角标白底深字 + 观看进度条 + 批量勾选框 + 删除钮；列表视图单列 920 玻璃行卡；时间线标签 / 轨道 / 圆点令牌化 + 固定标签避开胶囊；右侧 40×40 柔光玻璃浮钮；空态页脚复用搜索页玻璃页脚；页面级 blur 只给胶囊 / 浮钮 / 日期弹层 / 页脚图标弹层 |
 | [0065](./decisions/0065-live-page-beautify.md) | **美化扩展到直播播放页**：`live.bilibili.com/<房间号>` 与 `/blanc/<房间号>` 复用首页 / 空间 / 动态 / 历史页规格；**不替换 Shadow 顶栏**，就地改造 B站直播 `.link-navbar` 为 52px 柔光玻璃胶囊（logo / 小电视 / 导航居中对齐、搜索框去灰底灰边钉 100% pill、我要开播强调胶囊）+ 注入 `#pluma-live-entry` 圆钮并经 `data-pluma-panel-inline-entry` 隐藏面板胶囊；播放器卡 / 标题条（两版）/ 礼物栏 glass 底（稳定 ID + `!important` 压回 B站 皮肤白底）；右侧栏玻璃卡 + 房间观众条（旧版单胶囊 / 新版 `.new` tabs + 榜单）+ 弹幕消息令牌化（粉丝团气泡改软强调底 10 圆角，昵称 / 正文压回）；「TA的动态」复用 `buildDynamicFeedRules(root)`（参数化）+ `buildDynamicMoreCardsRules`；主播信息卡 / 44×48 玻璃浮钮 / 透明页脚；页面级 blur 只给顶栏胶囊与侧栏浮钮 2 处 |
+| [0066](./decisions/0066-topbar-popover-anchor-and-hover-fixes.md) | **顶栏弹窗居中锚定与首页美化真机交互修复**：`topbar/anchor.ts` 统一 `.pt-hoverpop` / `.pt-popover` 水平居中于触发按钮、左右放不下才 clamp，并做 `zoom` 物理→逻辑坐标归一（Pluma 按钮除外）；历史 / 动态浮层卡片放大（480 / 440 宽、136×76 / 112×63 封面、14px 标题）；动态浮层下滑向原站 `#biliHeaderDynScrollCon` 派发 `scroll` 加载更多（12 → 25）；搜索面板 wheel 隔离（不滚整页）；搜索提交走原站 `.nav-search-btn` 写历史；头像浮层就绪阈值 `stats >= 5` + 160ms 数值稳定等待，不缓存异步 0 |
+| [0067](./decisions/0067-history-video-dynamic-polish-and-clean-option.md) | **历史 / 视频 / 动态页细节修复与「保留动态页推广卡」**：历史页 `scrollbar-gutter: stable` 消除切 tabs 宽度跳动、隐藏 `.timeline-start-track` 引导线与胶囊大扩散柔光；视频页四工具栏按钮统一 84px / 6px 间距（分享 hover「点击复制」留在胶囊内不跳动）、标签横线留 12px；动态页 tabs `border-box` 对齐；净化面板新增 `adPreserveDynamicPromo` 反向子项（随「删除广告」默认删动态页推广卡，开启保留才留，即时生效） |
+| [0068](./decisions/0068-pluma-entry-timing-space-scroll-and-popover-bounds.md) | **Pluma 按钮同帧出现、空间页切 Tab 回顶与弹窗视口边界**：`content-panel` 改 `document_start` + 9 项存储并行读，消除视频页 Pluma 按钮滞后；`space-scroll.ts` 在空间页站内换页 / popstate 时即时回顶，消除切 Tab 闪烁与滚动残留；`anchor.ts` clamp 改用 `clientWidth`（不含滚动条）防右侧弹窗被裁；头像浮层 350ms 稳定等待 + 打开期间有界轮询隐藏 vpop，异步回填的关注数实时同步 |
+| [0069](./decisions/0069-fav-popover-cards-and-video-fav-dialog.md) | **收藏弹窗卡片放大与视频页收藏夹对话框重设计**：首页收藏浮层 660 宽，收藏夹选项 40px / 14px、视频卡 128×72 / 14px 标题；视频页「添加到收藏夹」按 MIUIX OS4 重做为 440px 柔光玻璃圆角卡（唯一瞬态 blur）+ 44px 行 + 令牌化复选框 + 胶囊确定钮 |
+| [0070](./decisions/0070-message-center-page-beautify.md) | **美化扩展到消息中心页**：`message.bilibili.com` 整站复用首页规格与 Shadow 顶栏；1120 居中弹性两栏 + 176 sticky 导航卡；私信页（会话列表卡 + 聊天窗卡，CSS Modules 属性前缀匹配）、回复 / @ / 赞交互行、系统通知独立卡、设置页令牌化单选与屏蔽词；本页零页面级 blur（静态 tint + 发丝边 + 柔光） |
 
 > ⚠️ **这张表必须与实际 `docs/decisions/` 对账** —— 2026-10-30 发现它漏了 0029/0030（新增 ADR 时忘了登记）。现在由 `check-adr-index` 自动断言，漏登记会红。
 
@@ -160,8 +163,7 @@ Release 说明的措辞与结构看 [guides/release-notes-template.md](./guides/
 
 ### 我要在真实登录态下验证画质 / 抓 playurl
 
-`poc/verify/` 那套是干净 profile，拿不到你的登录态。要用 `bsk`（browser-skill）：
-配置、三个坑、验证命令见 [guides/browser-skill-setup.md](./guides/browser-skill-setup.md)。
+`poc/verify/` 那套是干净 profile，拿不到你的登录态。要用 `bsk`（browser-skill）：配置、三个坑、验证命令见 [guides/browser-skill-setup.md](./guides/browser-skill-setup.md)。
 **这是本机环境快照，不是通用安装指南**；通用安装看官方 `AGENT_INSTALL.md`。
 
 ### 我在调 DNR 相关的问题
@@ -191,8 +193,7 @@ Release 说明的措辞与结构看 [guides/release-notes-template.md](./guides/
 
 ## 文档一致性约定
 
-**规则本身在 [AGENTS.md](../AGENTS.md) §6**（权威位置表、引用规则、长度纪律），本文不重复。
-这里只放**检查命令**——因为 `AGENTS.md` §6.3 指向本文，而**命令只能有一处定义**。
+**规则本身在 [AGENTS.md](../AGENTS.md) §6**（权威位置表、引用规则、长度纪律），本文不重复；这里只放**检查命令**——因为 `AGENTS.md` §6.3 指向本文，而**命令只能有一处定义**。
 
 ### 文档检查命令
 
@@ -211,8 +212,7 @@ Release 说明的措辞与结构看 [guides/release-notes-template.md](./guides/
 
 ## 本文件的失败史
 
-> 记在这里而不是散在正文，是因为它们是**这个文件为什么这么短**的理由。
-> **想往本文加一份"副本"之前，先看这两条。**
+> 记在这里而不是散在正文，是因为它们是**这个文件为什么这么短**的理由。**想往本文加一份"副本"之前，先看这两条。**
 
 1. **曾自己维护一份「权威位置」副本** —— 与 `AGENTS.md` §6.1 漂移（少了两行），2026-10-26 删除。
 2. **「已定事项」表抄错过状态** —— 写「Q4 ❌ 未做」，而 `03-open-questions.md` §0 记的是「Q4 ✅ 已实测」。
