@@ -1,0 +1,422 @@
+/**
+ * 视频详情页美化 CSS 生成单测（ADR 0059）。
+ *
+ * 覆盖：
+ * - 复用首页规格：作用域 tokens / 根变量 / 网格断点 / 壁纸 + `#app` 表面 / 卡片令牌；
+ * - 页面布局：原 header 隐藏 + `#mirror-vdcon` 全宽 gutter + 左栏弹性 / 右栏 350 + 播放器外壳 16:9；
+ * - 组件重构：标题 / 元信息 / 工具栏胶囊 / 简介玻璃卡 + 标签 / 创作团队 / 单 UP 信息卡 /
+ *   视频选集（含分 P）/ 弹幕列表 / 接下来播放（推荐卡 / 自动连播开关 / 展开）/ 评论区变量重映射 /
+ *   右下角悬浮栏玻璃；
+ * - 柔光玻璃克制：页面级只有悬浮栏 3 个按钮带 `backdrop-filter`；静态表面 tint 无 blur；
+ * - 硬约束：无 hex / rgb / hsl 字面量、无 `url(`、无 `:host` / `:root`、不选择播放器内部
+ *   （`.bpx-player-*` / `video`）、`!important` 白名单、motion / hoverFx / 回退。
+ */
+
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { describe, expect, it } from 'vitest';
+
+import { scopeTokensCss } from '../../../../src/content/home-beautify/css';
+import { ROOT_ATTR } from '../../../../src/content/home-beautify/selectors';
+import { buildVideoBeautifyCss } from '../../../../src/content/home-beautify/video-css';
+import {
+  HOME_BEAUTIFY_DEFAULTS,
+  type HomeBeautifySettings,
+} from '../../../../src/shared/types/home-beautify';
+
+const TOKENS_CSS = readFileSync(join(process.cwd(), 'src/design/tokens.css'), 'utf8');
+const SCOPED_TOKENS = scopeTokensCss(TOKENS_CSS);
+const SCOPE = `html[${ROOT_ATTR}='on']`;
+
+function settings(overrides: Partial<HomeBeautifySettings> = {}): HomeBeautifySettings {
+  return { ...HOME_BEAUTIFY_DEFAULTS, ...overrides };
+}
+
+function build(overrides: Partial<HomeBeautifySettings> = {}): string {
+  return buildVideoBeautifyCss(settings(overrides), { tokensCss: TOKENS_CSS });
+}
+
+function rulesOf(css: string): string {
+  return css.slice(SCOPED_TOKENS.length);
+}
+
+function buildRules(overrides: Partial<HomeBeautifySettings> = {}): string {
+  return rulesOf(build(overrides));
+}
+
+function blockOf(rules: string, selector: string): string {
+  const start = rules.indexOf(`${selector} {`);
+  if (start === -1) return '';
+  const end = rules.indexOf('}', start);
+  return rules.slice(start, end === -1 ? undefined : end);
+}
+
+describe('视频页美化：作用域 / 结构', () => {
+  it('以作用域 tokens 开头；全部规则挂在根属性下；无 hex / rgb / hsl / url( / :root / :host', () => {
+    const css = build();
+    const rules = buildRules();
+    expect(css.startsWith(SCOPED_TOKENS)).toBe(true);
+    expect(rules).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    expect(rules).not.toMatch(/\brgba?\s*\(/);
+    expect(rules).not.toMatch(/\bhsla?\s*\(/);
+    expect(css).not.toContain('url(');
+    expect(css).not.toContain(':host');
+    expect(css).not.toContain(':root');
+    const unscoped = rules
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => /^[.#]/.test(line));
+    expect(unscoped).toEqual([]);
+  });
+
+  it('隐藏原 mini header；#app 顶部 76 + 壁纸复用首页；body 底色清透明（压过 inline）', () => {
+    const rules = buildRules();
+    const hide = blockOf(rules, `${SCOPE} #biliMainHeader,\n${SCOPE} .bili-header`);
+    expect(hide).toContain('display: none !important;');
+    expect(rules).toContain(`${SCOPE} #app {\n  padding-top: 76px;`);
+    expect(rules).toContain('background-image: var(--pluma-home-wallpaper-gradient);');
+    expect(rules).toContain('background-color: transparent !important;');
+  });
+
+  it('布局：全宽 gutter + 左栏弹性 + 右栏 350 + 播放器外壳 16:9（不碰播放器内部）', () => {
+    const rules = buildRules();
+    const page = `${SCOPE} #mirror-vdcon`;
+    const root = blockOf(rules, page);
+    expect(root).toContain('width: 100%;');
+    expect(root).toContain('max-width: none;');
+    expect(root).toContain('padding: 0 var(--pluma-home-gutter);');
+    expect(root).toContain('gap: 24px;');
+    const left = blockOf(rules, `${page} .left-container`);
+    expect(left).toContain('flex: 1 1 auto;');
+    expect(left).toContain('width: auto;');
+    expect(left).toContain('min-width: 0;');
+    const right = blockOf(rules, `${page} .right-container`);
+    expect(right).toContain('flex: 0 0 350px;');
+    expect(right).toContain('margin-left: 0;');
+    const wrap = blockOf(rules, `${page} #playerWrap`);
+    expect(wrap).toContain('aspect-ratio: 16 / 9;');
+    expect(wrap).toContain('border-radius: var(--pluma-home-card-radius);');
+    expect(wrap).toContain('overflow: hidden;');
+    expect(wrap).toContain('box-shadow: var(--pluma-home-card-edge), var(--pluma-elevation-glow);');
+    const player = blockOf(rules, `${page} #bilibili-player`);
+    expect(player).toContain('width: 100%;');
+    expect(player).toContain('height: 100%;');
+    // 不选择播放器内部节点（.bpx-player-* / video）
+    expect(rules).not.toContain('.bpx-player-');
+    expect(rules).not.toMatch(/(^|\s)video(\s|,|\{)/);
+  });
+});
+
+describe('视频页美化：组件（MIUIX OS4）', () => {
+  it('标题 / 元信息：22/600 标题 + meta 色元信息行 + 16px 图标', () => {
+    const rules = buildRules();
+    const title = blockOf(
+      rules,
+      `${SCOPE} #mirror-vdcon .left-container .video-info-title h1.video-title`,
+    );
+    expect(title).toContain('color: var(--pluma-home-card-title);');
+    expect(title).toContain('font-size: 22px;');
+    expect(title).toContain('font-weight: 600;');
+    const meta = blockOf(
+      rules,
+      `${SCOPE} #mirror-vdcon .left-container .video-info-meta .video-info-detail-list`,
+    );
+    expect(meta).toContain('display: flex;');
+    expect(meta).toContain('flex-wrap: wrap;');
+    expect(meta).toContain('gap: 6px 16px;');
+    expect(meta).toContain('color: var(--pluma-home-card-meta);');
+    expect(
+      blockOf(rules, `${SCOPE} #mirror-vdcon .left-container .video-info-meta .item svg`),
+    ).toContain('width: 16px;');
+  });
+
+  it('工具栏：玻璃胶囊 chip（左主操作 + 右次操作）+ hover / on 软强调 + 更多下拉玻璃', () => {
+    const rules = buildRules();
+    const item = `${SCOPE} #mirror-vdcon :is(.video-toolbar-left-item, .video-toolbar-right > .video-toolbar-right-item)`;
+    const chip = blockOf(rules, item);
+    expect(chip).toContain('height: 36px;');
+    expect(chip).toContain('border-radius: var(--pluma-radius-pill);');
+    expect(chip).toContain('background: var(--pluma-home-card-bg);');
+    expect(chip).toContain('box-shadow: var(--pluma-home-card-edge);');
+    const hover = blockOf(rules, `${item}:hover,\n${item}.on`);
+    expect(hover).toContain('background: var(--pluma-home-accent-soft);');
+    expect(hover).toContain('color: var(--pluma-home-accent-soft-text);');
+    expect(blockOf(rules, `${item} .video-toolbar-item-icon`)).toContain('width: 20px;');
+    const pop = blockOf(rules, `${SCOPE} .video-tool-more-popover`);
+    expect(pop).toContain('border-radius: var(--pluma-radius-float);');
+    expect(pop).toContain('background: var(--pluma-home-card-bg);');
+  });
+
+  it('简介玻璃卡 + @提及强调色 + 展开按钮；标签 chip（BGM 软强调）', () => {
+    const rules = buildRules();
+    const desc = blockOf(
+      rules,
+      `${SCOPE} #mirror-vdcon .left-container #v_desc.video-desc-container`,
+    );
+    expect(desc).toContain('padding: 14px 16px;');
+    expect(desc).toContain('border-radius: var(--pluma-home-card-radius);');
+    expect(desc).toContain('background: var(--pluma-home-card-bg);');
+    expect(desc).toContain('box-shadow: var(--pluma-home-card-edge), var(--pluma-elevation-glow);');
+    expect(
+      blockOf(
+        rules,
+        `${SCOPE} #mirror-vdcon .left-container #v_desc.video-desc-container .basic-desc-info a`,
+      ),
+    ).toContain('color: var(--pluma-home-accent-soft-text);');
+    expect(
+      blockOf(
+        rules,
+        `${SCOPE} #mirror-vdcon .left-container #v_desc.video-desc-container .toggle-btn`,
+      ),
+    ).toContain('color: var(--pluma-home-accent-soft-text);');
+    const tag = blockOf(rules, `${SCOPE} #mirror-vdcon .left-container .tag-panel .tag-link`);
+    expect(tag).toContain('height: 28px;');
+    expect(tag).toContain('border-radius: var(--pluma-radius-pill);');
+    expect(tag).toContain('background: var(--pluma-home-card-bg);');
+    expect(
+      blockOf(rules, `${SCOPE} #mirror-vdcon .left-container .video-tag-container .bgm-link`),
+    ).toContain('background: var(--pluma-home-accent-soft);');
+  });
+
+  it('创作团队：玻璃卡 + 4 列成员卡 + 名字压回标题色（inline 粉色 !important）+ 防溢出 + 折叠箭头不贴右', () => {
+    const rules = buildRules();
+    const up = `${SCOPE} #mirror-vdcon .right-container .up-panel-container`;
+    const card = blockOf(rules, `${up} .members-info-container`);
+    expect(card).toContain('border-radius: var(--pluma-home-card-radius);');
+    expect(card).toContain('background: var(--pluma-home-card-bg);');
+    const header = blockOf(rules, `${up} .membersinfo-normal .header`);
+    expect(header).toContain('background: transparent;');
+    expect(header).toContain('font-weight: 600;');
+    const fold = blockOf(rules, `${up} .fold-btn`);
+    expect(fold).toContain('margin-left: 4px;');
+    expect(fold).not.toContain('margin-left: auto;');
+    const wrap = blockOf(rules, `${up} .membersinfo-upcard-wrap`);
+    expect(wrap).toContain('width: 25%;');
+    expect(wrap).toContain('min-width: 0;');
+    const name = blockOf(rules, `${up} .staff-name`);
+    expect(name).toContain('color: var(--pluma-home-card-title) !important;');
+    expect(name).toContain('text-overflow: ellipsis;');
+    expect(name).toContain('max-width: 100%;');
+  });
+
+  it('单 UP 信息卡：玻璃卡 + 名字 !important + 充电软强调 / 关注填充胶囊', () => {
+    const rules = buildRules();
+    const up = `${SCOPE} #mirror-vdcon .right-container .up-info-container`;
+    const card = blockOf(rules, up);
+    expect(card).toContain('padding: 12px;');
+    expect(card).toContain('background: var(--pluma-home-card-bg);');
+    expect(card).toContain('box-shadow: var(--pluma-home-card-edge), var(--pluma-elevation-glow);');
+    const name = blockOf(rules, `${up} .up-name`);
+    expect(name).toContain('color: var(--pluma-home-card-title) !important;');
+    expect(name).toContain('font-weight: 600;');
+    expect(blockOf(rules, `${up} .upinfo-btn-panel .new-charge-btn`)).toContain(
+      'background: var(--pluma-home-accent-soft);',
+    );
+    expect(blockOf(rules, `${up} .upinfo-btn-panel .follow-btn`)).toContain(
+      'background: var(--pluma-home-accent-fill-text);',
+    );
+    expect(blockOf(rules, `${up} .upinfo-btn-panel .follow-btn:not(.not-follow)`)).toContain(
+      'background: var(--pluma-home-accent-soft);',
+    );
+  });
+
+  it('视频选集：玻璃卡 + 订阅胶囊 + 条目 hover / active 软强调 + 分 P 按钮', () => {
+    const rules = buildRules();
+    const pod = `${SCOPE} #mirror-vdcon .right-container .video-pod`;
+    const card = blockOf(rules, pod);
+    expect(card).toContain('border-radius: var(--pluma-home-card-radius);');
+    expect(card).toContain('background: var(--pluma-home-card-bg);');
+    expect(
+      blockOf(rules, `${pod} .video-pod__header .header-bottom .right .subscribe-btn`),
+    ).toContain('background: var(--pluma-home-accent-soft);');
+    expect(blockOf(rules, `${pod} .simple-base-item:hover`)).toContain(
+      'background: var(--pluma-home-accent-soft);',
+    );
+    expect(blockOf(rules, `${pod} .simple-base-item.active .title`)).toContain(
+      'color: var(--pluma-home-accent-soft-text);',
+    );
+    expect(blockOf(rules, `${pod} .video-pod__list.multip.grid .page.active`)).toContain(
+      'background: var(--pluma-home-accent-fill-text);',
+    );
+  });
+
+  it('弹幕列表：玻璃卡 + 透明折叠头 / 列表体 + 行 hover 软强调；隐藏态不留空隙', () => {
+    const rules = buildRules();
+    const dm = `${SCOPE} #mirror-vdcon .right-container .danmaku-box`;
+    expect(rules).toContain(`${dm}:not(.overseas-hidden):not(.outslide-player) {`);
+    expect(rules).toContain(`${dm}:has(.danmaku-wrap.hidden) {`);
+    const wrap = blockOf(rules, `${dm} .danmaku-wrap`);
+    expect(wrap).toContain('background: var(--pluma-home-card-bg);');
+    expect(wrap).toContain('border-radius: var(--pluma-home-card-radius);');
+    expect(blockOf(rules, `${dm} .bui-collapse-header`)).toContain('background: transparent;');
+    expect(blockOf(rules, `${dm} .bui-collapse-body`)).toContain('background: transparent;');
+    expect(blockOf(rules, `${dm} .dm-info-row:hover`)).toContain(
+      'background: var(--pluma-home-accent-soft);',
+    );
+    expect(blockOf(rules, `${dm} .dm-info-dm`)).toContain('color: var(--pluma-home-card-title);');
+  });
+
+  it('接下来播放：标题 / 自动连播开关 / 推荐卡（固定两行标题 + 11px 时长 pill）/ 展开胶囊', () => {
+    const rules = buildRules();
+    const rec = `${SCOPE} #mirror-vdcon .right-container .recommend-list-v1`;
+    expect(blockOf(rules, `${rec} .rec-title .title-txt`)).toContain('font-weight: 600;');
+    const sw = blockOf(rules, `${rec} .continuous-btn .switch-btn`);
+    expect(sw).toContain('width: 34px;');
+    expect(sw).toContain('height: 20px;');
+    expect(blockOf(rules, `${rec} .continuous-btn .switch-btn.on`)).toContain(
+      'background: var(--pluma-home-accent-fill);',
+    );
+    expect(blockOf(rules, `${rec} .continuous-btn .switch-btn.on .switch-block`)).toContain(
+      'left: 16px;',
+    );
+    const cardSel = `${SCOPE} #mirror-vdcon .right-container .video-page-card-small:not([data-pluma-ad='1'])`;
+    const card = blockOf(rules, cardSel);
+    expect(card).toContain('padding: 6px;');
+    expect(card).toContain('border-radius: var(--pluma-home-card-radius);');
+    expect(card).toContain('background: var(--pluma-home-card-bg);');
+    expect(card).toContain('backdrop-filter: none;');
+    const thumb = blockOf(rules, `${cardSel} .pic-box`);
+    expect(thumb).toContain('width: 141px;');
+    expect(thumb).toContain('height: 80px;');
+    expect(thumb).toContain('border-radius: var(--pluma-home-cover-radius);');
+    const title = blockOf(rules, `${cardSel} .info .title`);
+    expect(title).toContain('height: 2.7em;');
+    expect(title).toContain('font-size: 14px;');
+    expect(title).toContain('-webkit-line-clamp: 2;');
+    const duration = blockOf(rules, `${cardSel} .duration`);
+    expect(duration).toContain('height: 18px;');
+    expect(duration).toContain('border-radius: var(--pluma-radius-pill);');
+    expect(duration).toContain('background: var(--pluma-home-badge-bg);');
+    expect(blockOf(rules, `${rec} .rec-footer`)).toContain(
+      'color: var(--pluma-home-accent-soft-text);',
+    );
+  });
+
+  it('右下角悬浮栏：40×40 玻璃按钮（页面级唯一 blur）+ hover / on 软强调 + 图标 16', () => {
+    const rules = buildRules();
+    const nav = `${SCOPE} #mirror-vdcon .fixed-sidenav-storage`;
+    const root = blockOf(rules, nav);
+    expect(root).toContain('right: 16px;');
+    expect(root).toContain('bottom: 24px;');
+    expect(root).toContain('gap: 8px;');
+    const item = blockOf(rules, `${SCOPE} #mirror-vdcon .fixed-sidenav-storage-item`);
+    expect(item).toContain('width: 40px;');
+    expect(item).toContain('height: 40px;');
+    expect(item).toContain('border-radius: var(--pluma-radius-float);');
+    expect(item).toContain('background: var(--pluma-home-card-bg);');
+    expect(item).toContain('-webkit-backdrop-filter: var(--pluma-home-glass-filter);');
+    expect(item).toContain('backdrop-filter: var(--pluma-home-glass-filter);');
+    expect(
+      blockOf(
+        rules,
+        `${SCOPE} #mirror-vdcon .fixed-sidenav-storage-item:hover,\n${SCOPE} #mirror-vdcon .fixed-sidenav-storage-item.on`,
+      ),
+    ).toContain('background: var(--pluma-home-accent-soft);');
+    expect(
+      blockOf(
+        rules,
+        `${SCOPE} #mirror-vdcon .fixed-sidenav-storage-item .fixed-sidenav-storage-item-icon`,
+      ),
+    ).toContain('width: 16px;');
+  });
+
+  it('评论区：玻璃卡 + 重映射 shadow 组件消费的 CSS 变量（文本 / 强调 / 分隔线 / 圆角 / 字号）', () => {
+    const rules = buildRules();
+    const comments = blockOf(rules, `${SCOPE} #commentapp`);
+    expect(comments).toContain('padding: 16px 20px 4px;');
+    expect(comments).toContain('border-radius: var(--pluma-home-card-radius);');
+    expect(comments).toContain('background: var(--pluma-home-card-bg);');
+    expect(comments).toContain('--text1: var(--pluma-home-card-title);');
+    expect(comments).toContain('--text2: var(--pluma-home-card-meta);');
+    expect(comments).toContain('--brand_blue: var(--pluma-home-accent-fill-text);');
+    expect(comments).toContain('--brand_blue_rgb: var(--pluma-home-accent-fill-rgb);');
+    expect(comments).toContain('--brand_blue_thin: var(--pluma-home-accent-soft);');
+    expect(comments).toContain('--brand_pink: var(--pluma-home-accent-soft-text);');
+    expect(comments).toContain('--brand_pink_thin: var(--pluma-home-accent-soft);');
+    expect(comments).toContain('--graph_bg_thick: var(--pluma-line);');
+    expect(comments).toContain('--line_regular: var(--pluma-line);');
+    expect(comments).toContain('--bili-comments-font-size-title: 18px;');
+    expect(comments).toContain('--bili-comments-font-size-content: 15px;');
+    expect(comments).toContain('--bili-comment-picutres-border-radius: 12px;');
+  });
+
+  it('柔光玻璃克制：页面级 backdrop-filter 只有悬浮栏（2 条：webkit + 标准）；其余表面无 blur', () => {
+    const rules = buildRules();
+    const blur = rules
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith('backdrop-filter:') && line !== 'backdrop-filter: none;');
+    expect(blur).toEqual(['backdrop-filter: var(--pluma-home-glass-filter);']);
+    const webkit = rules
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(
+        (line) =>
+          line.startsWith('-webkit-backdrop-filter:') && line !== '-webkit-backdrop-filter: none;',
+      );
+    expect(webkit).toEqual(['-webkit-backdrop-filter: var(--pluma-home-glass-filter);']);
+  });
+});
+
+describe('视频页美化：动效 / hoverFx / 回退 / !important', () => {
+  it('hoverFx 开：推荐卡 hover 抬升 + 悬浮阴影；关：无 hover 块', () => {
+    const on = buildRules({ hoverFx: true });
+    const card = `${SCOPE} #mirror-vdcon .right-container .video-page-card-small:not([data-pluma-ad='1'])`;
+    const hover = blockOf(on, `${card}:hover,\n${card}:focus-within`);
+    expect(hover).toContain('transform: translateY(var(--pluma-home-hover-lift));');
+    expect(hover).toContain(
+      'box-shadow: var(--pluma-home-card-edge), var(--pluma-home-hover-shadow);',
+    );
+    const off = buildRules({ hoverFx: false });
+    expect(off).not.toContain('--pluma-home-hover-shadow');
+  });
+
+  it('motion 开 / 关：过渡选择器覆盖关键组件；关时多一条 transition-duration: 0s !important', () => {
+    const on = buildRules({ motion: true });
+    const off = buildRules({ motion: false });
+    const count = (s: string): number =>
+      s.split('\n').filter((line) => line.trim() === 'transition-duration: 0s !important;').length;
+    expect(count(on)).toBe(1); // 只有 prefers-reduced-motion 块
+    expect(count(off)).toBe(2); // + motion 关块
+    for (const needle of [
+      `${SCOPE} #mirror-vdcon .video-page-card-small:not([data-pluma-ad='1'])`,
+      `${SCOPE} #mirror-vdcon .video-toolbar-left-item`,
+      `${SCOPE} #mirror-vdcon .tag-panel .tag-link`,
+      `${SCOPE} #mirror-vdcon .continuous-btn .switch-btn`,
+      `${SCOPE} #mirror-vdcon .fixed-sidenav-storage-item`,
+    ]) {
+      expect(off).toContain(needle);
+    }
+    expect(on).toContain('@media (prefers-reduced-motion: reduce)');
+    expect(on).toContain('--pluma-home-motion-duration: 0s;');
+  });
+
+  it('回退：reduced-transparency / 不支持 backdrop-filter → 卡片实色 + 关闭悬浮栏 blur', () => {
+    const rules = buildRules();
+    expect(rules).toContain('@media (prefers-reduced-transparency: reduce)');
+    expect(rules).toContain(
+      '@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)))',
+    );
+    expect(rules).toContain('--pluma-home-card-bg: var(--pluma-home-page-surface);');
+    expect(rules).toContain(
+      `${SCOPE} #mirror-vdcon .fixed-sidenav-storage-item {\n    -webkit-backdrop-filter: none;`,
+    );
+  });
+
+  it('!important 白名单：隐藏 header / body 透明 / 成员与 UP 名颜色 / motion 归零', () => {
+    const allowed = new Set([
+      'display: none !important;',
+      'background-color: transparent !important;',
+      'color: var(--pluma-home-card-title) !important;',
+      'color: var(--pluma-home-accent-soft-text) !important;',
+      'transition-duration: 0s !important;',
+    ]);
+    for (const line of buildRules({ motion: false })
+      .split('\n')
+      .filter((l) => l.includes('!important'))
+      .map((l) => l.trim())) {
+      expect(allowed.has(line), `白名单外的 !important：${line}`).toBe(true);
+    }
+  });
+});
