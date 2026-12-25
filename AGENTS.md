@@ -156,8 +156,9 @@ ADR 记录"为什么当时这么定"，不是让你重新讨论。
 
 ### 5.3 页内注入
 
-**必须用 Shadow DOM**（`mode: 'closed'`）隔离，否则和页面样式互相污染；**不用 Preact**，纯 DOM 即可；
-`tokens.css` 必须能注入 shadow root——**CSS 变量不穿透 shadow 边界**。
+**必须用 Shadow DOM**（`mode: 'closed'`）隔离。**页内注入 UI 一律 `@ui-kit`（Preact）+ closed Shadow**，业务 / 取流 / 播放器仍纯 DOM 不动；
+`@ui-kit` 是叶子层：只 import `preact` 与自身，不得 import `@core/@shared/@platform/@content`，业务层也不得反向 import 它（[ADR 0056](./docs/decisions/0056-ui-kit-and-preact-in-page-ui.md)）；
+样式只进 shadow；用到的 `--pluma-*` / `--mui-*` 令牌必须注入 shadow root——**CSS 变量不穿透 shadow 边界**（顶栏 shadow 只用 `--mui-*`）。
 
 ### 5.4 DNR 相关
 

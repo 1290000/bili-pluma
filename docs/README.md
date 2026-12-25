@@ -1,7 +1,6 @@
 # 文档索引
 
-> **Pluma**（`bili-pluma`）— B站助手 · 画质与净化
-> 许可证：GPL-3.0-only + [附加条款](../ADDITIONAL-TERMS.md)
+> **Pluma**（`bili-pluma`）— B站助手 · 画质与净化 · 许可证：GPL-3.0-only + [附加条款](../ADDITIONAL-TERMS.md)
 >
 > ⚠️ 使用前请先读 [README](../README.md) 首屏的免责声明与合规提示
 > 🤖 **AI 代理 / 新接手者：先读 [AGENTS.md](../AGENTS.md)**，那是硬约束。
@@ -12,8 +11,7 @@
 ---
 ## 先读这三份（约 30 分钟，读完就能开工）
 
-> **不要从 01 开始按顺序读。** 四份主文档 + 30 个 ADR + 10 篇 guides 合计一万多行，
-> 通读一遍的成本远高于"先动手、按需查"。真实路径是：
+> **不要从 01 开始按顺序读。** 四份主文档 + 60+ 个 ADR + 10 篇 guides 合计一万多行，通读一遍的成本远高于"先动手、按需查"。真实路径是：
 
 | 顺序 | 文档 | 行数 | 读完你会知道 |
 | --- | --- | --- | --- |
@@ -111,6 +109,20 @@
 | [0049](./decisions/0049-comment-ip-location-from-component.md) | **评论 IP 属地显示（组件数据直读，只读注入）**：桌面网页不渲染属地，但评论组件实例的 `el.__data.reply_control.location` 就有（`"IP属地：四川"`）。新增一个 **MAIN world** 入口沿已知组件链**定向**观察 comment / reply，`updateComplete` 后把属地 `textContent` 插到 `#pubdate` 之后、`#like` 之前（内联样式跟 `#pubdate`）。**不拦网络、不改响应体、不碰 `main-world.js` / DNR / `PATCH_*`、不读 cookie**。`__data` 缺失 / 结构漂移 → 静默不插、**绝不显示「未知」**。开关（默认关）由 ISOLATED 镜像成 `documentElement[data-pluma-comment-ip]`（**非 postMessage**），MAIN 侧属性观察器据此增删。v1 只覆盖 video + bangumi + festival；整条链路独立、可整段回滚 |
 | [0050](./decisions/0050-threaded-comment-tree.md) | **评论区树状楼中楼**：线是树的边而非行的装饰 —— 真实 `(rpid,parent)` → 逻辑树 → DFS 可见行 → 每个真实父一条有起止的 spine + 每条父子边一个 elbow，按实测几何画进**单个 SVG 覆盖层**（`pointer-events:none`，插在 `#expander` 内、内容之前）。取消 2 层缩进封顶，改渐变 + 120px gutter cap（用户拍板）；折叠后按新可见集重算，`ResizeObserver` + `window.resize` 重测重画，滚动用容器内相对坐标不重画。授权一次**只读 GET** `x/v2/reply/reply` 拿完整层级：不拦网络、不读凭据、不改响应；失败静默降级为 DOM 浅层。不碰 `main-world.js` / DNR / `PATCH_PATHS`，可随开关整段回滚 |
 | [0051](./decisions/0051-cross-page-parent-context.md) | **跨分页评论的父节点上下文**：真实 `parentId` 与展示状态正交 —— 父在本页走原树 / 原线；父跨页但 GET 带回 member/content 时在 reply 自己的 open shadow 内、`#body` 之前挂轻量上下文卡片（头像 / `@用户名` / 摘要 / 「来自第 N 页」/ 查看原评论），父信息全无时只显示 `回复 @X` 或「未知回复对象」，**不伪造、不画线**。只读 GET 的 `ps` 从 20 提到 50（静默 clamp 才退回 20），「查看原评论」点 B站 原生分页后 `scrollIntoView` + 1.5s 高亮，失败给轻提示；按需取父页仅点击后发一次、缓存去重、fail-soft。主题判定只读，不碰 DNR / 凭据 / 响应体 |
+| [0052](./decisions/0052-home-beautify-integration.md) | **首页美化接入（6 项设置 + 顶栏悬浮胶囊）**：卡片圆角 / 背景透明度（顶部 banner 图模糊壁纸，只读 DOM 不发请求）/ 悬浮效果 / 动效 / 材质三档（glass 仅顶栏，卡片不模糊）；默认关、严格 `=== true`、独立 `<style>` + 根属性、关闭零残留；令牌只在 tokens.css，`scopeTokensCss` 重写 `:host,:root` 并删 `color-scheme`；顶栏胶囊仅 `min-width:1024px` + 双属性 gate + 结构三子项校验，`!important` 只用于胶囊几何 10 个属性；不改 DNR / cookie / 取流 / 净化 / 账号 |
+| [0053](./decisions/0053-panel-floating-control.md) | **面板入口改为 Pluma 悬浮控件（胶囊 ⇄ 悬浮面板）**：部分推翻 ADR 0033 决定一的「形态」（8px 贴边条 → 右上胶囊 + 336 宽 6 Tab 悬浮面板），保留 0033 决定二/三/四/五与 0048；点胶囊展开、×/ESC 收起、鼠标离开与点外部都不收起（删 pinned / insideClick）；host 改全视口 stage（z-index 原值），默认 dock `right:16,top:132`、`EDGE=8`、`clampPos`、header 拖拽；只持久化 `pluma:panel-float-pos`（不存 open）；Tab roving + ARIA |
+| [0054](./decisions/0054-home-preview-rebuild.md) | **首页美化 v2（严格对齐 Preview 的整栏替换）**：隐藏原 `.bili-header` / `.header-channel`，closed Shadow 顶栏（logo + 7 导航 + 分区浮层三组 + 搜索 + 五入口 + 创作中心 / 投稿 / 头像，全部真实链接）；Preview 壁纸两层 + `#app` color-mix（默认 bgAlpha 90）；材质只留 glass（删 solid / tint，旧 `cardMaterial` 忽略）；流体网格 + 玻璃卡片 + `.recommended-swipe` 唯一 blur；resultbar 计数 + 换一换转发 `.roll-btn`；`!important` 三类预算 |
+| [0055](./decisions/0055-home-beautify-v3.md) | **首页美化 v3**：logo 换 Preview 同款 TV SVG + `bilibili`；壁纸只留 gradient（删 texture，默认 bgAlpha 100）；分区浮层换 Preview 玻璃配方 + 删「默认」组（热门并入分区首位）；顶栏与内容同宽 + 搜索放大；5 列全宽网格 + gutter；floor 卡与普通卡统一 + badge 叠加；轮播方案 E（高度链 100% + 图片区 `calc(100% - 79px)` + cover）；hover 浮层延后到 ADR 0056 的 B-lite |
+| [0056](./decisions/0056-ui-kit-and-preact-in-page-ui.md) | **共享 UI kit（`src/ui-kit`）+ 页内 UI 迁 Preact + MIUIX 令牌桥**：13 个 Showcase 组件 + 4 个 lib 抽成叶子层（只 import preact 与自身），Showcase 反向 import `@ui-kit/*`；`--mui-*` 令牌唯一源拆到 `src/ui-kit/tokens.css`（`check-css-tokens` 双源）；`KitRootContext` 让 Portal / useDismiss / activeElement 适配 closed shadow；修订 AGENTS §5.3（页内注入 UI 用 `@ui-kit`）；面板本轮只令牌对齐 + 美化 Tab 试点（6 Tab 全量分期） |
+| [0057](./decisions/0057-home-beautify-v3-1-polish.md) | **首页美化 v3.1 打磨**：nav 玻璃移 `::before` 修复弹层 backdrop root（真柔光玻璃）；壁纸改 `body::before` 固定层 + 轮播去 blur 解决滚动卡顿；gutter 加大 + 顶栏宽预算收紧（头像不再错位）；弹层锚定触发按钮；搜索联想面板（原站 `.search-panel` 代理 + MIUIX 玻璃）；hover 功能对齐（历史 tabs / 收藏双栏 + 防乱序切换 / 赛事订阅 / 动态直播条 / 头像动作）；右侧栏只留三玻璃按钮（图标居中无文字、显隐过渡）；弹窗 / 面板 MIUIX 滚动条；去换一换 + 胶囊默认 dock 移至原换一换位置 `{32,74}`；标题固定两行 `height:2.7em` + 封面各层圆角对齐 + 分类徽标白底深字 |
+| [0058](./decisions/0058-search-page-beautify.md) | **美化扩展到搜索结果页**：复用首页规格（共享令牌 / 壁纸 / 网格 / 视频卡 / 顶栏 Preact）重构搜索页 tabs 胶囊、筛选 chips、视频卡网格、分页器、UP 主卡（综合 / 用户 Tab）、番剧影视 media-card、专栏 article-card、直播主播卡 / 直播间；面板「首页美化」改名「美化」；顶栏按站点缩放反向补偿跨页统一；修复头像懒加载占位 / 搜索联想串面板 / UP 主名裁切 / 封面溢出 / 更多筛选收起残留；视觉审查（只动搜索页）：页脚 / 媒体卡角标与会员角标 / 专栏 / 直播排序 / 更多筛选 / 日期弹层对齐 MIUIX，柔光玻璃只给浮层 |
+| [0059](./decisions/0059-video-page-beautify.md) | **美化扩展到视频详情页（播放页）**：复用首页规格（令牌 / 壁纸 / `#app` 表面 / 共享构建器）与 Shadow 顶栏；`#mirror-vdcon` 全宽 gutter（左栏弹性 + 右栏 350 + 24 gap）、`#playerWrap` 16:9 外壳（不碰 `.bpx-player-*` / `video`）；标题 22/600、工具栏玻璃胶囊、简介玻璃卡 + 标签 chip、创作团队 / 单 UP 卡（inline 粉色 `!important` 压回）、视频选集（含分 P）、弹幕列表、接下来播放（推荐卡复用首页卡片语言 + 自动连播 MIUIX 开关 + 展开胶囊）、评论区玻璃卡 + shadow 变量重映射（零 JS）、右下角悬浮栏玻璃；柔光玻璃页面级只给 3 个悬浮按钮；环境光 / 树状楼中楼 / IP 属地 / 播放零影响 |
+| [0060](./decisions/0060-space-page-beautify.md) | **美化扩展到个人空间页**：`space.bilibili.com/*` 复用首页规格（令牌 / 壁纸 / `#app` 表面 / 共享构建器）与 Shadow 顶栏；锚点 `#biliMainHeader` + `.space-main`（CSR 有界等待）；压回 `#app` inline `margin-top:-64px`、隐藏头部深色遮罩；英雄卡（banner 168 + 玻璃信息条 + 头像压边环）、sticky 导航玻璃胶囊（清 B站 全宽描边环）、右侧栏全部卡片玻璃化（含充电 / 直播间 / 游戏下载软强调按钮）、空间视频卡 / 追番卡 / 收藏夹卡 / 动态卡 / 侧栏筛选 / 收藏 / 合集 / 设置 / 分页器 / 悬浮顶部按钮；页面级柔光玻璃只给导航胶囊与悬浮按钮；跨 7 个 Tab 真机验证 |
+| [0061](./decisions/0061-topbar-panel-entry-and-roll-button.md) | **顶栏去「直播」+ 面板入口迁入顶栏 + 首页「换一换」回结果条右端**：顶栏导航只留首页 / 分区 / 游戏 / 会员购 / 漫画 / 赛事，直播只保留在分区弹窗（快捷入口兜底）；取消悬浮 Pluma 胶囊，`Entries` 新增 `.pt-pluma` 按钮，经 `document` 自定义事件 + `documentElement[data-pluma-panel-*]` 与 `content-panel` 桥接（就绪 / 开合 / 新版本 / 焦点）；顶栏不存在（直播页 / 关闭美化）保留胶囊兜底；首页 `resultbar` 右端新增文档流内「换一换」按钮（非 fixed 悬浮，与计数同基线、右缘对齐网格、上下 12px 间距），点击转发 `.roll-btn.click()` |
+| [0062](./decisions/0062-dynamic-page-beautify.md) | **美化扩展到动态首页**：`t.bilibili.com/` 复用首页规格（令牌 / 壁纸 / `#app` 表面 / 共享构建器）与 Shadow 顶栏；隐藏 mini 顶栏宿主与主题背景层 `.bgc` / `.bg`；锚点 `.bili-header` + `.bili-dyn-home--member`（CSR 有界等待）；三栏 264 / 弹性 / 318 最大 1440；左栏我的信息 + 正在直播、发布框（话题胶囊 / 工具条 / 发布强调胶囊）、UP 横条、分段胶囊 tabs、动态玻璃卡 + 话题 chip + opus / 图片 / 引用块 / 视频卡 / 番剧卡 / 链接卡 / 预约卡 + 发丝操作栏、右栏 banner / 广告 / 热搜、右下角 40×40 柔光玻璃「顶部」按钮；页面级柔光玻璃只给悬浮按钮；`content-panel` matches 加 `t.bilibili.com` 让顶栏 Pluma 按钮可用 |
+| [0063](./decisions/0063-dynamic-detail-page-beautify.md) | **美化扩展到动态详情页**：`t.bilibili.com/<id>` 与 `www.bilibili.com/opus/<id>` 两套 DOM 共用一套视觉；复用动态首页 hide / 动态卡 / 链接卡 / 内嵌卡规则 + 视频页评论区 shadow 变量重映射（`buildCommentShadowVars`）；主列 720 / 760 居中 + 右侧悬浮操作栏（点赞 / 收藏 / 转发 / 评论）与「顶部」按钮柔光玻璃（页面级唯二 blur）；评论区 tabs 分段胶囊；opus 正文作者名压回标题色 / 话题 chip / 图片圆角 / 代码块 / 链接卡；赞与转发列表 + 关注软强调胶囊；锚点 `#app > .content, #app > .opus-detail`（CSR 有界等待） |
+| [0064](./decisions/0064-history-page-beautify.md) | **美化扩展到历史记录页**：`www.bilibili.com/history` 复用首页规格（令牌 / 壁纸 / `#app` 表面 / 共享构建器）与 Shadow 顶栏（`#biliMainHeader`）；锚点 `#biliMainHeader` + `main.history-record`（CSR 有界等待）；1440 居中 + gutter；页头图标软底方片 + 记录开关 + 视图切换；sticky 筛选玻璃胶囊（72px）+ 分段胶囊 tabs + 更多筛选 chips / 日期触发器 / 日期弹层（复用搜索页）；复用空间页视频卡规则（`buildSpaceVideoCardRules` 参数化）+ 直播角标白底深字 + 观看进度条 + 批量勾选框 + 删除钮；列表视图单列 920 玻璃行卡；时间线标签 / 轨道 / 圆点令牌化 + 固定标签避开胶囊；右侧 40×40 柔光玻璃浮钮；空态页脚复用搜索页玻璃页脚；页面级 blur 只给胶囊 / 浮钮 / 日期弹层 / 页脚图标弹层 |
+| [0065](./decisions/0065-live-page-beautify.md) | **美化扩展到直播播放页**：`live.bilibili.com/<房间号>` 与 `/blanc/<房间号>` 复用首页 / 空间 / 动态 / 历史页规格；**不替换 Shadow 顶栏**，就地改造 B站直播 `.link-navbar` 为 52px 柔光玻璃胶囊（logo / 小电视 / 导航居中对齐、搜索框去灰底灰边钉 100% pill、我要开播强调胶囊）+ 注入 `#pluma-live-entry` 圆钮并经 `data-pluma-panel-inline-entry` 隐藏面板胶囊；播放器卡 / 标题条（两版）/ 礼物栏 glass 底（稳定 ID + `!important` 压回 B站 皮肤白底）；右侧栏玻璃卡 + 房间观众条（旧版单胶囊 / 新版 `.new` tabs + 榜单）+ 弹幕消息令牌化（粉丝团气泡改软强调底 10 圆角，昵称 / 正文压回）；「TA的动态」复用 `buildDynamicFeedRules(root)`（参数化）+ `buildDynamicMoreCardsRules`；主播信息卡 / 44×48 玻璃浮钮 / 透明页脚；页面级 blur 只给顶栏胶囊与侧栏浮钮 2 处 |
 
 > ⚠️ **这张表必须与实际 `docs/decisions/` 对账** —— 2026-10-30 发现它漏了 0029/0030（新增 ADR 时忘了登记）。现在由 `check-adr-index` 自动断言，漏登记会红。
 
@@ -122,15 +134,12 @@ ADR 里没有的，查 [03-open-questions.md](./03-open-questions.md) 末尾的"
 
 ### 我要改界面 / 视觉
 
-规则看 [02-ui-spec.md](./02-ui-spec.md) §6，值看 `src/design/tokens.css`（两处分工见方案 §9 R1）。
-2026-11 起有一份 UI 改版施工方案：[plans/2026-11-16-ui-redesign-plan.md](./plans/2026-11-16-ui-redesign-plan.md)（**草案，待拍板**，未动代码）。
+规则看 [02-ui-spec.md](./02-ui-spec.md) §6，值看 `src/design/tokens.css`（两处分工见方案 §9 R1）；2026-11 起有一份 UI 改版施工方案：[plans/2026-11-16-ui-redesign-plan.md](./plans/2026-11-16-ui-redesign-plan.md)（**草案，待拍板**，未动代码）。
 
 ### 我要发布一个版本
 
-读 [guides/releasing.md](./guides/releasing.md)（命名、zip 结构、发布步骤）
-与 [guides/versioning.md](./guides/versioning.md)（版本号怎么定）。
-Release 说明的措辞与结构看 [guides/release-notes-template.md](./guides/release-notes-template.md)。
-分发边界为什么这样划，看 [ADR 0018](./decisions/0018-ship-built-artifacts.md)。
+读 [guides/releasing.md](./guides/releasing.md)（命名、zip 结构、发布步骤）与 [guides/versioning.md](./guides/versioning.md)（版本号怎么定）。
+Release 说明的措辞与结构看 [guides/release-notes-template.md](./guides/release-notes-template.md)；分发边界为什么这样划，看 [ADR 0018](./decisions/0018-ship-built-artifacts.md)。
 
 > ⚠️ **下面全是历史方案，没有一份"当前有效"。**
 > - [plans/1.0.0-release-plan.md](./plans/1.0.0-release-plan.md) —— **已发布（2026-10-29）**，历史记录（2026-11-10 精简至 130 行，只留决策与被引用的判据）。
@@ -145,9 +154,7 @@ Release 说明的措辞与结构看 [guides/release-notes-template.md](./guides/
 
 ### 我要排查一个 bug / 改完不确定有没有坑
 
-读 [guides/methodology.md](./guides/methodology.md)。两个部分：
-**穷举法**（怎么从症状走到根因，什么时候不该用它）和
-**考虑周全七问**（判据还是参数、修在哪一层、时序约束、反例验证……）。
+读 [guides/methodology.md](./guides/methodology.md)。两个部分：**穷举法**（怎么从症状走到根因，什么时候不该用它）和**考虑周全七问**（判据还是参数、修在哪一层、时序约束、反例验证……）。
 
 具体怎么调 DNR、抓包、看日志，看 [guides/debugging.md](./guides/debugging.md)。
 
@@ -189,13 +196,7 @@ Release 说明的措辞与结构看 [guides/release-notes-template.md](./guides/
 
 ### 文档检查命令
 
-```bash
-node scripts/check-docs.mjs
-```
-
-死链 + 4 份主文档的章节连号（含重复编号检测）。**改了文档跑 `node scripts/verify.mjs --fast` 就够** —— 文档检查已在那条链里，不用单独跑。
-
-**任何一项输出异常，先修完再交付。**
+`node scripts/check-docs.mjs`：死链 + 4 份主文档的章节连号（含重复编号检测）。**改了文档跑 `node scripts/verify.mjs --fast` 就够** —— 文档检查已在那条链里，不用单独跑。**任何一项输出异常，先修完再交付。**
 
 ---
 

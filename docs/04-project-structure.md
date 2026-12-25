@@ -99,7 +99,8 @@ bili-pluma/
 │   ├── platform/    # 适配层：唯一允许碰 chrome.* 的地方
 │   ├── background/  # SW 内部实现（handlers/ 按消息域拆分）
 │   ├── content/     # 页面侧实现（★ main-world.js 与 isolated/）
-│   └── design/      # ★ tokens.css = 视觉唯一真相源
+│   ├── ui-kit/      # 共享 UI kit（Preact，叶子层；Showcase 反向 import；ADR 0056）
+│   └── design/      # ★ tokens.css = 视觉唯一真相源（页面级 --pluma-*；--mui-* 在 src/ui-kit/tokens.css）
 ├── tests/           # Vitest，跑在 Node，不碰浏览器
 ├── scripts/         # 检查脚本（唯一权威位置：node scripts/verify.mjs --help）
 ├── docs/            # 全部设计文档（索引见 docs/README.md）
@@ -174,6 +175,28 @@ bili-pluma/
 2. **不用 Preact**：角标只有 20 行 DOM，上框架收益为零，多一个渲染器就多一处和页面冲突的可能。
 3. **`tokens.css` 必须能注入 shadow root**：CSS 变量不穿透 shadow 边界，要先读 `tokens.css` 文本塞进 shadow root 的 `<style>`（或在 shadow root 内重新声明变量）。
 
+> 2026-12-23 修订（[ADR 0056](./decisions/0056-ui-kit-and-preact-in-page-ui.md)）：页内**注入 UI**（顶栏 / 浮层）改走 `@ui-kit`（Preact）+ closed Shadow（`AGENTS.md` §5.3 已改写）；角标仍是原生 DOM（上面三条继续适用，只是 `--mui-*` 令牌也要注入 shadow）。
+
+### `content/home-beautify/topbar/` 与 `content/panel/preact/` —— 页内 Preact UI 子目录（ADR 0056）
+
+| 目录 | 内容 | 约束 |
+|---|---|---|
+| `src/content/home-beautify/topbar/`（13 文件） | Shadow 顶栏 Preact 组件：`index.ts`（`createTopbar` 宿主 / 生命周期）+ `TopbarApp.tsx` + 导航 / 搜索 / 入口 / 三分区弹层 / hover 浮层 | 只 import `preact` 与 `@ui-kit/*`；`topbar-css.ts` 仍在上一级，全 `--mui-*` |
+| `src/content/panel/preact/`（2 文件） | `mount.ts`（`mountPreactTab` / `unmountPreactTab`）+ `BeautifyTab.tsx`（美化 Tab 试点） | DOM 契约与 `dom.ts` 的 `switchRow` / `sliderRow` 一致；其余 5 Tab 仍原 DOM（分期表见 ADR 0056 §二-6） |
+
+### `ui-kit/` —— 共享 UI kit（叶子层，**只 import `preact` 与自身**）
+
+| 允许 | 禁止 |
+|---|---|
+| `preact` / `preact/hooks` / `preact/compat` 与自身相对路径（`./lib/*`） | `@core` / `@shared` / `@platform` / `@design` / `@/src/*` / `@content/*` |
+| 通用 UI 组件 + 纯函数几何 / 弹层基建 + MIUIX 令牌（`tokens.css`） | `wxt` / `chrome` / `browser` 全局 |
+| Showcase 与扩展**双向** import（`@ui-kit/*`） | 业务层（shared / core / platform）反向 import 它 |
+
+- 谁在用：`showcase/src/**`（视觉展示）+ `src/content/home-beautify/**`（顶栏 / 浮层）+ `src/content/panel/**`（令牌对齐 + 美化 Tab 试点）。
+- 边界由两道闸守：`eslint.config.mjs`（`src/ui-kit/**` 的 `no-restricted-imports` / `no-restricted-globals`）与 `scripts/check-design-imports.mjs`（业务层禁引 `@ui-kit`，与 `@design` 同规则）。
+- 令牌：`--mui-*` 唯一源 `src/ui-kit/tokens.css`（Showcase 专用 `--pv-*` 在 `showcase/src/design/preview-tokens.css`）；`scripts/check-css-tokens.mjs` 认两个令牌源 + 运行时内联变量。
+- shadow 桥：`root.tsx` 的 `KitRootContext`（Portal / useDismiss / activeElement 的 closed shadow 语义）；`scope.ts` 的 `scopeKitTokensForShadow()` 把 `:root` 重写成 `:host`。**不设 barrel**（逐个文件 import，避免拖进未用组件）。
+
 ### `entrypoints/` —— 只跟消息协议打交道
 
 | 允许 | 禁止 |
@@ -225,7 +248,7 @@ docs/
 
 ### 保险 1：TS 路径别名 + 编译器拦住符号
 
-`tsconfig.json` 的 `paths` 定义 `@shared/*` / `@core/*` / `@platform/*` / `@design/*`。
+`tsconfig.json` 的 `paths` 定义 `@shared/*` / `@core/*` / `@platform/*` / `@design/*` / `@ui-kit/*`。
 ⚠️ WXT 会自动生成 `.wxt/tsconfig.json` 并合并，别名建议写在 `wxt.config.ts` 的 `vite.resolve.alias`，同时同步到根 `tsconfig.json` 的 `paths`（IDE 需要）；两处不一致时**以 `wxt.config.ts` 为准**。
 
 ### 保险 2：ESLint 的 `no-restricted-imports` 限定层间引用 ✅ 已落地
@@ -376,7 +399,7 @@ docs/
 | `entrypoints/options/`（账号/净化/显示/诊断四块） | ❌ **已删除（2026-11-10，[ADR 0033](./decisions/0033-panel-first-interface.md)）**：全部迁入 `src/content/panel/` 页内面板 | 诊断曾是排查 InPrivate 权限的唯一入口，现在那个入口是面板的诊断浮层 |
 | `.eslintrc.cjs` | `eslint.config.mjs` | ESLint 9 默认 flat config |
 
-**已实现且与设计一致**：`src/shared/{types,constants,utils}`、`src/design/tokens.css`、`src/core/{auth,vault,wbi,identity,playinfo,ui}`、`src/platform/{http,storage,page,qr,diagnostics}`、`src/background/{login-window,login-handshake,handlers/}`、`src/content/main-world.js`、`src/content/isolated/*`、`entrypoints/{background,content,main-hook,popup,login-window,need-incognito}`。
+**已实现且与设计一致**：`src/shared/{types,constants,utils}`、`src/design/tokens.css`、`src/ui-kit/*`（共享 UI kit，ADR 0056）、`src/core/{auth,vault,wbi,identity,playinfo,ui}`、`src/platform/{http,storage,page,qr,diagnostics}`、`src/background/{login-window,login-handshake,handlers/}`、`src/content/main-world.js`、`src/content/isolated/*`、`entrypoints/{background,content,main-hook,popup,login-window,need-incognito}`。
 `scripts/` 的检查项与项数以 `node scripts/verify.mjs --help` 为准（**别在文档里写数字，已漂移过三次**）。
 
 **判断"某文件是否存在"请用 `git ls-files`，不要看 §1。**

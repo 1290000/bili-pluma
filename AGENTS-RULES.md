@@ -42,7 +42,7 @@
 | 知道改完要跑什么 | **[§4.3 触发路由表](./AGENTS.md)** | 按 `git diff --name-only` 对照；**表里没有的先报告** |
 | 确认分层没破 | [§5.1 依赖方向](./AGENTS.md) | `entrypoints → background/content → core → shared`，反向禁止 |
 | 避开三个"不许" | [§5.2](./AGENTS.md) | core 不碰 chrome/window/fetch；popup 不做长任务；凭据不下发 UI |
-| 做页内注入 | [§5.3](./AGENTS.md) | Shadow DOM `mode:'closed'`；不用 Preact |
+| 做页内注入 | [§5.3](./AGENTS.md) | Shadow DOM `mode:'closed'`；页内 UI 用 `@ui-kit`（Preact） |
 | 改 DNR | [§5.4](./AGENTS.md) | 常驻规则不带 nonce；`playview` 绝不能进白名单 |
 | 改响应体 | [§5.5](./AGENTS.md) | **四类改写各带一个 ADR + 一个常量，不许合并** |
 
@@ -107,7 +107,7 @@
 | [§4.3](./AGENTS.md) 触发路由表 | 5 | ✅ **自动**（dnr.ts） | `dnr-regression`；其余靠提醒 |
 | [§5.1](./AGENTS.md) 依赖方向 | 1 | ✅ **自动** | `boundaries` |
 | [§5.2](./AGENTS.md) 三个"不许" | 3 | ⚠️ 部分 | 第 1 条 `boundaries`；第 2/3 条 ❌ |
-| [§5.3](./AGENTS.md) 页内注入 | 2 | ❌ 无 | 待补（见 §3.2-1） |
+| [§5.3](./AGENTS.md) 页内注入 | 3 | ⚠️ 部分 | `lint`（kit 依赖边界）+ `design`（业务层禁引 `@ui-kit`） |
 | [§5.4](./AGENTS.md) DNR 相关 | 2 | ✅ **自动** | `dnr-regression` + `patch` |
 | [§5.5](./AGENTS.md) 响应体改写 | 1 | ✅ **自动** | `patch`（四类授权对账） |
 | [§6.1](./AGENTS.md) 单一权威位置 | 2 | ⚠️ 部分 | 查得到引用、查不到"内容重复" |
@@ -117,13 +117,13 @@
 | [§7](./AGENTS.md) 不确定时怎么办 | 4 | × 不可机械 | 行为纪律："停下问用户" |
 | [§9](./AGENTS.md) 一句话总结 | 1 | — | 总结，无独立规则 |
 
-**当前覆盖率：47 条中 11 条完全自动（23%），10 条部分（21%），26 条无保障或不可机械（55%）。**
+**当前覆盖率：48 条中 11 条完全自动（23%），11 条部分（23%），26 条无保障或不可机械（54%）。**
 
 ### 3.2 待补清单（明确的下一步）
 
 | # | 规则 | 怎么机械化 | 成本 |
 | --- | --- | --- | --- |
-| 1 | [§5.3](./AGENTS.md) `mode: 'closed'` + 不用 Preact | grep 断言 `main-world.js` / content 入口 | 30 分钟 |
+| 1 | [§5.3](./AGENTS.md) 的「必须 closed shadow」 | grep 断言 content 入口 `attachShadow` 模式 | 30 分钟 |
 | 2 | [§5.2](./AGENTS.md) 第 2 条 popup 不做长任务 | 断言 popup 入口不 import 长任务模块 | 1 小时 |
 | 3 | [§5.2](./AGENTS.md) 第 3 条 凭据不下发 UI | 断言 `AccountSummary` 类型不含凭据字段 | 30 分钟 |
 | 4 | [§3](./AGENTS.md) 12 条决策 | 已有的 4 条（patch/boundaries/…）之外，其余无法机械判断 | — |
