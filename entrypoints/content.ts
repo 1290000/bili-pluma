@@ -98,6 +98,7 @@ import {
 import { handleHello } from '@/src/content/isolated/hello-timing';
 import { describeSsrGate, gateSsrPlayinfo } from '@/src/content/isolated/ssr-gate';
 import { describeDiagnostic } from '@/src/content/isolated/diagnostic-routes';
+import { AmbilightController } from '@/src/content/ambilight/controller';
 import { mergeVideoInfo } from '@core/playinfo/pgc-merge';
 import { expectedDurationMs, readSsrVideoInfo } from '@core/playinfo/pgc-duration';
 import { PROXY_ENABLED_KEY } from '@platform/http/dnr';
@@ -2978,6 +2979,17 @@ export default defineContentScript({
     installSender();
 
     /**
+     * 视频环境光（BewlyCat 移植）—— 播放页侧编排器。
+     *
+     * 只复用本文件已有的 `tokensCss` 与 `storage.onChanged` 通道：
+     * 不新增 content 入口、不新增消息类型、不碰 DNR / badge / 评论逻辑。
+     * 控制器自己按 `parsePlayPage()` 判页、找不到可采样视频就静默不挂载。
+     */
+    const ambilight = new AmbilightController(tokensCss);
+    void ambilight.init();
+    ctx.signal.addEventListener('abort', () => ambilight.destroy(), { once: true });
+
+    /**
      * ## PCDN 诊断：加载观测采集器（T3，2026-11-19）
      *
      * 装上 `src/content/isolated/loading-trace.ts`：`PerformanceObserver`（resource,
@@ -3813,6 +3825,13 @@ export default defineContentScript({
           commentTreeChange.newValue === true ? '1' : '0',
         );
       }
+
+      /**
+       * 视频环境光：只把两个存储键转发给控制器，启停 / 热切换都在控制器内完成。
+       * 必须放在 BADGE 那段 `if (!change) return` **之前**，否则环境光变化会被
+       * 那句提前返回吞掉（面板拨了开关但页面没反应）。
+       */
+      ambilight.onStorageChanged(changes, area);
 
       const change = changes[BADGE_ENABLED_KEY];
       if (!change) return;
