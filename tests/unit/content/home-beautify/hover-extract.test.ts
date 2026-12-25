@@ -572,11 +572,16 @@ describe('isHoverModelReady：按入口就绪阈值（P6 修复轮 2）', () => 
     }
   });
 
-  it('avatar：stats >= 2', () => {
+  it('avatar：stats >= 5（硬币/B币/关注/粉丝/动态齐全，避免把异步 0 缓存住）', () => {
     expect(
       isHoverModelReady('avatar', {
         kind: 'accountPanel',
-        stats: [{ label: '关注', value: '1' }],
+        stats: [
+          { label: '硬币', value: '1236.6' },
+          { label: 'B币', value: '0.79' },
+          { label: '关注', value: '1' },
+          { label: '粉丝', value: '2' },
+        ],
         links: [],
       }),
     ).toBe(false);
@@ -584,8 +589,11 @@ describe('isHoverModelReady：按入口就绪阈值（P6 修复轮 2）', () => 
       isHoverModelReady('avatar', {
         kind: 'accountPanel',
         stats: [
-          { label: '关注', value: '1' },
-          { label: '粉丝', value: '2' },
+          { label: '硬币', value: '1236.6' },
+          { label: 'B币', value: '0.79' },
+          { label: '关注', value: '100' },
+          { label: '粉丝', value: '174' },
+          { label: '动态', value: '45' },
         ],
         links: [],
       }),

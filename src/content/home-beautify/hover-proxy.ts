@@ -19,6 +19,7 @@ import {
   isHoverModelReady,
   type HoverAction,
   type HoverKey,
+  type HoverPanelModel,
 } from './hover-model';
 
 /** hover 停留多久才触发原站逻辑（ms） */
@@ -66,11 +67,40 @@ export const DISPATCH_SELECTORS: Partial<Record<HoverKey, string>> = {
 const cache = new Map<HoverKey, Element>();
 /** 进行中的触发（并发去重：同 key 第二次 hover 不再重复派发） */
 const pending = new Map<HoverKey, Promise<Element | null>>();
+/**
+ * 头像浮层数字稳定性（原站关注 / 粉丝 / 动态是异步接口回填，首帧可能全是 0）：
+ * 只有连续 `AVATAR_STABLE_MS` 内 stats 签名不变才算就绪，避免把 0 缓存住。
+ */
+const avatarStable = new WeakMap<Element, { sig: string; since: number }>();
+const AVATAR_STABLE_MS = 350;
 
 /** 清空缓存（测试 / revoke 时用；不派发任何事件） */
 export function resetHoverCache(): void {
   cache.clear();
   pending.clear();
+}
+
+/**
+ * 读取某入口隐藏原站 `.v-popover` 的**最新**模型（不派发事件、不缓存）。
+ * 头像统计（关注 / 粉丝 / 动态）由 B站 多个异步接口回填，首次渲染后仍可能继续变化，
+ * 浮层打开期间由 `useHoverIntent` 定时调用本函数同步最新数字。
+ */
+export function readHoverModel(doc: Document, key: HoverKey): HoverPanelModel | null {
+  try {
+    const cached = cache.get(key);
+    const vpop =
+      (cached && cached.isConnected ? cached : null) ??
+      resolveOriginalWrapper(doc, key)?.querySelector('.v-popover') ??
+      null;
+    if (!vpop) return null;
+    normalizeVpopProtocols(vpop);
+    const extracted = extractHoverPanel(key, vpop);
+    if (extracted && !isEmptyHoverModel(extracted)) return extracted;
+    const generic = genericListFromVpop(vpop);
+    return generic && !isEmptyHoverModel(generic) ? generic : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -143,8 +173,20 @@ function findReadyVpop(wrapper: Element, key: HoverKey): Element | null {
     const extracted = extractHoverPanel(key, vpop);
     if (extracted && !isEmptyHoverModel(extracted)) {
       // 有部分模型但不满足入口阈值（如动态 1 条 / 收藏仅文件夹）→ 继续轮询，不拿 generic 提前放行
-      if (isHoverModelReady(key, extracted)) return vpop;
-      return null;
+      if (!isHoverModelReady(key, extracted)) return null;
+      if (key === 'avatar') {
+        const sig =
+          extracted.kind === 'accountPanel'
+            ? extracted.stats.map((s) => `${s.label}=${s.value}`).join('|')
+            : '';
+        const prev = avatarStable.get(vpop);
+        if (!prev || prev.sig !== sig) {
+          avatarStable.set(vpop, { sig, since: Date.now() });
+          return null;
+        }
+        if (Date.now() - prev.since < AVATAR_STABLE_MS) return null;
+      }
+      return vpop;
     }
     const generic = genericListFromVpop(vpop);
     if (generic && generic.kind === 'linkList' && generic.items.length >= GENERIC_READY_MIN) {
@@ -431,6 +473,36 @@ export async function triggerHoverAction(
     }
     const latest = wrapper?.querySelector('.v-popover') ?? null;
     return latest ?? vpop;
+  } catch {
+    return null;
+  }
+}
+
+/** 动态浮层原站滚动容器（B站 自身监听 scroll 追加下一批历史动态） */
+export const DYNAMIC_SCROLL_CONTAINER_ID = 'biliHeaderDynScrollCon';
+
+/**
+ * 动态浮层「下滑加载更多」：向隐藏原站 `#biliHeaderDynScrollCon` 派发 `scroll`，
+ * 复用 B站 自己的懒加载逻辑（不新增接口），等条目数超过 `currentCount` 后返回 vpop 供重新提取。
+ * 已到底（只剩「查看全部动态」）→ 条目数不再增长，超时返回 null，调用方保持现有列表。
+ */
+export async function requestMoreDynamic(
+  doc: Document,
+  currentCount: number,
+  timeoutMs = 1800,
+): Promise<Element | null> {
+  try {
+    const scroll = doc.querySelector<HTMLElement>(`#${DYNAMIC_SCROLL_CONTAINER_ID}`);
+    const vpop = resolveOriginalWrapper(doc, 'dynamic')?.querySelector('.v-popover') ?? null;
+    if (!scroll || !vpop) return null;
+    scroll.dispatchEvent(new Event('scroll', { bubbles: true }));
+    const started = Date.now();
+    while (Date.now() - started < timeoutMs) {
+      const extracted = extractHoverPanel('dynamic', vpop);
+      if (extracted?.kind === 'feedList' && extracted.items.length > currentCount) return vpop;
+      await sleep(60);
+    }
+    return null;
   } catch {
     return null;
   }

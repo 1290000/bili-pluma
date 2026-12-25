@@ -215,6 +215,43 @@ export async function requestSearchPanel(
 }
 
 /**
+ * 提交搜索：复用原站隐藏搜索的提交按钮（首页 `#nav-searchform .nav-search-btn`，
+ * 搜索页表单内 `.search-button` 等），让 B站 自己把关键词写入搜索历史并处理跳转。
+ * 直接 `location.assign` 会绕过原站提交 handler，导致历史不新增（实测）。
+ * 返回是否找到原站提交出口；调用方仍可 `navigate` 兜底。
+ */
+export function submitOriginalSearch(doc: Document, query: string): boolean {
+  const input = findOriginalSearchInput(doc);
+  if (!input) return false;
+  try {
+    const setter = Object.getOwnPropertyDescriptor(
+      doc.defaultView?.HTMLInputElement?.prototype ?? HTMLInputElement.prototype,
+      'value',
+    )?.set;
+    if (setter) setter.call(input, query);
+    else input.value = query;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('focus', { bubbles: true }));
+    const form = input.closest('form');
+    const btn =
+      form?.querySelector<HTMLElement>(
+        '.nav-search-btn, .search-button, [class*="search-btn"], [type="submit"]',
+      ) ?? doc.querySelector<HTMLElement>('#nav-searchform .nav-search-btn');
+    if (btn) {
+      btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      return true;
+    }
+    if (form) {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+/**
  * 在隐藏 `.search-panel` 上执行动作（清空历史 / 删除单条历史），等原站刷新后返回最新面板数据。
  * 找不到面板或目标节点 → 返回 null（调用方保持旧面板或关闭）。
  */

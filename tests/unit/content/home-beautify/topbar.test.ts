@@ -1013,7 +1013,7 @@ describe('B-lite T02 视觉对齐：--mui-* 令牌映射（TOPBAR_CSS）', () =>
     expect(pop).toContain('position: absolute;');
     expect(pop).toContain('top: calc(100% + 8px);');
     expect(pop).toContain('z-index: 11;');
-    expect(pop).toContain('max-height: min(560px, 72vh);');
+    expect(pop).toContain('max-height: min(620px, 78vh);');
     expect(pop).toContain('overflow: auto;');
     expect(pop).toContain('overscroll-behavior: contain;');
     expect(pop).toContain('border-radius: var(--mui-radius-l);');
@@ -1025,9 +1025,9 @@ describe('B-lite T02 视觉对齐：--mui-* 令牌映射（TOPBAR_CSS）', () =>
     const widths: [string, number][] = [
       ['linkList', 288],
       ['bannerList', 452],
-      ['feedList', 360],
-      ['historyList', 420],
-      ['favPanel', 580],
+      ['feedList', 440],
+      ['historyList', 480],
+      ['favPanel', 660],
       ['vipPanel', 360],
       ['accountPanel', 300],
     ];
@@ -1064,6 +1064,22 @@ describe('B-lite T02 视觉对齐：--mui-* 令牌映射（TOPBAR_CSS）', () =>
     ]) {
       expect(TOPBAR_CSS, `缺 hoverpop 样式：${cls}`).toContain(cls);
     }
+  });
+
+  it('ADR 0069：收藏浮层视频卡片与收藏夹选项一并放大（128×72 / 14px / 文件夹 40 高 14px）', () => {
+    expect(topbarBlock('.pt-hp-folder')).toContain('height: 40px;');
+    expect(topbarBlock('.pt-hp-folder')).toContain('font-size: 14px;');
+    expect(topbarBlock('.pt-hp-folder__count')).toContain('font-size: 12px;');
+    expect(topbarBlock('.pt-hp-favfolders')).toContain('flex: 0 0 184px;');
+    const thumb = topbarBlock('.pt-hp-fav__thumb');
+    expect(thumb).toContain('flex: 0 0 128px;');
+    expect(thumb).toContain('height: 72px;');
+    const title = topbarBlock('.pt-hp-fav__title');
+    expect(title).toContain('font-size: 14px;');
+    expect(title).toContain('line-height: 1.45;');
+    expect(topbarBlock('.pt-hp-fav__author')).toContain('font-size: 12px;');
+    expect(topbarBlock('.pt-hp-fav')).toContain('padding: 8px;');
+    expect(topbarBlock('.pt-hp-favvideos')).toContain('max-height: 420px;');
   });
 
   it('顶栏自适应几何保留：.pt-nav 无 1120 上限 / 高 52·48·44；.pt-shell gutter 16/24/32/40/48/64/8', () => {
@@ -1134,7 +1150,7 @@ describe('v3.1：弹层锚定 / 滚动暂停 blur / 视觉细节', () => {
       }) as DOMRect;
   }
 
-  it('分区弹层：左缘与「分区」按钮对齐（left = trigger.left − nav.left）', async () => {
+  it('分区弹层：尽量居中于「分区」按钮，居左溢出时 clamp 到 8', async () => {
     const { handle } = mount();
     const root = handle.root;
     const nav = root.querySelector<HTMLElement>('.pt-nav');
@@ -1149,10 +1165,11 @@ describe('v3.1：弹层锚定 / 滚动暂停 blur / 视觉细节', () => {
     await tick();
     await tick();
     expect(panel.hidden).toBe(false);
-    expect(panel.style.left).toBe('80px');
+    // desired = (180 + 20 − 100) − 220 = −120 → clamp 8
+    expect(panel.style.left).toBe('8px');
   });
 
-  it('更多弹层：右缘对齐触发按钮并 clamp 在 nav 内（不溢出右边界）', async () => {
+  it('更多弹层：尽量居中于触发按钮（视口宽足够时不贴边）', async () => {
     const { handle } = mount();
     const root = handle.root;
     const nav = root.querySelector<HTMLElement>('.pt-nav');
@@ -1168,8 +1185,8 @@ describe('v3.1：弹层锚定 / 滚动暂停 blur / 视觉细节', () => {
     await tick();
     await tick();
     expect(panel.hidden).toBe(false);
-    // desired = 800 − 100 − 240 = 460；max = 800 − 240 − 8 = 552 → 460
-    expect(panel.style.left).toBe('460px');
+    // desired = (760 + 20 − 100) − 120 = 560；max = 1024 − 100 − 240 − 8 = 676 → 560（居中）
+    expect(panel.style.left).toBe('560px');
   });
 
   it('滚动时不改顶栏材质：无 scroll 监听、host 无 data-scrolling 属性', async () => {

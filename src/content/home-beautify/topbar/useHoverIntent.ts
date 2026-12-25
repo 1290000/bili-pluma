@@ -20,6 +20,8 @@ import {
   HOVER_CLOSE_DELAY,
   HOVER_OPEN_DELAY,
   HOVER_WAIT_MS,
+  readHoverModel,
+  requestMoreDynamic,
   triggerHover,
   triggerHoverAction,
 } from '../hover-proxy';
@@ -45,6 +47,8 @@ export interface HoverIntent {
   close(): void;
   /** 执行浮层内的原站动作（tab 切换 / 文件夹切换 / 订阅 / 头像操作）并刷新模型 */
   runAction(action: HoverAction): void;
+  /** 动态浮层滚到底时向原站请求下一批历史动态 */
+  loadMore(): void;
 }
 
 interface TimerState {
@@ -97,6 +101,7 @@ export function useHoverIntent(options: UseHoverIntentOptions): HoverIntent {
     clearOpen();
     clearClose();
     s.activeKey = null;
+    dynamicEndRef.current = false;
     if (s.hover !== null) commit(null);
   }
 
@@ -107,6 +112,7 @@ export function useHoverIntent(options: UseHoverIntentOptions): HoverIntent {
     s.activeKey = key;
     if (s.hover && s.hover.key === key) return;
     if (s.hover) commit(null);
+    dynamicEndRef.current = false;
     if (s.pendingKey === key && s.openTimer !== null) return;
     clearOpen();
     s.pendingKey = key;
@@ -190,6 +196,72 @@ export function useHoverIntent(options: UseHoverIntentOptions): HoverIntent {
     });
   }
 
+  const loadingMoreRef = useRef(false);
+  const dynamicEndRef = useRef(false);
+
+  /** 动态浮层滚到底 → 派发原站 scroll 懒加载 → 追加新条目（并发去重 / 到底后不重复请求） */
+  function loadMore(): void {
+    const s = stateRef.current;
+    const current = s.hover;
+    if (
+      !current ||
+      s.disposed ||
+      current.key !== 'dynamic' ||
+      loadingMoreRef.current ||
+      dynamicEndRef.current
+    ) {
+      return;
+    }
+    if (current.model.kind !== 'feedList') return;
+    const before = current.model.items.length;
+    loadingMoreRef.current = true;
+    void requestMoreDynamic(optsRef.current.doc, before).then((vpop) => {
+      loadingMoreRef.current = false;
+      if (s.disposed || !vpop) {
+        dynamicEndRef.current = true;
+        return;
+      }
+      const latest = s.hover;
+      if (!latest || latest.key !== 'dynamic') return;
+      const extracted = extractHoverPanel('dynamic', vpop);
+      if (extracted?.kind === 'feedList' && extracted.items.length > before) {
+        commit({ key: latest.key, model: extracted, trigger: latest.trigger });
+      } else {
+        dynamicEndRef.current = true;
+      }
+    });
+  }
+
+  /**
+   * 头像浮层统计（关注 / 粉丝 / 动态）由原站多个异步接口回填，首帧可能全是 0；
+   * 浮层打开期间有界轮询隐藏 `.v-popover`，数字一变化就刷新渲染（不派发新请求）。
+   */
+  useEffect(() => {
+    if (hover?.key !== 'avatar') return;
+    const s = stateRef.current;
+    const started = Date.now();
+    const timer = setInterval(() => {
+      if (s.disposed || !s.hover || s.hover.key !== 'avatar') {
+        clearInterval(timer);
+        return;
+      }
+      const latest = readHoverModel(optsRef.current.doc, 'avatar');
+      if (latest?.kind === 'accountPanel') {
+        const cur = s.hover.model;
+        if (
+          cur.kind !== 'accountPanel' ||
+          JSON.stringify(latest.stats) !== JSON.stringify(cur.stats)
+        ) {
+          const next = { ...s.hover, model: latest };
+          s.hover = next;
+          setHover(next);
+        }
+      }
+      if (Date.now() - started > 6000) clearInterval(timer);
+    }, 120);
+    return () => clearInterval(timer);
+  }, [hover?.key]);
+
   useEffect(() => {
     const s = stateRef.current;
     return () => {
@@ -203,5 +275,5 @@ export function useHoverIntent(options: UseHoverIntentOptions): HoverIntent {
     };
   }, []);
 
-  return { hover, enter, leave, cancelClose, close, runAction };
+  return { hover, enter, leave, cancelClose, close, runAction, loadMore };
 }

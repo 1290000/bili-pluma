@@ -417,7 +417,7 @@ describe('P1 残余：大会员浮层渲染状态文案 + CTA 动作链接', () 
 });
 
 describe('定位 clamp 与 destroy 清理', () => {
-  it('left = clamp(trigger 中心对齐, [8, navW − popW − 8])：800 / 600 / 300 → 492；全 0 → 8', async () => {
+  it('left = clamp(居中于 trigger, [8, 视口宽 − popW − 8])：800 / 780 / 300 → 492；全 0 → 8', async () => {
     makeLazyWrapper('game-entry-popover-wrap', GAME_VPOP_HTML);
     const { handle } = mount();
     const root = handle.root;
@@ -433,7 +433,8 @@ describe('定位 clamp 与 destroy 清理', () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     await tick();
 
-    // 2) 右缘触发 → desired = 780 − 128 = 652 > 上限 → clamp 到 navW − popW − 8 = 800 − 300 − 8 = 492
+    // 2) 居中 desired = (780 + 22) − 150 = 652 > 上限 → clamp 到 800 − 300 − 8 = 492
+    window.innerWidth = 800;
     nav.getBoundingClientRect = () => rect(0, 0, 800, 52);
     trigger.getBoundingClientRect = () => rect(780, 10, 44, 44);
     pop.getBoundingClientRect = () => rect(0, 0, 300, 200);
@@ -503,5 +504,192 @@ describe('v3.1：hover 浮层内原站动作（历史 tab 切换）', () => {
     const after = pop.querySelectorAll<HTMLButtonElement>('.pt-hp-tab');
     expect(after[1]?.className).toContain('pt-hp-tab--active');
     expect(after[0]?.className).not.toContain('pt-hp-tab--active');
+  });
+});
+
+describe('弹窗居中锚定 + 动态下滑加载更多', () => {
+  it('中间入口（动态）：弹窗水平居中于按钮', async () => {
+    const UPLOAD_HTML =
+      '<div class="upload-panel-popover">' +
+      '<a class="upload-item" href="//member.bilibili.com/platform/upload/video/frame">视频投稿</a>' +
+      '<a class="upload-item" href="//member.bilibili.com/platform/upload/text/apply">专栏投稿</a>' +
+      '<a class="upload-item" href="//member.bilibili.com/platform/upload-manager/article">投稿管理</a>' +
+      '</div>';
+    makeLazyWrapper('upload-entry', UPLOAD_HTML);
+    const { handle } = mount();
+    const root = handle.root;
+    const nav = root.querySelector<HTMLElement>('.pt-nav');
+    const trigger = root.querySelector<HTMLElement>('[data-hover="upload"]');
+    const pop = root.querySelector<HTMLElement>('.pt-hoverpop');
+    if (!nav || !trigger || !pop) throw new Error('缺节点');
+    window.innerWidth = 1000;
+    nav.getBoundingClientRect = () => rect(0, 0, 1000, 52);
+    trigger.getBoundingClientRect = () => rect(600, 10, 36, 44);
+    pop.getBoundingClientRect = () => rect(0, 0, 288, 200);
+
+    trigger.dispatchEvent(new Event('pointerenter'));
+    await waitFor(() => pop.hidden === false);
+    await sleep(40);
+    // 触发按钮中心 618 → desired = 618 − 144 = 474（弹窗中心 474 + 144 = 618）
+    expect(pop.style.left).toBe('474px');
+  });
+
+  it('右侧入口（投稿）：居中溢出时 clamp 在视口内，仍覆盖按钮', async () => {
+    const UPLOAD_HTML =
+      '<div class="upload-panel-popover">' +
+      '<a class="upload-item" href="//member.bilibili.com/platform/upload/video/frame">视频投稿</a>' +
+      '<a class="upload-item" href="//member.bilibili.com/platform/upload/text/apply">专栏投稿</a>' +
+      '<a class="upload-item" href="//member.bilibili.com/platform/upload-manager/article">投稿管理</a>' +
+      '</div>';
+    makeLazyWrapper('upload-entry', UPLOAD_HTML);
+    const { handle } = mount();
+    const root = handle.root;
+    const nav = root.querySelector<HTMLElement>('.pt-nav');
+    const trigger = root.querySelector<HTMLElement>('[data-hover="upload"]');
+    const pop = root.querySelector<HTMLElement>('.pt-hoverpop');
+    if (!nav || !trigger || !pop) throw new Error('缺节点');
+    window.innerWidth = 1000;
+    nav.getBoundingClientRect = () => rect(0, 0, 1000, 52);
+    trigger.getBoundingClientRect = () => rect(940, 10, 36, 44);
+    pop.getBoundingClientRect = () => rect(0, 0, 288, 200);
+
+    trigger.dispatchEvent(new Event('pointerenter'));
+    await waitFor(() => pop.hidden === false);
+    await sleep(40); // 等 rAF 复算落定
+    // desired = (940 + 18) − 144 = 814 > 上限 1000 − 288 − 8 = 704 → clamp 704
+    expect(pop.style.left).toBe('704px');
+  });
+
+  it('宿主 zoom 补偿（110% 站点 → zoom 0.909）：rect 归一到逻辑坐标，右侧弹窗不溢出', async () => {
+    const AVATAR_HTML =
+      '<div class="avatar-panel-popover">' +
+      '<div class="nickname-item">测试用户</div>' +
+      '<div class="coins-item"><a><span class="coin-item__text">硬币:</span><span class="coin-item__num">12</span></a></div>' +
+      '<div class="coins-item"><a><span class="coin-item__text">B币:</span><span class="coin-item__num">0.5</span></a></div>' +
+      '<div class="single-count-item"><div class="count-num">100</div><div class="count-text">关注</div></div>' +
+      '<div class="single-count-item"><div class="count-num">174</div><div class="count-text">粉丝</div></div>' +
+      '<div class="single-count-item"><div class="count-num">45</div><div class="count-text">动态</div></div>' +
+      '</div>';
+    makeLazyWrapper('header-entry-mini', AVATAR_HTML);
+    const { handle } = mount();
+    const root = handle.root;
+    const nav = root.querySelector<HTMLElement>('.pt-nav');
+    const trigger = root.querySelector<HTMLElement>('[data-hover="avatar"]');
+    const pop = root.querySelector<HTMLElement>('.pt-hoverpop');
+    if (!nav || !trigger || !pop) throw new Error('缺节点');
+    window.innerWidth = 1090;
+    Object.defineProperty(nav, 'offsetWidth', { value: 1120, configurable: true });
+    Object.defineProperty(pop, 'offsetWidth', { value: 300, configurable: true });
+    nav.getBoundingClientRect = () => rect(29, 11, 1018.18, 47);
+    trigger.getBoundingClientRect = () => rect(1007, 20, 29, 29);
+    pop.getBoundingClientRect = () => rect(0, 0, 272.73, 200);
+
+    trigger.dispatchEvent(new Event('pointerenter'));
+    await waitFor(() => pop.hidden === false);
+    await sleep(40);
+    // scale = 1120 / 1018.18 = 1.1；居中 desired ≈ 942 > 上限 ≈ 859 → clamp 859（逻辑 px）
+    expect(pop.style.left).toBe('859px');
+  });
+
+  it('视口含滚动条时按 clientWidth clamp，右侧弹窗不溢出浏览器窗口（ADR 0068）', async () => {
+    const UPLOAD_HTML =
+      '<div class="upload-panel-popover">' +
+      '<a class="upload-item" href="//member.bilibili.com/platform/upload/video/frame">视频投稿</a>' +
+      '<a class="upload-item" href="//member.bilibili.com/platform/upload/text/apply">专栏投稿</a>' +
+      '<a class="upload-item" href="//member.bilibili.com/platform/upload-manager/article">投稿管理</a>' +
+      '</div>';
+    makeLazyWrapper('upload-entry', UPLOAD_HTML);
+    const { handle } = mount();
+    const root = handle.root;
+    const nav = root.querySelector<HTMLElement>('.pt-nav');
+    const trigger = root.querySelector<HTMLElement>('[data-hover="upload"]');
+    const pop = root.querySelector<HTMLElement>('.pt-hoverpop');
+    if (!nav || !trigger || !pop) throw new Error('缺节点');
+    const prevClient = Object.getOwnPropertyDescriptor(document.documentElement, 'clientWidth');
+    Object.defineProperty(document.documentElement, 'clientWidth', {
+      value: 1076,
+      configurable: true,
+    });
+    window.innerWidth = 1090; // 含 14px 滚动条
+    Object.defineProperty(nav, 'offsetWidth', { value: 1183.6, configurable: true });
+    Object.defineProperty(pop, 'offsetWidth', { value: 288, configurable: true });
+    nav.getBoundingClientRect = () => rect(29, 11, 1076, 47);
+    trigger.getBoundingClientRect = () => rect(1007, 20, 29, 29);
+    pop.getBoundingClientRect = () => rect(0, 0, 261.82, 150);
+
+    trigger.dispatchEvent(new Event('pointerenter'));
+    await waitFor(() => pop.hidden === false);
+    await sleep(40);
+    // hostWidth = clientWidth(1076) × scale(1.1) = 1183.6；max = 1183.6 − 31.9 − 288 − 8 = 855.7 → 856
+    // 物理右缘 = (31.9 + 856 + 288) / 1.1 = 1069 ≤ clientWidth 1076
+    expect(Number.parseInt(pop.style.left, 10) + 288 + 31.9).toBeLessThanOrEqual(1183.6);
+    expect(pop.style.left).toBe('856px');
+    if (prevClient) Object.defineProperty(document.documentElement, 'clientWidth', prevClient);
+    else delete (document.documentElement as unknown as { clientWidth?: number }).clientWidth;
+  });
+
+  it('头像统计异步回填：浮层打开后隐藏 vpop 的 0 → 100 实时同步到渲染模型（ADR 0068）', async () => {
+    const AVATAR_HTML =
+      '<div class="avatar-panel-popover">' +
+      '<div class="nickname-item">测试用户</div>' +
+      '<div class="coins-item"><a><span class="coin-item__text">硬币:</span><span class="coin-item__num">12</span></a></div>' +
+      '<div class="coins-item"><a><span class="coin-item__text">B币:</span><span class="coin-item__num">0.5</span></a></div>' +
+      '<div class="single-count-item"><div class="count-num">0</div><div class="count-text">关注</div></div>' +
+      '<div class="single-count-item"><div class="count-num">0</div><div class="count-text">粉丝</div></div>' +
+      '<div class="single-count-item"><div class="count-num">0</div><div class="count-text">动态</div></div>' +
+      '</div>';
+    const wrap = makeLazyWrapper('header-entry-mini', AVATAR_HTML);
+    const { handle } = mount();
+    const trigger = handle.root.querySelector<HTMLElement>('[data-hover="avatar"]');
+    if (!trigger) throw new Error('缺节点');
+
+    trigger.dispatchEvent(new Event('pointerenter'));
+    await waitFor(() => handle.root.querySelector<HTMLElement>('.pt-hoverpop')?.hidden === false);
+    const statValues = () =>
+      [...handle.root.querySelectorAll('.pt-hp-stat')].map((el) => ({
+        label: el.querySelector('.pt-hp-stat__label')?.textContent,
+        value: el.querySelector('.pt-hp-stat__value')?.textContent,
+      }));
+    expect(statValues().find((s) => s.label === '关注')?.value).toBe('0');
+
+    // 原站接口回填关注数
+    wrap.querySelector('.single-count-item .count-num')!.textContent = '100';
+    await waitFor(() => statValues().find((s) => s.label === '关注')?.value === '100', 1200);
+  });
+
+  it('动态浮层滚到底 → 向原站 #biliHeaderDynScrollCon 派发 scroll → 追加历史动态', async () => {
+    const card = (title: string, id: string) =>
+      `<a data-mod="top_right_bar_window_dynamic" href="//www.bilibili.com/video/${id}"><div class="header-dynamic-list-item"><div class="title-text">${title}</div></div></a>`;
+    const wrap = makeLazyWrapper(
+      'dynamic-entry',
+      '<div class="dynamic-panel-popover"><div id="biliHeaderDynScrollCon" class="header-tabs-panel__content">' +
+        card('历史动态一', 'BV1') +
+        card('历史动态二', 'BV2') +
+        '</div></div>',
+    );
+    // makeLazyWrapper 在 mouseenter 时才插入 vpop → 监听也等插入后再挂（顺序在后）
+    wrap.addEventListener('mouseenter', () => {
+      wrap.querySelector('#biliHeaderDynScrollCon')?.addEventListener('scroll', () => {
+        wrap
+          .querySelector('#biliHeaderDynScrollCon')
+          ?.insertAdjacentHTML('beforeend', card('历史动态三', 'BV3') + card('历史动态四', 'BV4'));
+      });
+    });
+
+    const { handle } = mount();
+    const trigger = handle.root.querySelector<HTMLElement>('[data-hover="dynamic"]');
+    const pop = handle.root.querySelector<HTMLElement>('.pt-hoverpop');
+    if (!trigger || !pop) throw new Error('缺节点');
+    trigger.dispatchEvent(new Event('pointerenter'));
+    await waitFor(() => pop.hidden === false);
+    expect(pop.querySelectorAll('.pt-hp-feed').length).toBe(2);
+
+    Object.defineProperty(pop, 'scrollTop', { value: 400, configurable: true });
+    Object.defineProperty(pop, 'clientHeight', { value: 400, configurable: true });
+    Object.defineProperty(pop, 'scrollHeight', { value: 800, configurable: true });
+    pop.dispatchEvent(new Event('scroll'));
+
+    await waitFor(() => pop.querySelectorAll('.pt-hp-feed').length === 4);
+    expect(pop.textContent).toContain('历史动态四');
   });
 });

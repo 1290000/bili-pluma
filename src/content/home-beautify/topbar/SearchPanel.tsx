@@ -32,8 +32,27 @@ export function SearchPanel(props: SearchPanelProps): JSX.Element {
   const { data, open, activeIndex, onSelect, onHoverIndex, onAction } = props;
   const visible = open && data !== null;
 
+  /**
+   * 滚轮只作用于弹窗：Shadow DOM 内 wheel 在内容不足一屏 / 滚到边界时会链式滚动整个页面
+   * （实测）。手动滚动面板并始终 preventDefault，配合 CSS `overscroll-behavior: contain`。
+   */
+  function handleWheel(ev: JSX.TargetedWheelEvent<HTMLDivElement>): void {
+    ev.preventDefault();
+    const el = ev.currentTarget;
+    const max = el.scrollHeight - el.clientHeight;
+    if (max > 0) {
+      el.scrollTop = Math.min(Math.max(el.scrollTop + ev.deltaY, 0), max);
+    }
+  }
+
   return (
-    <div class="pt-search-panel" hidden={!visible} role="listbox" aria-label="搜索建议">
+    <div
+      class="pt-search-panel"
+      hidden={!visible}
+      role="listbox"
+      aria-label="搜索建议"
+      onWheel={handleWheel}
+    >
       {data?.kind === 'suggestions' ? (
         <div class="pt-sp-list">
           {data.items.map((item, index) => {

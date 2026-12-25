@@ -1,13 +1,15 @@
 /**
  * `.pt-hoverpop` 壳：单例、`position: absolute` 相对 `.pt-nav`（top: calc(100% + 8px)），
- * `left` 由 JS 依 trigger 与 nav 的 `getBoundingClientRect()` 计算并 clamp 到 `[8, navW − popW − 8]`
- * （jsdom 全 0 时落到 left 8）。宽度按 `[data-kind]`（见 topbar-css.ts）。
+ * `left` 由 `computeAnchoredLeft` 计算：尽量水平居中于触发按钮，仅左右放不下时 clamp 到视口内。
+ * 首帧宽度未稳时下一帧复算一次。宽度按 `[data-kind]`（见 topbar-css.ts）。
  *
  * 鼠标进入浮层 → `onEnter`（取消关闭计时）；离开浮层 → `onLeave`（启动 150ms 关闭）。
+ * 动态浮层滚动到底 → `onLoadMore`（向隐藏原站派发 scroll 加载更多历史动态）。
  */
 import type { JSX } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { HOVER_LABELS, type HoverAction } from '../hover-model';
+import { computeAnchoredLeft } from './anchor';
 import { renderHoverModel } from './hover-renderers';
 import type { HoverState } from './useHoverIntent';
 
@@ -18,6 +20,8 @@ export interface HoverPopoverProps {
   onLeave(): void;
   /** 浮层内原站动作（tab 切换 / 文件夹切换 / 订阅 / 头像操作） */
   onAction?: ((action: HoverAction) => void) | undefined;
+  /** 动态浮层下滑加载更多 */
+  onLoadMore?: (() => void) | undefined;
 }
 
 export function HoverPopover(props: HoverPopoverProps): JSX.Element {
@@ -30,18 +34,22 @@ export function HoverPopover(props: HoverPopoverProps): JSX.Element {
     const pop = popRef.current;
     const nav = navRef.current;
     if (!pop || !nav) return;
-    const navRect = nav.getBoundingClientRect();
-    if (!(navRect.width > 0)) {
-      setLeft(8);
-      return;
-    }
-    const triggerRect = hover.trigger.getBoundingClientRect();
-    const popWidth = pop.getBoundingClientRect().width || 320;
-    const desired = triggerRect.left - navRect.left + (triggerRect.width - popWidth) / 2;
-    const max = Math.max(8, navRect.width - popWidth - 8);
-    const next = Math.round(Math.min(Math.max(desired, 8), max));
-    setLeft(next);
+
+    const compute = (): void => {
+      setLeft(computeAnchoredLeft(nav, hover.trigger, pop));
+    };
+
+    compute();
+    // 首帧 hidden → 可见时宽度可能尚未按 [data-kind] 落定，下一帧用真实宽度复算
+    const raf = requestAnimationFrame(compute);
+    return () => cancelAnimationFrame(raf);
   }, [hover]);
+
+  function handleScroll(ev: JSX.TargetedEvent<HTMLDivElement>): void {
+    if (!hover || hover.key !== 'dynamic' || !props.onLoadMore) return;
+    const el = ev.currentTarget;
+    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 80) props.onLoadMore();
+  }
 
   return (
     <div
@@ -55,6 +63,7 @@ export function HoverPopover(props: HoverPopoverProps): JSX.Element {
       style={{ left: `${left}px` }}
       onPointerEnter={props.onEnter}
       onPointerLeave={props.onLeave}
+      onScroll={handleScroll}
     >
       {hover ? renderHoverModel(hover.model, props.onAction) : null}
     </div>

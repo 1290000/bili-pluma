@@ -243,7 +243,7 @@ export function isEmptyHoverModel(model: HoverPanelModel | null | undefined): bo
  * | fav | `folders.length > 0 && items.length > 0` |
  * | history | `tabs.length > 0 && items.length > 0` |
  * | match / game / manga | `list.length > 0 \|\| banners.length > 0` |
- * | avatar | `stats.length >= 2` |
+ * | avatar | `stats.length >= 5`（硬币 / B币 / 关注 / 粉丝 / 动态齐全；原站异步填数，过早放行会把 0 缓存住） |
  * | vip | `privileges.length > 0` |
  * | msg | `items.length >= 5` |
  * | upload | `items.length >= 3` |
@@ -272,7 +272,7 @@ export function isHoverModelReady(
           (model.groups ?? []).some((group) => group.items.length > 0))
       );
     case 'avatar':
-      return model.kind === 'accountPanel' && model.stats.length >= 2;
+      return model.kind === 'accountPanel' && model.stats.length >= 5;
     case 'vip':
       return model.kind === 'vipPanel' && model.privileges.length > 0;
     case 'msg':

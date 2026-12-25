@@ -228,4 +228,61 @@ describe('搜索联想面板（v3.1）', () => {
       '@media (prefers-reduced-transparency: reduce) {\n  .pt-nav::before,\n  .pt-popover,\n  .pt-hoverpop,\n  .pt-search-panel {',
     );
   });
+
+  it('wheel 只滚搜索弹窗：preventDefault 且手动更新 scrollTop，不带动整页', async () => {
+    setupOriginalSearch();
+    const { handle } = mountTopbar();
+    const input = handle.root.querySelector<HTMLInputElement>('#pt-search-input')!;
+    input.focus();
+    const panel = handle.root.querySelector<HTMLElement>('.pt-search-panel')!;
+    await waitFor(() => panel.hidden === false);
+
+    Object.defineProperty(panel, 'scrollHeight', { value: 800, configurable: true });
+    Object.defineProperty(panel, 'clientHeight', { value: 400, configurable: true });
+    const ev = new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true });
+    panel.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(true);
+    expect(panel.scrollTop).toBe(120);
+
+    // 内容不足一屏也吞掉滚轮，避免链式滚动整页
+    Object.defineProperty(panel, 'scrollHeight', { value: 400, configurable: true });
+    const ev2 = new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true });
+    panel.dispatchEvent(ev2);
+    expect(ev2.defaultPrevented).toBe(true);
+    handle.destroy();
+  });
+
+  it('提交搜索：先走原站提交按钮（写历史），再 navigate 兜底', async () => {
+    document.body.innerHTML =
+      '<div class="center-search-container"><form id="nav-searchform">' +
+      '<input class="nav-search-input" /><div class="nav-search-btn"></div>' +
+      '</form></div><div class="search-panel nav-search-panel"></div>';
+    const origInput = document.querySelector<HTMLInputElement>('.nav-search-input')!;
+    origInput.addEventListener('input', () => {
+      const v = origInput.value.trim();
+      document.querySelector('.search-panel')!.innerHTML =
+        '<div class="suggestions"><div class="suggest-item"><em class="suggest_high_light">' +
+        v +
+        '</em></div></div>';
+    });
+    const origBtn = document.querySelector<HTMLElement>('.nav-search-btn')!;
+    const onOrigSubmit = vi.fn();
+    origBtn.addEventListener('click', onOrigSubmit);
+    const { handle, navigate } = mountTopbar();
+    const input = handle.root.querySelector<HTMLInputElement>('#pt-search-input')!;
+    input.focus();
+    input.value = '新搜索词';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    const form = handle.root.querySelector<HTMLFormElement>('.pt-search')!;
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+    expect(origBtn).toBeTruthy();
+    expect(onOrigSubmit).toHaveBeenCalledTimes(1);
+    expect(origInput.value).toBe('新搜索词');
+    expect(navigate).toHaveBeenCalledWith(
+      'https://search.bilibili.com/all?keyword=' + encodeURIComponent('新搜索词'),
+    );
+    handle.destroy();
+  });
 });

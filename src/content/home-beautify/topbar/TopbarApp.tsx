@@ -23,6 +23,7 @@ import type { HoverKey } from '../hover-model';
 import {
   clickOriginalSearchAction,
   requestSearchPanel,
+  submitOriginalSearch,
   type SearchPanelAction,
   type SearchPanelData,
 } from '../search-proxy';
@@ -36,6 +37,7 @@ import {
   type TopbarData,
   type TopbarEntryLinks,
 } from '../topbar-data';
+import { computeAnchoredLeft } from './anchor';
 import { AccountMorePopover } from './AccountMorePopover';
 import { CategoryPopover } from './CategoryPopover';
 import { Entries } from './Entries';
@@ -162,6 +164,8 @@ export function TopbarApp(props: TopbarAppProps): JSX.Element {
     if (q === '') return;
     setSearchQuery(q);
     closeSearchPanel();
+    // 先走原站提交出口（写搜索历史 + 原站跳转），再以 navigate 兜底（jsdom / 原站缺省）
+    submitOriginalSearch(doc, q);
     navigate(`https://search.bilibili.com/all?keyword=${encodeURIComponent(q)}`);
   }
 
@@ -216,32 +220,22 @@ export function TopbarApp(props: TopbarAppProps): JSX.Element {
     closeSearchPanel();
   }
 
-  /**
-   * 弹层锚定到触发按钮旁（v3.1）：
-   * - 分区：左缘与「分区」按钮左缘对齐；
-   * - 更多 / 账号更多：右缘与触发按钮右缘对齐；
-   * - 结果 clamp 在 `.pt-nav` 内 `[8, navW − popW − 8]`；jsdom / 未布局（navW=0）→ 8。
-   */
+  /** 弹层尽量水平居中于触发按钮，仅左右放不下时 clamp 到视口内（见 anchor.ts） */
   function computePopoverLeft(id: TopbarPopoverId): number {
     const nav = navRef.current;
     const trigger = openTriggerRef.current;
-    if (!nav || !trigger) return 8;
-    const navRect = nav.getBoundingClientRect();
-    if (!(navRect.width > 0)) return 8;
-    const panel = nav.querySelector<HTMLElement>(`#${PANEL_IDS[id]}`);
-    const fallbackW = id === 'category' ? 440 : 240;
-    const popW = panel?.getBoundingClientRect().width || fallbackW;
-    const trig = trigger.getBoundingClientRect();
-    const desired = id === 'category' ? trig.left - navRect.left : trig.right - navRect.left - popW;
-    const max = Math.max(8, navRect.width - popW - 8);
-    return Math.round(Math.min(Math.max(desired, 8), max));
+    const panel = nav?.querySelector<HTMLElement>(`#${PANEL_IDS[id]}`);
+    if (!nav || !trigger || !panel) return 8;
+    return computeAnchoredLeft(nav, trigger, panel, id === 'category' ? 440 : 240);
   }
 
   // 弹层打开 / 列表变化后按实际宽度定位（DOM 已更新）
   useLayoutEffect(() => {
     if (openPopover === null) return;
     setPopoverLeft(computePopoverLeft(openPopover));
-  }, [openPopover, navMoreItems]);
+    const raf = requestAnimationFrame(() => setPopoverLeft(computePopoverLeft(openPopover)));
+    return () => cancelAnimationFrame(raf);
+  }, [openPopover, navMoreItems, channelsExpanded]);
 
   // 窗口尺寸变化时重新 clamp（只读 rect，不触发原站请求）
   useEffect(() => {
@@ -504,6 +498,7 @@ export function TopbarApp(props: TopbarAppProps): JSX.Element {
             if (hover.hover) hover.leave(hover.hover.key);
           }}
           onAction={hover.runAction}
+          onLoadMore={hover.loadMore}
         />
       </div>
     </div>

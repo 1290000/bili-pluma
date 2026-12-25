@@ -304,7 +304,8 @@ function extractDynamic(vpop: Element): HoverPanelModel | null {
       ...(time ? { time } : {}),
       ...(cover ? { cover } : {}),
     });
-    if (items.length >= 12) break;
+    // 原站滚动加载会逐批追加历史动态（实测 12 → 25），上限放宽到 100 避免截断后续批次
+    if (items.length >= 100) break;
   }
   // 头部（「正在直播」标题链接 + 查看更多）
   const headerEl = vpop.querySelector('.dynamic-header');

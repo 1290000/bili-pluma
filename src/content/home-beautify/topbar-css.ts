@@ -579,7 +579,7 @@ export const TOPBAR_CSS = `
   left: 8px;
   z-index: 11;
   width: min(360px, calc(100vw - 24px));
-  max-height: min(560px, 72vh);
+  max-height: min(620px, 78vh);
   overflow: auto;
   overscroll-behavior: contain;
   padding: 12px;
@@ -610,15 +610,15 @@ export const TOPBAR_CSS = `
 }
 
 .pt-hoverpop[data-kind='feedList'] {
-  width: min(360px, calc(100vw - 24px));
+  width: min(440px, calc(100vw - 24px));
 }
 
 .pt-hoverpop[data-kind='historyList'] {
-  width: min(420px, calc(100vw - 24px));
+  width: min(480px, calc(100vw - 24px));
 }
 
 .pt-hoverpop[data-kind='favPanel'] {
-  width: min(580px, calc(100vw - 24px));
+  width: min(660px, calc(100vw - 24px));
 }
 
 .pt-hoverpop[data-kind='vipPanel'] {
@@ -810,8 +810,8 @@ export const TOPBAR_CSS = `
 .pt-hp-feed {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  padding: 6px;
+  gap: 10px;
+  padding: 8px;
   border-radius: var(--mui-radius-s);
   color: inherit;
   text-decoration: none;
@@ -823,9 +823,9 @@ export const TOPBAR_CSS = `
 }
 
 .pt-hp-feed__avatar {
-  flex: 0 0 32px;
-  width: 32px;
-  height: 32px;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
   border-radius: var(--mui-radius-full);
   object-fit: cover;
 }
@@ -845,8 +845,8 @@ export const TOPBAR_CSS = `
 
 .pt-hp-feed__title {
   color: var(--mui-mat-glass-fg);
-  font-size: 13px;
-  line-height: 1.4;
+  font-size: 14px;
+  line-height: 1.45;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -862,8 +862,9 @@ export const TOPBAR_CSS = `
 .pt-hp-history {
   height: auto;
   min-height: 32px;
-  padding: 4px 6px;
-  align-items: flex-start;
+  gap: 10px;
+  padding: 8px;
+  align-items: center;
 }
 
 .pt-hp-duration {
@@ -889,8 +890,8 @@ export const TOPBAR_CSS = `
 
 .pt-hp-history__title {
   color: var(--mui-mat-glass-fg);
-  font-size: 13px;
-  line-height: 1.4;
+  font-size: 14px;
+  line-height: 1.45;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -899,7 +900,7 @@ export const TOPBAR_CSS = `
 
 .pt-hp-history__meta {
   color: var(--mui-mat-glass-fg-muted);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.35;
 }
 
@@ -907,7 +908,7 @@ export const TOPBAR_CSS = `
 .pt-hp-favlayout {
   display: flex;
   align-items: stretch;
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
 }
 
@@ -916,15 +917,15 @@ export const TOPBAR_CSS = `
 }
 
 .pt-hp-favfolders {
-  flex: 0 0 152px;
+  flex: 0 0 184px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
-  max-height: 360px;
+  max-height: 420px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding-right: 6px;
+  padding-right: 8px;
   border-right: 1px solid var(--mui-color-divider);
   scrollbar-width: thin;
 }
@@ -933,9 +934,9 @@ export const TOPBAR_CSS = `
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
-  max-height: 360px;
+  max-height: 420px;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-right: 2px;
@@ -947,10 +948,10 @@ export const TOPBAR_CSS = `
   align-items: flex-start;
   gap: 10px;
   min-width: 0;
-  padding: 6px;
+  padding: 8px;
   border-radius: var(--mui-radius-s);
   color: var(--mui-mat-glass-fg);
-  font-size: 13px;
+  font-size: 14px;
   text-decoration: none;
   transition: background-color var(--mui-dur-fast) var(--mui-ease-out);
 }
@@ -961,9 +962,9 @@ export const TOPBAR_CSS = `
 
 .pt-hp-fav__thumb {
   position: relative;
-  flex: 0 0 96px;
-  width: 96px;
-  height: 54px;
+  flex: 0 0 128px;
+  width: 128px;
+  height: 72px;
   border-radius: var(--mui-radius-xs);
   overflow: hidden;
   background: var(--mui-color-overlay-hover);
@@ -982,12 +983,12 @@ export const TOPBAR_CSS = `
   bottom: 4px;
   display: inline-flex;
   align-items: center;
-  height: 16px;
-  padding: 0 4px;
+  height: 18px;
+  padding: 0 5px;
   border-radius: var(--mui-radius-xs);
   background: var(--mui-color-surface-inverse);
   color: var(--mui-color-on-surface-inverse);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   line-height: 1;
   font-variant-numeric: tabular-nums;
@@ -996,7 +997,7 @@ export const TOPBAR_CSS = `
 .pt-hp-fav__body {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   flex: 1 1 auto;
   min-width: 0;
 }
@@ -1007,22 +1008,22 @@ export const TOPBAR_CSS = `
   -webkit-box-orient: vertical;
   overflow: hidden;
   color: var(--mui-mat-glass-fg);
-  font-size: 13px;
-  line-height: 1.4;
+  font-size: 14px;
+  line-height: 1.45;
 }
 
 .pt-hp-fav__author {
   color: var(--mui-mat-glass-fg-muted);
-  font-size: 11px;
-  line-height: 1.35;
+  font-size: 12px;
+  line-height: 1.4;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .pt-hp-favfoot {
-  margin-top: 8px;
-  padding-top: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
   border-top: 1px solid var(--mui-color-divider);
 }
 
@@ -1030,10 +1031,10 @@ export const TOPBAR_CSS = `
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 32px;
+  height: 36px;
   border-radius: var(--mui-radius-s);
   color: var(--mui-color-primary-text);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   text-decoration: none;
   transition: background-color var(--mui-dur-fast) var(--mui-ease-out);
@@ -1061,17 +1062,17 @@ export const TOPBAR_CSS = `
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
   flex: 0 0 auto;
   width: 100%;
-  height: 32px;
-  padding: 0 8px;
+  height: 40px;
+  padding: 0 10px;
   border: 0;
   border-radius: var(--mui-radius-s);
   background: transparent;
   color: var(--mui-mat-glass-fg-muted);
   font-family: inherit;
-  font-size: 12px;
+  font-size: 14px;
   text-align: left;
   cursor: pointer;
   transition:
@@ -1105,7 +1106,7 @@ export const TOPBAR_CSS = `
 .pt-hp-folder__count {
   flex: 0 0 auto;
   color: var(--mui-mat-glass-fg-muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
@@ -1465,18 +1466,18 @@ export const TOPBAR_CSS = `
 }
 
 .pt-hp-feed__cover {
-  flex: 0 0 80px;
-  width: 80px;
-  height: 45px;
+  flex: 0 0 112px;
+  width: 112px;
+  height: 63px;
   border-radius: var(--mui-radius-xs);
   object-fit: cover;
 }
 
 .pt-hp-history__thumb {
   position: relative;
-  flex: 0 0 80px;
-  width: 80px;
-  height: 45px;
+  flex: 0 0 136px;
+  width: 136px;
+  height: 76px;
   border-radius: var(--mui-radius-xs);
   overflow: hidden;
   background: var(--mui-color-overlay-hover);
@@ -1491,11 +1492,11 @@ export const TOPBAR_CSS = `
 
 .pt-hp-history__thumb .pt-hp-duration {
   position: absolute;
-  right: 3px;
-  bottom: 3px;
-  height: 16px;
-  padding: 0 4px;
-  font-size: 10px;
+  right: 4px;
+  bottom: 4px;
+  height: 18px;
+  padding: 0 5px;
+  font-size: 11px;
 }
 
 .pt-hp-history__body {
@@ -1528,6 +1529,7 @@ export const TOPBAR_CSS = `
   width: min(max(100%, 340px), calc(100vw - 24px));
   max-height: 420px;
   overflow: auto;
+  overscroll-behavior: contain;
   padding: 8px;
   border-radius: var(--mui-radius-l);
   background: var(--mui-mat-glass-bg);

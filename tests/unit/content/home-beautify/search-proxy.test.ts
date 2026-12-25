@@ -16,6 +16,7 @@ import {
   findOriginalSearchInput,
   readOriginalSearchPanel,
   requestSearchPanel,
+  submitOriginalSearch,
   syncOriginalSearchInput,
 } from '../../../../src/content/home-beautify/search-proxy';
 
@@ -242,5 +243,33 @@ describe('search-proxy：同步 / 解析 / 动作', () => {
 
     const viaRequest = await requestSearchPanel(document, '新词', { timeoutMs: 200 });
     expect(viaRequest?.kind).toBe('suggestions');
+  });
+
+  it('submitOriginalSearch：同步隐藏 input 并点原站提交按钮（B站 自己写搜索历史）', () => {
+    document.body.innerHTML =
+      '<form id="nav-searchform">' +
+      '<input class="nav-search-input" value="旧词" />' +
+      '<div class="nav-search-btn"></div>' +
+      '</form>';
+    const btn = document.querySelector<HTMLElement>('.nav-search-btn')!;
+    const onBtn = vi.fn();
+    const onSubmit = vi.fn((ev: Event) => ev.preventDefault());
+    btn.addEventListener('click', onBtn);
+    document.querySelector('form')!.addEventListener('submit', onSubmit);
+
+    expect(submitOriginalSearch(document, '新关键词')).toBe(true);
+    expect(document.querySelector<HTMLInputElement>('.nav-search-input')!.value).toBe('新关键词');
+    expect(onBtn).toHaveBeenCalledTimes(1);
+    expect(onSubmit).not.toHaveBeenCalled(); // 按钮 handler 已处理，不重复派发 submit
+  });
+
+  it('submitOriginalSearch：无提交按钮时退回 form submit；无 input 返回 false', () => {
+    document.body.innerHTML = '<form><input class="nav-search-input" /></form>';
+    const onSubmit = vi.fn((ev: Event) => ev.preventDefault());
+    document.querySelector('form')!.addEventListener('submit', onSubmit);
+    expect(submitOriginalSearch(document, 'abc')).toBe(true);
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    document.body.innerHTML = '';
+    expect(submitOriginalSearch(document, 'abc')).toBe(false);
   });
 });

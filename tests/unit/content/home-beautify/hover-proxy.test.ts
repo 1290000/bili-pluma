@@ -27,6 +27,8 @@ import {
   HOVER_WAIT_MS,
   ORIG_HOVER_WRAPPERS,
   normalizeVpopProtocols,
+  readHoverModel,
+  requestMoreDynamic,
   resetHoverCache,
   resolveOriginalWrapper,
   triggerHover,
@@ -790,5 +792,78 @@ describe('v3.1 原站动作代理（triggerHoverAction）', () => {
     if (model?.kind !== 'favPanel') throw new Error('kind');
     expect(model.folders[2]?.active).toBe(true);
     expect(model.items.map((it) => it.title)).toEqual(['稍后再看的视频']);
+  });
+});
+
+describe('动态浮层下滑加载更多 + 头像数字稳定等待', () => {
+  const dynCard = (title: string, id: string) =>
+    `<a data-mod="top_right_bar_window_dynamic" href="//www.bilibili.com/video/${id}"><div class="header-dynamic-list-item"><div class="title-text">${title}</div></div></a>`;
+
+  it('requestMoreDynamic：向 #biliHeaderDynScrollCon 派发 scroll，等原站追加条目后返回 vpop', async () => {
+    document.body.innerHTML =
+      '<div class="dynamic-entry"><div class="v-popover-wrap"><div class="v-popover">' +
+      dynCard('动态一', 'BV1') +
+      dynCard('动态二', 'BV2') +
+      '</div></div></div>' +
+      '<div id="biliHeaderDynScrollCon"></div>';
+    const scroll = document.querySelector<HTMLElement>('#biliHeaderDynScrollCon')!;
+    const vp = document.querySelector<HTMLElement>('.v-popover')!;
+    let loaded = false;
+    scroll.addEventListener('scroll', () => {
+      loaded = true;
+      vp.insertAdjacentHTML('beforeend', dynCard('动态三', 'BV3') + dynCard('动态四', 'BV4'));
+    });
+
+    const result = await requestMoreDynamic(document, 2, 400);
+    expect(loaded).toBe(true);
+    expect(result).toBe(vp);
+    const model = extractHoverPanel('dynamic', vp);
+    if (model?.kind !== 'feedList') throw new Error('kind');
+    expect(model.items.map((it) => it.title)).toEqual(['动态一', '动态二', '动态三', '动态四']);
+
+    // 已到底（scroll 不再追加）→ 超时返回 null
+    expect(await requestMoreDynamic(document, 4, 100)).toBeNull();
+  });
+
+  it('avatar：关注数从 0 异步回填为真值后才就绪，不缓存 0', async () => {
+    document.body.innerHTML =
+      '<div class="header-avatar-wrap"><a class="header-entry-mini"></a><div class="v-popover-wrap"><div class="v-popover">' +
+      '<div class="avatar-panel-popover">' +
+      '<div class="coins-item"><a><span class="coin-item__text">硬币:</span><span class="coin-item__num">12</span></a></div>' +
+      '<div class="coins-item"><a><span class="coin-item__text">B币:</span><span class="coin-item__num">0.5</span></a></div>' +
+      '<div class="single-count-item"><div class="count-num">0</div><div class="count-text">关注</div></div>' +
+      '<div class="single-count-item"><div class="count-num">0</div><div class="count-text">粉丝</div></div>' +
+      '<div class="single-count-item"><div class="count-num">0</div><div class="count-text">动态</div></div>' +
+      '</div></div></div></div>';
+    const wrap = document.querySelector('.v-popover-wrap')!;
+    setTimeout(() => {
+      wrap.querySelector('.single-count-item .count-num')!.textContent = '100';
+    }, 100);
+
+    const vpop = await triggerHover(document, 'avatar', { timeoutMs: 2500 });
+    expect(vpop).not.toBeNull();
+    const model = extractHoverPanel('avatar', vpop!);
+    if (model?.kind !== 'accountPanel') throw new Error('kind');
+    expect(model.stats.find((s) => s.label === '关注')?.value).toBe('100');
+  });
+
+  it('readHoverModel：浮层打开期间可读到隐藏 vpop 异步回填后的最新统计（ADR 0068）', () => {
+    document.body.innerHTML =
+      '<div class="header-entry-mini"><div class="v-popover-wrap"><div class="v-popover">' +
+      '<div class="avatar-panel-popover">' +
+      '<div class="coins-item"><a><span class="coin-item__text">硬币:</span><span class="coin-item__num">12</span></a></div>' +
+      '<div class="coins-item"><a><span class="coin-item__text">B币:</span><span class="coin-item__num">0.5</span></a></div>' +
+      '<div class="single-count-item"><div class="count-num">0</div><div class="count-text">关注</div></div>' +
+      '<div class="single-count-item"><div class="count-num">0</div><div class="count-text">粉丝</div></div>' +
+      '<div class="single-count-item"><div class="count-num">0</div><div class="count-text">动态</div></div>' +
+      '</div></div></div></div>';
+    const first = readHoverModel(document, 'avatar');
+    if (first?.kind !== 'accountPanel') throw new Error('kind');
+    expect(first.stats.find((s) => s.label === '关注')?.value).toBe('0');
+
+    document.querySelector('.single-count-item .count-num')!.textContent = '100';
+    const second = readHoverModel(document, 'avatar');
+    if (second?.kind !== 'accountPanel') throw new Error('kind');
+    expect(second.stats.find((s) => s.label === '关注')?.value).toBe('100');
   });
 });
