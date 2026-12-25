@@ -43,6 +43,15 @@
 import { ensurePanelHost, removePanelHost } from '@/src/content/panel/host';
 import { mountSidebar, PANEL_CSS } from '@/src/content/panel/sidebar';
 import {
+  PANEL_CLOSED_EVENT,
+  PANEL_INLINE_ENTRY_ATTR,
+  PANEL_OPEN_ATTR,
+  PANEL_READY_ATTR,
+  PANEL_TOGGLE_EVENT,
+  PANEL_UPDATE_ATTR,
+  TOPBAR_HOST_ID,
+} from '@shared/constants/panel-bridge';
+import {
   mountPanelBody,
   NOTICE_LOAD_FAILED,
   NOTICE_LOGOUT_REFRESH_FAILED,
@@ -62,6 +71,12 @@ import {
   type LoginPoller,
 } from '@/src/content/panel/login-poller';
 import { resolvePrimaryCard } from '@shared/utils/primary-card';
+import { AMBILIGHT_DIFFUSION_DEFAULT, type AmbilightDiffusion } from '@shared/types/ambilight';
+import {
+  HOME_BEAUTIFY_DEFAULTS,
+  normalizeHomeBeautifySettings,
+  type HomeBeautifySettings,
+} from '@shared/types/home-beautify';
 import type { StreamingIdentity } from '@shared/constants/streaming-identity';
 import { isVaultChange } from '@shared/constants/storage-keys';
 import { parsePlayPage } from '@shared/utils/video-page';
@@ -80,13 +95,27 @@ import { currentVersion } from '@platform/update/version';
  */
 import { normalizeUpdateState, toStatusView } from '@core/update/state';
 import {
+  AMBILIGHT_DIFFUSION_KEY,
+  AMBILIGHT_ENABLED_KEY,
+  HOME_BEAUTIFY_ENABLED_KEY,
+  HOME_BEAUTIFY_SETTINGS_KEY,
   PANEL_ENTRY_ENABLED_KEY,
+  readAmbilightDiffusion,
+  readAmbilightEnabled,
   readCommentIpEnabled,
   readCommentTreeEnabled,
   readFeedAccountEnabled,
+  readHomeBeautifyEnabled,
   readPanelEntryEnabled,
+  readPanelFloatPos,
+  readRawHomeBeautifySettings,
+  writeAmbilightDiffusion,
+  writeAmbilightEnabled,
   writeCommentIpEnabled,
   writeCommentTreeEnabled,
+  writeHomeBeautifyEnabled,
+  writeHomeBeautifySettings,
+  writePanelFloatPos,
 } from '@platform/storage/ui-prefs-store';
 /**
  * 孤儿态自愈提示（task-33）。
@@ -104,6 +133,8 @@ import {
 // tokens.css 的**原始文本**，注入 shadow root 用。
 // ⚠️ 不能用 <link>：CSS 变量不穿透 shadow 边界，必须把规则塞进 shadow 内部
 import tokensCss from '@/src/design/tokens.css?raw';
+// B-lite（ADR 0056）：`--mui-*` 令牌（面板颜色已改引它；host 侧 `scopeKitTokensForShadow` 重写 `:root` → `:host`）
+import muiTokensCss from '@/src/ui-kit/tokens.css?raw';
 
 /**
  * 当前页是不是受支持的播放页。
@@ -167,19 +198,23 @@ export default defineContentScript({
    * ⚠️ 字面量，不能引用共享常量：WXT 生成 manifest 时对入口文件做**静态分析**，
    * 取不到跨文件常量的值（换成常量会让 manifest 里 `matches` 变空 = 扩展不注入）。
    *
-   * **四个域**都要，而且**一个播放页模式都不许出现**：
+   * **五个域**都要，而且**一个播放页模式都不许出现**：
    * 一旦含 `video/*` 或 `bangumi/play/*`，`check-page-gate.mjs` 规则 2c 的反向断言
    * 会把它判成"又一个播放页入口"（那个入口的规矩是「改 `content.ts`」，
-   * 不是新开一个）。所以这里只写四个具体域：`www` / `live` / `search` / `space`。
+   * 不是新开一个）。所以这里只写五个具体域：`www` / `live` / `search` / `space` / `t`。
    *
    * ⚠️ `space` 不能省（2026-11-28，ADR 0048）：UP 主主页 / 动态 / 投稿 / 合集
    * 全在 `space.bilibili.com` 这个**独立子域**，缺它 → 贴边条整块不出现。
+   *
+   * ⚠️ `t` 不能省（2026-12-25，ADR 0062）：动态首页在 `t.bilibili.com`，顶栏 Pluma 按钮
+   * 通过 DOM 桥（`pluma:panel-toggle`）开合面板 —— 缺它 → 顶栏按钮点了没反应（构建不报错）。
    */
   matches: [
     '*://www.bilibili.com/*',
     '*://live.bilibili.com/*',
     '*://search.bilibili.com/*',
     '*://space.bilibili.com/*',
+    '*://t.bilibili.com/*',
   ],
 
   /** 不抢跑时序，见文件头 */
@@ -190,6 +225,8 @@ export default defineContentScript({
     let enabled = true;
     /** 已经挂上的侧栏句柄；`null` 表示当前没挂 */
     let sidebar: ReturnType<typeof mountSidebar> | null = null;
+    /** 顶栏 ↔ 面板 DOM 桥的清理函数（ADR 0061）：摘监听 + 清 documentElement 属性 */
+    let panelBridgeCleanup: (() => void) | null = null;
     /** 面板编排层句柄（Tab / 返回栈 / 写入） */
     let controller: PanelController | null = null;
     /**
@@ -744,6 +781,32 @@ export default defineContentScript({
     let commentTreeCache = false;
 
     /**
+     * ── 视频环境光的两个缓存（2026-12，BewlyCat 移植）──
+     *
+     * 与 IP 属地 / 树状楼中楼同形状：默认 `false` / `'gaussian'`，读失败回落默认；
+     * 两者互相独立，算法选择不随总开关清除。
+     */
+    let ambilightEnabledCache = false;
+    let ambilightDiffusionCache: AmbilightDiffusion = AMBILIGHT_DIFFUSION_DEFAULT;
+
+    /**
+     * ── 首页美化（2026-12-22，ADR 0052）──
+     *
+     * 总开关默认 `false`（严格 `=== true`）；设置缓存始终是归一化后的形状
+     * （唯一归一化在 `@shared/types/home-beautify`）。
+     */
+    let homeBeautifyEnabledCache = false;
+    let homeBeautifySettingsCache: HomeBeautifySettings = { ...HOME_BEAUTIFY_DEFAULTS };
+
+    /**
+     * ── 悬浮控件位置（ADR 0053）──
+     *
+     * `null` = 没存过 / 读失败 → 用默认 dock `{ right: 32, top: 74 }`（v3.1：原「换一换」按钮位置）。
+     * 只存位置，**不存 open**（每页默认收起）。
+     */
+    let panelFloatPosCache: { right: number; top: number } | null = null;
+
+    /**
      * 当前页是不是受支持的播放页 —— **每次取数重新解析**（2026-11-23，PLAN §3-F）。
      *
      * ## ⚠️ 曾经在这里缓存过一次，那是一处真实缺陷
@@ -928,6 +991,44 @@ export default defineContentScript({
       commentTreeCache = await readCommentTreeEnabled().catch(() => false);
     };
 
+    /** 读环境光总开关初值（挂载前调一次）。读失败按 `false`（fail-closed）。 */
+    const ensureAmbilightEnabledRead = async (): Promise<void> => {
+      ambilightEnabledCache = await readAmbilightEnabled().catch(() => false);
+    };
+
+    /** 读环境光算法初值（挂载前调一次）。读失败回落 `'gaussian'`。 */
+    const ensureAmbilightDiffusionRead = async (): Promise<void> => {
+      ambilightDiffusionCache = await readAmbilightDiffusion().catch(
+        () => AMBILIGHT_DIFFUSION_DEFAULT,
+      );
+    };
+
+    /**
+     * 读首页美化初值（挂载前调一次）。
+     *
+     * - `enabled` 严格 `=== true`（读失败按关，fail-closed）；
+     * - `settings` 读**原始值**后过一次 `normalizeHomeBeautifySettings()`
+     *   （唯一归一化在 shared/types；存储层只存取）。
+     */
+    const ensureHomeBeautifyRead = async (): Promise<void> => {
+      const [enabled, rawSettings] = await Promise.all([
+        readHomeBeautifyEnabled().catch(() => false),
+        readRawHomeBeautifySettings().catch(() => undefined),
+      ]);
+      homeBeautifyEnabledCache = enabled === true;
+      homeBeautifySettingsCache = normalizeHomeBeautifySettings(rawSettings);
+    };
+
+    /**
+     * 读悬浮控件位置（挂载前调一次）。读失败 / 非法形状 → `null`（默认 dock）。
+     * v3.1 迁移：旧默认 dock `{16,132}` 视为未自定义 → 回 `null` 走新默认 `{32,74}`
+     * （原「换一换」按钮位置）；用户自己拖过的其它坐标保持不动。
+     */
+    const ensurePanelFloatPosRead = async (): Promise<void> => {
+      const stored = await readPanelFloatPos().catch(() => null);
+      panelFloatPosCache = stored && stored.right === 16 && stored.top === 132 ? null : stored;
+    };
+
     /**
      * 拨开关 → 写 `storage.local`。
      *
@@ -995,12 +1096,14 @@ export default defineContentScript({
         sidebar = null;
         // 面板整个没了，轮询没有意义（否则关闭开关后还在每 3 秒发一次消息）
         stopPolling();
+        panelBridgeCleanup?.();
+        panelBridgeCleanup = null;
         removePanelHost();
         return;
       }
       // 已挂就不重建：ensurePanelHost 幂等，但 build 只在新建时跑一次
       if (sidebar !== null) return;
-      const shadow = ensurePanelHost(tokensCss, PANEL_CSS, (s) => {
+      const shadow = ensurePanelHost(tokensCss, PANEL_CSS, muiTokensCss, (s) => {
         /**
          * 建主体 → 塞进 sheet。
          *
@@ -1069,6 +1172,58 @@ export default defineContentScript({
             return writing;
           },
           /**
+           * ── 视频环境光（BewlyCat 移植）──
+           *
+           * 与 IP 属地同形：直接写 `storage.local`，闭包返回 Promise 供面板
+           * 乐观更新失败时回滚 + `showNotice()`。播放页侧靠 `onChanged`
+           * 实时启停 / 热切换，无需刷新页面。
+           */
+          ambilightEnabled: ambilightEnabledCache,
+          toggleAmbilight: (next) => {
+            const writing = writeAmbilightEnabled(next);
+            void writing.then(() => {
+              ambilightEnabledCache = next;
+            });
+            return writing;
+          },
+          ambilightDiffusion: ambilightDiffusionCache,
+          setAmbilightDiffusion: (next) => {
+            const writing = writeAmbilightDiffusion(next);
+            void writing.then(() => {
+              ambilightDiffusionCache = next;
+            });
+            return writing;
+          },
+          /**
+           * ── 首页美化（2026-12-22，ADR 0052）──
+           *
+           * 与 ambilight 同形：直接写 `storage.local`，闭包返回 Promise 供面板
+           * 乐观更新失败时回滚 + `showNotice()`。
+           *
+           * ⚠️ 写失败**不要 catch 吞掉** —— 面板靠这个 Promise 的 reject 回滚本地镜像。
+           * 设置是整块对象：`setHomeBeautify(patch)` 在入口合并 + 归一化后写；
+           * `resetHomeBeautify` 只重置 4 个参数（不碰总开关）。
+           */
+          homeBeautifyEnabled: homeBeautifyEnabledCache,
+          homeBeautifySettings: homeBeautifySettingsCache,
+          toggleHomeBeautify: async (next) => {
+            await writeHomeBeautifyEnabled(next);
+            homeBeautifyEnabledCache = next;
+          },
+          setHomeBeautify: async (patch) => {
+            const next = normalizeHomeBeautifySettings({
+              ...homeBeautifySettingsCache,
+              ...patch,
+            });
+            await writeHomeBeautifySettings(next);
+            homeBeautifySettingsCache = next;
+          },
+          resetHomeBeautify: async () => {
+            const next = { ...HOME_BEAUTIFY_DEFAULTS };
+            await writeHomeBeautifySettings(next);
+            homeBeautifySettingsCache = next;
+          },
+          /**
            * ⚠️ 每次 `refreshModel()` 都**重新读缓存**，不是把值拷进去。
            *
            * `mountPanelBody()` 只在面板**首次挂载**时跑一次，而
@@ -1111,7 +1266,31 @@ export default defineContentScript({
            * `paint()` 的 `if (sidebar !== null) return` 短路了所有后续取数。
            * 用户重新 hover 就刷新，是最自然、零成本的修复。
            */
-          onOpen: () => cycler.open(),
+          onOpen: () => {
+            document.documentElement.setAttribute(PANEL_OPEN_ATTR, 'true');
+            cycler.open();
+          },
+          /**
+           * 收起面板（ADR 0061）：同步 `documentElement[data-pluma-panel-open]` 给顶栏按钮，
+           * 并广播 `PANEL_CLOSED_EVENT` 让顶栏把焦点还给 Pluma 按钮（胶囊隐藏时没有别处可还）。
+           */
+          onClose: () => {
+            document.documentElement.setAttribute(PANEL_OPEN_ATTR, 'false');
+            document.dispatchEvent(new CustomEvent(PANEL_CLOSED_EVENT));
+          },
+          /**
+           * ── 悬浮控件位置（ADR 0053）──
+           *
+           * 初始位置来自 `pluma:panel-float-pos`（`null` → 默认 dock）；
+           * 拖拽松手 / 重置时回调：先更新缓存（下次重挂载不退回默认），
+           * 再写 `storage.local`。**写失败不弹提示**：位置是手感偏好，
+           * 写丢了下一次拖拽就重写，不值得打断用户。
+           */
+          initialPosition: panelFloatPosCache,
+          onPositionChange: (p) => {
+            panelFloatPosCache = p;
+            void writePanelFloatPos(p).catch(() => undefined);
+          },
           /**
            * ## 收起面板**不再**停轮询（2026-11-16 改）
            *
@@ -1139,7 +1318,52 @@ export default defineContentScript({
          * 那时还没有 sidebar 可接；`setUpdateSink()` 内部会回放当前状态，
          * 所以不存在"接晚了丢掉一次信号"的问题。
          */
-        body.setUpdateSink((available) => sidebar?.setUpdateDot(available));
+        document.documentElement.setAttribute(PANEL_OPEN_ATTR, 'false');
+        document.documentElement.setAttribute(PANEL_READY_ATTR, 'true');
+        /**
+         * ── 顶栏 Pluma 按钮 ↔ 面板（ADR 0061）──
+         *
+         * - 顶栏按钮点击 → `document` 上的 `PANEL_TOGGLE_EVENT` → 这里切换开合；
+         * - 顶栏宿主存在 → 隐藏悬浮胶囊（入口已迁入顶栏）；顶栏消失 / 美化关闭 → 恢复胶囊；
+         * - 清理函数在面板关闭 / 扩展失效时摘监听并清掉两个 documentElement 属性。
+         */
+        const onPanelToggle = (): void => {
+          if (!sidebar) return;
+          if (sidebar.isOpen()) sidebar.close();
+          else sidebar.open();
+        };
+        document.addEventListener(PANEL_TOGGLE_EVENT, onPanelToggle);
+        const syncCapsuleVisibility = (): void => {
+          const root = document.documentElement;
+          sidebar?.setCapsuleHidden(
+            document.getElementById(TOPBAR_HOST_ID) !== null ||
+              root.hasAttribute(PANEL_INLINE_ENTRY_ATTR),
+          );
+        };
+        syncCapsuleVisibility();
+        let topbarObserver: MutationObserver | null = null;
+        if (typeof MutationObserver !== 'undefined') {
+          topbarObserver = new MutationObserver(syncCapsuleVisibility);
+          // 顶栏宿主挂在 documentElement 下（content-home 的 createTopbar）→ 只看直接子节点；
+          // 直播页的内联入口（ADR 0065）是 documentElement 上的属性 → 同时看属性
+          topbarObserver.observe(document.documentElement, {
+            childList: true,
+            attributes: true,
+            attributeFilter: [PANEL_INLINE_ENTRY_ATTR],
+          });
+        }
+        panelBridgeCleanup = () => {
+          document.removeEventListener(PANEL_TOGGLE_EVENT, onPanelToggle);
+          topbarObserver?.disconnect();
+          topbarObserver = null;
+          document.documentElement.removeAttribute(PANEL_OPEN_ATTR);
+          document.documentElement.removeAttribute(PANEL_UPDATE_ATTR);
+          document.documentElement.removeAttribute(PANEL_READY_ATTR);
+        };
+        body.setUpdateSink((available) => {
+          sidebar?.setUpdateDot(available);
+          document.documentElement.toggleAttribute(PANEL_UPDATE_ATTR, available);
+        });
       });
       if (shadow === null) {
         sidebar = null;
@@ -1181,6 +1405,10 @@ export default defineContentScript({
      * 读失败按 `false`，不影响面板出现。
      */
     await ensureCommentTreeRead();
+    await ensureAmbilightEnabledRead();
+    await ensureAmbilightDiffusionRead();
+    await ensureHomeBeautifyRead();
+    await ensurePanelFloatPosRead();
     paint();
 
     /**
@@ -1237,6 +1465,39 @@ export default defineContentScript({
        */
       if (isVaultChange(Object.keys(changes))) {
         void loadOnce();
+      }
+
+      /**
+       * 视频环境光：两个键各刷各的缓存，不派生、不联动。
+       * 非法算法字符串落到默认值（与 store 的白名单同口径）。
+       */
+      const ambilightEnabledChange = changes[AMBILIGHT_ENABLED_KEY];
+      if (ambilightEnabledChange) {
+        ambilightEnabledCache = ambilightEnabledChange.newValue === true;
+      }
+      const ambilightDiffusionChange = changes[AMBILIGHT_DIFFUSION_KEY];
+      if (ambilightDiffusionChange) {
+        const raw = ambilightDiffusionChange.newValue;
+        ambilightDiffusionCache =
+          raw === 'gaussian' || raw === 'poisson' ? raw : AMBILIGHT_DIFFUSION_DEFAULT;
+      }
+
+      /**
+       * 首页美化：两个键各刷各的缓存（与 ambilight 同形）。
+       *
+       * - `enabled` 严格 `=== true`（`'true'` / `1` / 键被删都算关）；
+       * - `settings` 重新 normalize（脏值 / 键被删 → 默认）。
+       * 只更新缓存，不推 controller —— `content-home` 自己监听同样的键。
+       */
+      const homeBeautifyEnabledChange = changes[HOME_BEAUTIFY_ENABLED_KEY];
+      if (homeBeautifyEnabledChange) {
+        homeBeautifyEnabledCache = homeBeautifyEnabledChange.newValue === true;
+      }
+      const homeBeautifySettingsChange = changes[HOME_BEAUTIFY_SETTINGS_KEY];
+      if (homeBeautifySettingsChange) {
+        homeBeautifySettingsCache = normalizeHomeBeautifySettings(
+          homeBeautifySettingsChange.newValue,
+        );
       }
 
       const change = changes[PANEL_ENTRY_ENABLED_KEY];
@@ -1373,6 +1634,8 @@ export default defineContentScript({
       stopPolling();
       sidebar = null;
       controller = null;
+      panelBridgeCleanup?.();
+      panelBridgeCleanup = null;
       removePanelHost();
     });
   },

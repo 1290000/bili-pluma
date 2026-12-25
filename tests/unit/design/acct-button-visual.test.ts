@@ -76,7 +76,7 @@ describe('★★★ `.acct-btn` 基础：一眼是个按钮', () => {
 
   it('★★★ 描边用 `--pluma-line-strong`（暗色下才立得住）', () => {
     const body = bodyOf(panelCss(), '.acct-btn');
-    expect(body).toContain('var(--pluma-line-strong)');
+    expect(body).toContain('var(--mui-color-outline)');
   });
 
   it('★★★ 有 `:focus-visible` 焦点环（原来完全没有）', () => {
@@ -85,7 +85,7 @@ describe('★★★ `.acct-btn` 基础：一眼是个按钮', () => {
      */
     const body = bodyOf(panelCss(), '.acct-btn:focus-visible');
     expect(body).toContain('outline');
-    expect(body).toContain('var(--pluma-accent)');
+    expect(body).toContain('var(--mui-color-primary)');
   });
 
   it('★★ 有 `:active` 即时反馈，且**只动 filter**（不位移）', () => {

@@ -615,6 +615,11 @@ const DISPLAY_ACTS = {
   /** 评论 IP 属地开关（ADR 0049）：本文件不关心它，给"关着" */
   commentIpEnabled: false,
   toggleCommentIp: () => undefined,
+  /** 视频环境光（BewlyCat 移植）：四个字段在 displayTab 里必填，桩里给缺省值 */
+  ambilightEnabled: false,
+  toggleAmbilight: () => undefined,
+  ambilightDiffusion: 'gaussian' as const,
+  setAmbilightDiffusion: () => undefined,
 } as const;
 
 describe('账号 Tab', () => {

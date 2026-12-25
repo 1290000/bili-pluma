@@ -237,3 +237,15 @@ describe('★★ refreshModel 的身份来源（B-1/B-2/B-3）', () => {
     ).toBe(false);
   });
 });
+
+describe('★★ 直播页内联入口 → 隐藏面板胶囊（ADR 0065）', () => {
+  it('syncCapsuleVisibility 同时认「顶栏宿主存在」与「inline-entry 属性」，并观察该属性', () => {
+    /**
+     * 反例：删掉 `PANEL_INLINE_ENTRY_ATTR` 判定 → 直播页美化后胶囊与顶栏内联入口同时出现；
+     * 删掉 `attributeFilter` → 入口挂载 / 卸载时胶囊不会自动隐藏 / 恢复。
+     */
+    expect(ENTRY).toContain('PANEL_INLINE_ENTRY_ATTR');
+    expect(ENTRY).toContain('root.hasAttribute(PANEL_INLINE_ENTRY_ATTR)');
+    expect(ENTRY).toContain('attributeFilter: [PANEL_INLINE_ENTRY_ATTR]');
+  });
+});

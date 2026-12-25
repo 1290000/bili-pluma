@@ -1,5 +1,6 @@
 /**
- * 页内侧栏面板的 **Shadow DOM 宿主** —— 原生 DOM，不用 Preact（`AGENTS.md` §5.3）。
+ * 页内面板的 **Shadow DOM 宿主** —— 当前仍是原生 DOM（面板迁 Preact 的分期见 ADR 0056；
+ * `AGENTS.md` §5.3 已修订为「页内注入 UI 一律 `@ui-kit`（Preact）+ closed Shadow」）。
  *
  * ## 结构照抄 `badge.ts`，不另写一套
  *
@@ -20,15 +21,23 @@
  * `TypeError` 的代价是一整块 UI 不出现。**"时序上不可能"是推理，"实测可能"是事实**，
  * 这一行保留 `AGENTS.md` §1.5 的第二条（能实测就不要推理）。
  *
- * ## 为什么宿主本身带 `position: fixed` 与最高 z-index
+ * ## 宿主现在是**全视口 stage**（ADR 0053，2026-12-22 悬浮控件改造）
  *
- * 阶段 0 实测（ADR 0033）：直播页左侧被播放器 iframe 覆盖（`left:-20`, `w:1320`），
- * `z-index:2147483647` 的宿主在命中栈里 `shadowHostHitIndex: 0`（**最顶层**），
- * 点击不会被 iframe 吞掉。这条实测就是这两个样式值的依据，**不要随手下调**。
+ * 旧形态是左侧 `top:50%; transform:translateY(-50%)` 的小盒子；现在改成
+ * `left/top/right/bottom: 0` 的全视口 stage —— 胶囊与面板的位置由 shadow 内的
+ * `.panel` 用 `right/top` 自己决定（可以拖到任意位置）。
  *
- * `pointer-events` 只开在展开出来的部件上（见 `sidebar.ts` 的 CSS），
- * 宿主盒子在静息态尽量不占点击区 —— 否则左侧那一条会挡住页面自己的元素。
+ * - **命中区在 shadow 内**：宿主与 `.panel` 都是 `pointer-events:none`，
+ *   只有 `.capsule` 与 `.sheet` 是 `auto` —— 所以全视口 stage 不会挡住页面。
+ * - ⚠️ 用 `left/top/right/bottom` **长写**，不用 `inset`：jsdom 老版本对 `inset`
+ *   的 cssText 解析不稳，长写无风险。
+ * - ⚠️ `z-index` 原值 **2147483647 不动**：阶段 0 实测（ADR 0033）直播页左侧被
+ *   播放器 iframe 覆盖（`left:-20`, `w:1320`）时，该值的宿主在命中栈里
+ *   `shadowHostHitIndex: 0`（**最顶层**），点击不会被 iframe 吞掉。**不要随手下调。**
  */
+
+import { scopeTokensCssForShadow } from '../home-beautify/css';
+import { scopeKitTokensForShadow } from '@ui-kit/scope';
 
 /** 宿主元素的 id：幂等注入与查找都靠它 */
 const HOST_ID = 'pluma-panel-host';
@@ -37,7 +46,51 @@ const HOST_ID = 'pluma-panel-host';
 let shadowRef: ShadowRoot | null = null;
 
 /**
- * 建出（或复用）宿主，并把 `tokens.css` 与给定样式塞进 shadow root。
+ * `data-theme` 的 matchMedia 监听清理函数（ADR 0056）。
+ *
+ * `scopeKitTokensForShadow()` 把 `--mui-*` 的深色块重写成 `:host([data-theme='dark'])` ——
+ * 所以宿主**必须**有 `data-theme`，否则深色令牌永远不生效（`[data-theme='dark']` 在
+ * shadow 里只匹配 shadow 内节点，不匹配宿主）。`removePanelHost()` 时摘掉监听。
+ */
+let themeCleanup: (() => void) | null = null;
+
+/** 给宿主写 `data-theme`（light | dark）并挂 `prefers-color-scheme` 监听；返回清理函数 */
+function applyHostTheme(host: HTMLElement): () => void {
+  const view = typeof document !== 'undefined' ? document.defaultView : null;
+  let mq: MediaQueryList | null = null;
+  try {
+    mq =
+      view && typeof view.matchMedia === 'function'
+        ? view.matchMedia('(prefers-color-scheme: dark)')
+        : null;
+  } catch {
+    mq = null;
+  }
+  const apply = (): void => {
+    const dark = mq?.matches === true;
+    host.dataset.theme = dark ? 'dark' : 'light';
+    host.style.colorScheme = dark ? 'dark' : 'light';
+  };
+  apply();
+  const onChange = (): void => {
+    apply();
+  };
+  try {
+    mq?.addEventListener?.('change', onChange);
+  } catch {
+    // 旧环境只有 addListener：忽略（主题退化为首次读到的值）
+  }
+  return () => {
+    try {
+      mq?.removeEventListener?.('change', onChange);
+    } catch {
+      // 忽略
+    }
+  };
+}
+
+/**
+ * 建出（或复用）宿主，并把 `tokens.css` / `@ui-kit/tokens.css` 与给定样式塞进 shadow root。
  *
  * 幂等：第二次调用**不会**插入第二个宿主，也不会重复 attachShadow
  * （`attachShadow` 对同一元素第二次调用会抛 `NotSupportedError`）。
@@ -46,14 +99,18 @@ let shadowRef: ShadowRoot | null = null;
  *   **必须传**：shadow root 内部拿不到外部样式表，CSS 变量不会穿透。
  *   **空串/纯空白会抛错**（不是静默降级）—— 理由见函数体内那段注释。
  * @param panelCss 面板自己的样式文本，排在 tokens **之后**（要依赖它定义的变量）。
+ * @param muiTokensCss `@ui-kit/tokens.css` 的原始文本（`--mui-*`，ADR 0056）。
+ *   **必须传**、空串同样抛错；注入前经 `scopeKitTokensForShadow()` 把 `:root` 重写成
+ *   `:host` / `:host([data-theme='dark'])`（shadow 里 `:root` 不匹配）。
  * @param build 在 shadow root 里搭 DOM 的回调。**只在新宿主建出时调用一次** ——
  *   事件监听都在这里绑，重复调用会绑多次。
  * @returns shadow root；建不出来时返回 `null`
- * @throws tokens 文本为空时抛错（**这是刻意的**，见函数体注释）
+ * @throws tokens / muiTokens 文本为空时抛错（**这是刻意的**，见函数体注释）
  */
 export function ensurePanelHost(
   tokensCss: string,
   panelCss: string,
+  muiTokensCss: string,
   build: (shadow: ShadowRoot) => void,
 ): ShadowRoot | null {
   // 已有宿主：直接复用。⚠️ 这里**不重跑 build**，否则每次 setEnabled 都会多绑一套监听
@@ -62,6 +119,8 @@ export function ensurePanelHost(
 
   // 宿主在但我们丢了引用（脚本被重载过）：删掉重建，避免挂上一个没人管的裸盒子
   existing?.remove();
+  themeCleanup?.();
+  themeCleanup = null;
   shadowRef = null;
 
   /**
@@ -87,6 +146,19 @@ export function ensurePanelHost(
     );
   }
 
+  /**
+   * 同款校验：`--mui-*` 令牌（ADR 0056）也是**必须传**的。
+   *
+   * 面板的颜色已改引 `--mui-*`（`PANEL_CSS`，B-lite T03）；漏传 / 空串时所有
+   * `var(--mui-*)` 落空 —— 又是一块"能点但没颜色"的裸面板。与 tokensCss 同一纪律：抛错。
+   */
+  if (typeof muiTokensCss !== 'string' || muiTokensCss.trim() === '') {
+    throw new Error(
+      '[pluma:panel] mui tokens.css 文本为空 —— 检查入口是否 `import muiTokensCss from "@/src/ui-kit/tokens.css?raw"`。' +
+        '空 --mui-* 会让面板的 MIUIX 令牌全部失效（颜色退回未定义），所以这里直接拒绝挂载。',
+    );
+  }
+
   const mount = document.body ?? document.documentElement;
   const host = document.createElement('div');
   host.id = HOST_ID;
@@ -98,19 +170,27 @@ export function ensurePanelHost(
    * 不会被页面样式表按优先级翻盘的写法。badge.ts 用的也是 inline 写法。
    */
   host.style.cssText =
-    'position:fixed;left:0;top:50%;transform:translateY(-50%);' +
-    'z-index:2147483647;pointer-events:none;';
+    'position:fixed;left:0;top:0;right:0;bottom:0;' + 'z-index:2147483647;pointer-events:none;';
 
   mount.appendChild(host);
+
+  // 主题：`--mui-*` 的深色块是 `:host([data-theme='dark'])`（scopeKitTokensForShadow 重写），靠它驱动
+  themeCleanup = applyHostTheme(host);
 
   const shadow = host.attachShadow({ mode: 'closed' });
 
   /**
    * ⚠️ tokens 必须在最前面：后面的面板样式依赖它定义的变量。
-   * 顺序反了不会报错，只会让所有 `var(--pluma-*)` 落到空值 —— 看起来"样式全丢了"。
+   * 顺序反了不会报错，只会让所有 `var(--pluma-*)` / `var(--mui-*)` 落到空值 —— 看起来"样式全丢了"。
+   *
+   * 两套令牌都先过作用域重写（ADR 0056）：
+   * - `--pluma-*`：`scopeTokensCssForShadow`（`tokens.css` 原样塞在 shadow 里 `:root` 不匹配，
+   *   只靠 `:host` 那半截生效；重写后干净且与顶栏一致）；
+   * - `--mui-*`：`scopeKitTokensForShadow`（`:root` / `:root[data-theme='dark']` / `:root[data-motion='off']`
+   *   → `:host` / `:host([data-theme='dark'])` / `:host([data-motion='off'])`）。
    */
   const tokenStyle = document.createElement('style');
-  tokenStyle.textContent = tokensCss;
+  tokenStyle.textContent = `${scopeTokensCssForShadow(tokensCss)}\n${scopeKitTokensForShadow(muiTokensCss)}`;
   shadow.appendChild(tokenStyle);
 
   const panelStyle = document.createElement('style');
@@ -131,6 +211,8 @@ export function ensurePanelHost(
  * 任何"从 body 上 removeChild"的写法在兜底路径下都摘不掉 → 面板永久残留。
  */
 export function removePanelHost(): void {
+  themeCleanup?.();
+  themeCleanup = null;
   document.getElementById(HOST_ID)?.remove();
   shadowRef = null;
 }

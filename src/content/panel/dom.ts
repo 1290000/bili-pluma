@@ -161,6 +161,137 @@ export function switchRow(input: {
   return row;
 }
 
+/**
+ * 一行「标签 + 互斥单选组」。
+ *
+ * 用于「显示」Tab 的扩散算法二选一：原生 `<input type="radio">` + 同名 `name`
+ * 保证互斥；禁用时**保留 value 与 checked**，只是点不动 —— 关掉总开关不该
+ * 抹掉用户选过的算法（架构 §3.4 / PRD §4.2）。
+ *
+ * 与 `switchRow` 同一纪律：只用 `textContent` 输出文案，整行点击阻断冒泡，
+ * 不写 `innerHTML`、不写页面 DOM。
+ */
+export function radioGroupRow(input: {
+  label: string;
+  hint?: string | undefined;
+  /** 同名互斥；调用方保证同一组里只有一份 */
+  name: string;
+  options: readonly { value: string; label: string }[];
+  value: string;
+  disabled?: boolean | undefined;
+  onSelect: (value: string) => void;
+}): HTMLElement {
+  const row = el('div', `row radio-row${input.disabled ? ' dim' : ''}`);
+
+  const labelBox = el('span', 'row-label');
+  labelBox.appendChild(el('span', undefined, input.label));
+  if (input.hint) labelBox.appendChild(el('span', 'row-hint', input.hint));
+  row.appendChild(labelBox);
+
+  const group = el('span', 'radio-group');
+  for (const option of input.options) {
+    const item = el('label', 'radio-item');
+    const radio = document.createElement('input');
+    radio.type = 'radio';
+    radio.name = input.name;
+    radio.value = option.value;
+    radio.checked = option.value === input.value;
+    radio.disabled = input.disabled === true;
+    radio.addEventListener('change', (ev) => {
+      ev.stopPropagation();
+      if (radio.checked) input.onSelect(option.value);
+    });
+    item.appendChild(radio);
+    item.appendChild(el('span', undefined, option.label));
+    group.appendChild(item);
+  }
+  row.appendChild(group);
+  row.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+  });
+  return row;
+}
+
+/**
+ * 一行「标签 + 滑块 + 数值」（2026-12-22，ADR 0052 美化 Tab）。
+ *
+ * ## 两个事件的语义**必须分开**（硬约定）
+ *
+ * | 事件 | 时机 | 做什么 |
+ * | --- | --- | --- |
+ * | `input` | 拖动中（每移动一步） | **只更新数值文本**（+ 可选 `onInput`），**不写存储** |
+ * | `change` | 松手 / 键盘步进 | 调 `onChange` → 编排层写存储 |
+ *
+ * 把 `onChange` 接到 `input` 上等于每拖动一像素就写一次 `storage.local` ——
+ * 既打爆写入频率，也会让乐观更新 + `render()` 在拖动中反复重建 DOM（滑块被拽回去）。
+ *
+ * ## 口径照 `switchRow`
+ *
+ * 只用 `textContent`、整行 `click` 阻断冒泡（防冒泡到 B站 页面）、`aria-label` 用
+ * 可见 label 文本（可见 label 是 `span` 不是 `<label for>`，直接给 aria-label 最稳）。
+ * `disabled` 时 range 禁用但**值保留**（关掉总开关不该抹掉用户选过的数值）。
+ */
+export function sliderRow(input: {
+  label: string;
+  hint?: string | undefined;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  format?: ((v: number) => string) | undefined;
+  disabled?: boolean | undefined;
+  dim?: boolean | undefined;
+  /** `input` 事件（拖动中）：只更新数值文本 / 回调，**不写存储** */
+  onInput?: ((v: number) => void) | undefined;
+  /** `change` 事件（松手 / 键盘步进）：写存储 */
+  onChange: (v: number) => void;
+}): HTMLElement {
+  const row = el('div', `row slider-row${input.dim ? ' dim' : ''}`);
+
+  const labelBox = el('span', 'row-label');
+  labelBox.appendChild(el('span', undefined, input.label));
+  if (input.hint) labelBox.appendChild(el('span', 'row-hint', input.hint));
+  row.appendChild(labelBox);
+
+  const format = input.format ?? ((v: number): string => String(v));
+
+  const box = el('span', 'slider-box');
+
+  const range = document.createElement('input');
+  range.type = 'range';
+  range.className = 'slider-input';
+  range.min = String(input.min);
+  range.max = String(input.max);
+  range.step = String(input.step);
+  range.value = String(input.value);
+  range.disabled = input.disabled === true;
+  range.setAttribute('aria-label', input.label);
+
+  const value = el('output', 'slider-value', format(input.value));
+
+  range.addEventListener('input', (ev) => {
+    ev.stopPropagation();
+    const v = Number(range.value);
+    value.textContent = format(v);
+    input.onInput?.(v);
+  });
+  range.addEventListener('change', (ev) => {
+    ev.stopPropagation();
+    input.onChange(Number(range.value));
+  });
+
+  box.appendChild(range);
+  box.appendChild(value);
+  row.appendChild(box);
+
+  // 整行点击都会冒泡到页面（首页推荐卡会跳走），统一拦掉
+  row.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+  });
+
+  return row;
+}
+
 /** 一个胶囊（状态点 + 文案）。`tone` 决定颜色，颜色全部来自 tokens.css */
 export function pill(text: string, tone: 'neutral' | 'good' | 'warn' | 'bad'): HTMLElement {
   return el('span', `pill pill-${tone}`, text);
@@ -408,6 +539,106 @@ export function iconDiagnostics(size = 16): SVGSVGElement {
   const path = document.createElementNS(NS, 'path');
   path.setAttribute('d', 'M4 12.5h4.2l2.1-5.4 3.1 10.4 2.1-5h4.5');
   svg.appendChild(path);
+
+  return svg;
+}
+
+/**
+ * Pluma 品牌标 —— 四角星 + 一枚小星（2026-12-22，ADR 0053 悬浮胶囊）。
+ *
+ * ## 为什么是星星而不是复用 `iconDiagnostics`
+ *
+ * 胶囊上的图标是**品牌标**（"这是 Pluma 的入口"），不是功能图标。
+ * 拿诊断的脉搏波形当品牌标会把「哪里坏了」读成这个入口的含义（误导）；
+ * 字符/emoji 则在不同平台字形不一（见 `iconClose` 的注释）。
+ *
+ * ## 口径照抄 `iconDiagnostics`（24 网格 / 1.75 线宽）
+ *
+ * `viewBox 0 0 24 24`、`fill="none"`、`stroke="currentColor"`、
+ * `stroke-width 1.75`、圆头圆角、`aria-hidden="true"`、`pointerEvents='none'`、
+ * `flex='0 0 auto'`。形状是**一条主 path + 一条小 path**（不是字符、不是 emoji）。
+ *
+ * @param size 图标边长（默认 16 —— 与 13px 的「Pluma」文案并排时视觉重量相当）
+ */
+export function iconSparkle(size = 16): SVGSVGElement {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  // 与 tokens.css 的 --pluma-icon-stroke 同一量级；SVG 属性不吃 CSS 变量，所以写常量
+  svg.setAttribute('stroke-width', '1.75');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  // 读屏用户靠按钮的 aria-label；图标本身没有语义 —— 不加这行会被念成"图形"
+  svg.setAttribute('aria-hidden', 'true');
+  // 命中区交给按钮，图标不吃指针事件
+  svg.style.pointerEvents = 'none';
+  svg.style.flex = '0 0 auto';
+
+  /** 主星：四角星，中心 (12,11)，尖角到 x=5/19、y=4/18 */
+  const main = document.createElementNS(NS, 'path');
+  main.setAttribute('d', 'M12 4l1.9 5.1L19 11l-5.1 1.9L12 18l-1.9-5.1L5 11l5.1-1.9z');
+  svg.appendChild(main);
+
+  /** 小星：右上角一枚同形小星，中心 (18.5,6.5) */
+  const spark = document.createElementNS(NS, 'path');
+  spark.setAttribute('d', 'M18.5 4.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z');
+  svg.appendChild(spark);
+
+  return svg;
+}
+
+/**
+ * 重置面板位置图标 —— 四角括号 + 中心小圆（2026-12-22，ADR 0053）。
+ *
+ * ## 与 `iconScan` 的区分
+ *
+ * 两者都是"四角取景框"，但中心不同：`iconScan` 是二维码示意（5×5 **方框**），
+ * 这里是「回正」的**小圆**。同一个面板里不会同时出现（scan 在账号页按钮里，
+ * recenter 在 sheet-head 里），但形状必须一眼可分。
+ *
+ * 口径与 `iconClose` / `iconScan` 一致：14 网格、`stroke-width 1.5`、圆头圆角、
+ * `aria-hidden="true"`、`pointerEvents='none'`、`flex='0 0 auto'`。
+ *
+ * @param size 图标边长（默认 14 —— 与 `.close` / `.diag-open` 的图标同档）
+ */
+export function iconRecenter(size = 14): SVGSVGElement {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 14 14');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.5');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  // 读屏用户靠按钮的 aria-label；图标本身没有语义
+  svg.setAttribute('aria-hidden', 'true');
+  svg.style.pointerEvents = 'none';
+  svg.style.flex = '0 0 auto';
+
+  // 四个角的 L 形取景框（内缩 1.5，线宽不贴网格边缘）
+  for (const d of [
+    'M1.5 4.5V1.5h3', // 左上
+    'M12.5 4.5V1.5h-3', // 右上
+    'M1.5 9.5v3h3', // 左下
+    'M12.5 9.5v3h-3', // 右下
+  ]) {
+    const p = document.createElementNS(NS, 'path');
+    p.setAttribute('d', d);
+    svg.appendChild(p);
+  }
+
+  /** 中心小圆（与 iconScan 的中心方框区分）：回到中心 = 重置位置 */
+  const center = document.createElementNS(NS, 'circle');
+  center.setAttribute('cx', '7');
+  center.setAttribute('cy', '7');
+  center.setAttribute('r', '1.5');
+  svg.appendChild(center);
 
   return svg;
 }

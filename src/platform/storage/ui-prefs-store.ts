@@ -13,6 +13,16 @@
  * 否则第一次安装（键不存在）会把角标当成关掉的 —— 用户会以为功能坏了。
  */
 
+import {
+  AMBILIGHT_DIFFUSION_DEFAULT,
+  AMBILIGHT_DIFFUSIONS,
+  type AmbilightDiffusion,
+} from '../../shared/types/ambilight';
+import {
+  normalizeHomeBeautifySettings,
+  type HomeBeautifySettings,
+} from '../../shared/types/home-beautify';
+
 const BADGE_KEY = 'pluma:badge-enabled';
 
 /** 供 content script 监听 `storage.onChanged` 时比对键名 */
@@ -331,5 +341,145 @@ export async function writeCleanPreferences(prefs: {
 }): Promise<void> {
   await chrome.storage.local.set({
     [CLEAN_OPTIONS_KEY]: { options: prefs.options, hideCategories: prefs.hideCategories },
+  });
+}
+
+/**
+ * 视频环境光总开关（BewlyCat 移植）。
+ *
+ * 新增展示类能力，默认关、fail-closed：`=== true` 才算开，
+ * 键不存在 / 读取失败一律按关处理（与 IP 属地、树状楼中楼同纪律）。
+ */
+const AMBILIGHT_ENABLED_KEY_RAW = 'pluma:ambilight-enabled';
+
+/** 供 content / panel 监听 `storage.onChanged` 时比对键名 */
+export const AMBILIGHT_ENABLED_KEY = AMBILIGHT_ENABLED_KEY_RAW;
+
+/** 环境光总开关。默认 `false` */
+export async function readAmbilightEnabled(): Promise<boolean> {
+  const bag = await chrome.storage.local
+    .get(AMBILIGHT_ENABLED_KEY_RAW)
+    .catch(() => ({}) as Record<string, unknown>);
+  return bag[AMBILIGHT_ENABLED_KEY_RAW] === true;
+}
+
+export async function writeAmbilightEnabled(enabled: boolean): Promise<void> {
+  await chrome.storage.local.set({ [AMBILIGHT_ENABLED_KEY_RAW]: enabled });
+}
+
+/**
+ * 环境光扩散算法。默认 `'gaussian'`，字符串白名单收敛：
+ * 存储被外部写成任何非法值（含大小写变体）都回落默认值，绝不把脏值喂给引擎。
+ */
+const AMBILIGHT_DIFFUSION_KEY_RAW = 'pluma:ambilight-diffusion';
+
+/** 供 content / panel 监听 `storage.onChanged` 时比对键名 */
+export const AMBILIGHT_DIFFUSION_KEY = AMBILIGHT_DIFFUSION_KEY_RAW;
+
+/** 环境光算法。默认 `'gaussian'` */
+export async function readAmbilightDiffusion(): Promise<AmbilightDiffusion> {
+  const bag = await chrome.storage.local
+    .get(AMBILIGHT_DIFFUSION_KEY_RAW)
+    .catch(() => ({}) as Record<string, unknown>);
+  const raw = bag[AMBILIGHT_DIFFUSION_KEY_RAW];
+  return AMBILIGHT_DIFFUSIONS.find((candidate) => candidate === raw) ?? AMBILIGHT_DIFFUSION_DEFAULT;
+}
+
+export async function writeAmbilightDiffusion(diffusion: AmbilightDiffusion): Promise<void> {
+  const normalized =
+    AMBILIGHT_DIFFUSIONS.find((candidate) => candidate === diffusion) ??
+    AMBILIGHT_DIFFUSION_DEFAULT;
+  await chrome.storage.local.set({ [AMBILIGHT_DIFFUSION_KEY_RAW]: normalized });
+}
+
+/**
+ * 首页美化总开关（2026-12-22，ADR 0052）。
+ *
+ * 新增展示类能力，默认关、fail-closed：`=== true` 才算开；
+ * 键不存在 / 读取失败 / 非布尔（`1`、`'true'`、`{}`）一律按关处理
+ * （与 IP 属地、树状楼中楼、环境光同纪律）。
+ */
+const HOME_BEAUTIFY_ENABLED_KEY_RAW = 'pluma:home-beautify-enabled';
+
+/** 供 content / panel 监听 `storage.onChanged` 时比对键名 */
+export const HOME_BEAUTIFY_ENABLED_KEY = HOME_BEAUTIFY_ENABLED_KEY_RAW;
+
+/** 首页美化总开关。默认 `false` */
+export async function readHomeBeautifyEnabled(): Promise<boolean> {
+  const bag = await chrome.storage.local
+    .get(HOME_BEAUTIFY_ENABLED_KEY_RAW)
+    .catch(() => ({}) as Record<string, unknown>);
+  return bag[HOME_BEAUTIFY_ENABLED_KEY_RAW] === true;
+}
+
+export async function writeHomeBeautifyEnabled(enabled: boolean): Promise<void> {
+  await chrome.storage.local.set({ [HOME_BEAUTIFY_ENABLED_KEY_RAW]: enabled });
+}
+
+/**
+ * 首页美化 4 个视觉参数（整块对象存储；v2 删材质）。
+ *
+ * ## 为什么这里只做"存取"，不做校验
+ *
+ * 合法形状 / 默认值 / 边界的**唯一真相源**是
+ * `src/shared/types/home-beautify.ts`（`HOME_BEAUTIFY_DEFAULTS` /
+ * `normalizeHomeBeautifySettings`）。本文件若再写一份默认值，两处必然漂移
+ * （照 `clean-options` 的教训）。
+ *
+ * - 读：返回**原始值**（未收敛），消费方必须过一次 `normalizeHomeBeautifySettings()`；
+ * - 写：写前过一次 `normalizeHomeBeautifySettings()`（脏值永不落盘）。
+ */
+const HOME_BEAUTIFY_SETTINGS_KEY_RAW = 'pluma:home-beautify-settings';
+
+/** 供 content / panel 监听 `storage.onChanged` 时比对键名 */
+export const HOME_BEAUTIFY_SETTINGS_KEY = HOME_BEAUTIFY_SETTINGS_KEY_RAW;
+
+/** 读原始值（**未收敛**，消费方必须过一次 `normalizeHomeBeautifySettings`） */
+export async function readRawHomeBeautifySettings(): Promise<unknown> {
+  const bag = await chrome.storage.local
+    .get(HOME_BEAUTIFY_SETTINGS_KEY_RAW)
+    .catch(() => ({}) as Record<string, unknown>);
+  return bag[HOME_BEAUTIFY_SETTINGS_KEY_RAW];
+}
+
+/** 写整份美化参数（写前归一化：越界 / 非数 / 旧 cardMaterial 等未知字段都不会落盘） */
+export async function writeHomeBeautifySettings(settings: HomeBeautifySettings): Promise<void> {
+  await chrome.storage.local.set({
+    [HOME_BEAUTIFY_SETTINGS_KEY_RAW]: normalizeHomeBeautifySettings(settings),
+  });
+}
+
+/**
+ * 悬浮控件位置（ADR 0053）。
+ *
+ * 形状 `{ right: number; top: number }`（视口 px，存 right 不存 left ——
+ * 窗口变宽变窄时右贴边语义稳定）。**不持久化 open**（每页默认收起）。
+ *
+ * 校验：非对象 / 数组 / 缺字段 / 非有限数 → `null`（用默认 dock）；不抛错。
+ */
+const PANEL_FLOAT_POS_KEY_RAW = 'pluma:panel-float-pos';
+
+/** 供 content-panel 监听 / 比对键名 */
+export const PANEL_FLOAT_POS_KEY = PANEL_FLOAT_POS_KEY_RAW;
+
+/** 读悬浮控件位置；形状非法 → `null`（消费方回默认 dock） */
+export async function readPanelFloatPos(): Promise<{ right: number; top: number } | null> {
+  const bag = await chrome.storage.local
+    .get(PANEL_FLOAT_POS_KEY_RAW)
+    .catch(() => ({}) as Record<string, unknown>);
+  const raw = bag[PANEL_FLOAT_POS_KEY_RAW];
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  const right = record.right;
+  const top = record.top;
+  if (typeof right !== 'number' || !Number.isFinite(right)) return null;
+  if (typeof top !== 'number' || !Number.isFinite(top)) return null;
+  return { right, top };
+}
+
+/** 写悬浮控件位置（写前 `Math.round`，拖拽过程不写、松手 / 重置时各写一次） */
+export async function writePanelFloatPos(pos: { right: number; top: number }): Promise<void> {
+  await chrome.storage.local.set({
+    [PANEL_FLOAT_POS_KEY_RAW]: { right: Math.round(pos.right), top: Math.round(pos.top) },
   });
 }

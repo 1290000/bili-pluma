@@ -1,30 +1,26 @@
 /**
- * 页内侧栏面板的**骨架**：静息态贴边条 → 展开态面板。
+ * Pluma 悬浮控件（原「页内侧栏面板」的骨架）—— 胶囊 ⇄ 悬浮面板。
+ * ⚠️ 文件名 sidebar.ts / 导出名 mountSidebar / PANEL_CSS 是**历史名**，被 4 个
+ *    源码守卫测试与 13 个测试文件引用；改名 = 无收益的大面积机械改动，不做。
  *
- * ## 本阶段只做"壳"（1.1.0 阶段 1）
- *
- * 面板内容（画质 / 净化 / 账号三个 Tab）全部留到后续阶段。
- * 现在展开态里**只有标题和一个关闭按钮**，外加一句醒目的占位 ——
- * 刻意不放假开关：渲染一个点了没反应的控件，比渲染一句"还没做"更糟。
- *
- * ## 形态依据（ADR 0033 决定一）
+ * ## 形态（ADR 0053；2026-12-22 用户裁决：Preview 式 Pluma 悬浮控件）
  *
  * ```text
- * 静息：  ▏            ← 8px 宽的贴边条，鼠标移入 / 点击才展开
- * 展开：  ┌──────────┐
- *         │ Pluma  × │
- *         │ （骨架）  │
+ * 收起：  ┌──────────┐
+ *         │ ✦ Pluma  │   ← 胶囊（36px 高、pill 圆角、材质与面板同一层）
  *         └──────────┘
+ * 展开：  ┌────────────────────┐
+ *         │ Pluma      诊断 ⟲ ×│   ← header 是拖拽把手
+ *         │ （面板主体）         │
+ *         └────────────────────┘
  * ```
  *
- * 左侧贴边而不是右下角：右下角被播放器控制栏占满，且页内角标
- * （`badge.ts`，`right:16px;bottom:96px`）已经在那里了。
- *
- * ## 为什么用 `mouseenter` / `mouseleave` 而不是 `mouseover` / `mouseout`
- *
- * `mouseover` 在子元素之间移动**也会触发**（冒泡），鼠标每划过一行内部元素
- * 面板就"重新展开一次"，表现为展开动画抖个不停。`mouseenter` / `mouseleave`
- * 不冒泡，一个进出只触发一次。
+ * - 位置：`panel.style.right/top`（视口 px；存 right 不存 left）；默认 dock {16,132}；
+ *   `EDGE = 8`，视口变化 / 展开 / 收起 / 拖拽 / 重置时 clamp（`offsetWidth <= 0` 跳过）。
+ * - 交互：点胶囊展开；× / ESC 收起；鼠标离开**不**收起；点面板外**不**收起（非模态）。
+ * - 焦点：展开后聚焦当前 Tab；收起后若焦点在 sheet 内或为空 → 回胶囊。
+ * - 监听：`document` 的 keydown（**捕获阶段**，抢在 B站 自己的 ESC 之前）+ `window` 的
+ *   resize；`dispose()` 必须把这两个都摘掉。
  *
  * ## 为什么要停止事件冒泡
  *
@@ -33,54 +29,44 @@
  * `stopPropagation()`，与 `badge.ts` 的做法一致。
  */
 
-import { iconClose, iconDiagnostics } from './dom';
+import { iconClose, iconDiagnostics, iconRecenter, iconSparkle } from './dom';
 
 /** 面板自己的样式。**全部用 `tokens.css` 的变量，不许硬编码颜色**（`02-ui-spec.md` §6） */
 export const PANEL_CSS = `
 .panel {
-  display: flex;
-  align-items: stretch;
+  position: absolute;
+  pointer-events: none;
   font-family: var(--pluma-font-sans);
   user-select: none;
 }
 
-/* ── 静息态：8px 贴边条 ──
-   宽度 8px 来自 ADR 0033 决定一。只有这一条接收鼠标事件（宿主是 pointer-events:none），
-   所以它不会挡住页面左侧的内容 —— 命中区只有这 8px。
-
-   ## 2026-11-16：贴边条也用材质（用户真机反馈「没有用上新材质，死白一条」）
-   方案 §4.1 原本判断"8px 宽看不出模糊，不值得"，**这条判断错了**：
-   blur 的采样半径是 40px，磨砂感来自它**周边的页面内容**，不是这 8px 自身 ——
-   白页面上"72% 白"确实和"模糊过的白"看不出差别，但在有内容的页面上
-   死白一条非常突兀（用户截图为证）。 */
-.strip {
+/* ── 收起态：胶囊（Pluma 悬浮控件，ADR 0053） ──
+   36px 高（与 --pluma-h-row 同档）、pill 圆角、padding 0 12px。
+   命中区就是胶囊本身（宿主与 .panel 都是 pointer-events:none，只有它和 .sheet 是 auto）。
+   材质照抄旧贴边条与 .sheet：::before 铺 --pluma-menu-fill + --pluma-menu-blur，
+   容器本身 transparent + box-shadow（elevation-prominent）—— 一层材质，不叠框。 */
+.capsule {
   display: flex;
   align-items: center;
-  justify-content: center;
-  width: 8px;
-  height: 72px;
-  border-radius: 0 var(--pluma-radius-control) var(--pluma-radius-control) 0;
-  /* 底色交给 ::before；这里只留边框 —— 8px 的东西没有 elevation，
-     一根 0.5px 的真边框就够（DSH 规则：真 border 与 elevation 不并存，这里没有后者） */
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--pluma-radius-pill);
   background: transparent;
-  /* 22% 的描边（2026-11-16，用户裁决 B）。原来的 15% 在白页上量出来是
-     217/255 那一档灰 —— 一条两像素内的浅线，几乎看不见。
-     材质在这个位置**物理上不可能显形**：背后是纯白边距，模糊白还是白，
-     实测条内 253 对页外 255，差的这两级肉眼分不出。
-     所以"看得见"这件事只能由边界和柔光承担，不能靠材质。 */
-  border: 0.5px solid color-mix(in srgb, var(--pluma-text) 22%, transparent);
-  border-left: none;
-  /* 只取柔光那一层，不要 elevation 的 0.5px 描边（那会和上面的 border 画成双线） */
-  box-shadow: var(--pluma-elevation-glow);
+  box-shadow: var(--pluma-elevation-prominent);
+  color: var(--mui-color-on-surface);
+  font-family: inherit;
+  font-size: var(--pluma-font-body);
+  font-weight: var(--pluma-font-weight-strong);
+  line-height: 1;
   cursor: pointer;
   pointer-events: auto;
   position: relative;
   isolation: isolate;
 }
 
-/* 与 .sheet 同一份材质。hover 靠把材质调"实"来表达（混 20% surface），
-   不再像旧版那样整块换底色 —— 那在磨砂语言里等于闪一下。 */
-.strip::before {
+.capsule::before {
   content: '';
   position: absolute;
   inset: 0;
@@ -92,57 +78,76 @@ export const PANEL_CSS = `
   transition: background-color var(--pluma-duration) var(--pluma-ease);
 }
 
-.strip:hover::before {
-  background: color-mix(in srgb, var(--pluma-menu-fill) 80%, var(--pluma-surface));
+/* hover 靠把材质调「实」表达（混 20% surface），不再整块换底色 —— 与旧贴边条同配方 */
+.capsule:hover::before {
+  background: color-mix(in srgb, var(--pluma-menu-fill) 80%, var(--mui-color-surface));
 }
 
-/* 贴边条上的三个点：纯视觉暗示"这里能点"，不是图标字库 */
-/* 有新版本：贴边条与它那三个点改用强调色（2026-11-17）。
-   这是"用户没打开面板时唯一能看见的提示" —— 角标靠图标是否固定到工具栏，
-   红点在面板内部，两者都要求用户先做点什么。
-   ⚠️ 不改尺寸、不加新元素：那三个 2px 点本来就是用 box-shadow 画的。 */
-.strip.has-update {
-  border-color: var(--pluma-accent);
+/* 键盘用户也要看得见焦点 —— 胶囊是原生 button（Enter/Space 自动触发） */
+.capsule:focus-visible {
+  outline: 2px solid var(--mui-color-primary);
+  outline-offset: 2px;
 }
 
-.strip.has-update .strip-dot {
-  background: var(--pluma-accent);
-  box-shadow: 0 4px 0 var(--pluma-accent), 0 -4px 0 var(--pluma-accent);
+.capsule-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
 }
 
-.strip-dot {
-  width: 2px;
-  height: 2px;
+.capsule-label {
+  white-space: nowrap;
+}
+
+/* 有新版本：胶囊上多一颗 6px 强调色圆点（默认不占位）。
+   读屏用户靠 aria-label（setUpdateDot 同步切），圆点本身 aria-hidden。 */
+.capsule-dot {
+  display: none;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background: var(--pluma-text-muted);
-  box-shadow: 0 4px 0 var(--pluma-text-muted), 0 -4px 0 var(--pluma-text-muted);
+  background: var(--mui-color-primary);
+  flex: 0 0 auto;
 }
 
-/* ── 展开态：骨架 ── */
+.capsule.has-update .capsule-dot {
+  display: block;
+}
+
+/* ring 画在材质层 ::before 的 inset 上，不给容器加 border（一层材质，不叠框） */
+.capsule.has-update::before {
+  box-shadow: inset 0 0 0 1px var(--mui-color-primary);
+}
+
+/* ── 展开态：悬浮面板（ADR 0053） ──
+   336px（2026-12-22）：内容区 = 336 − 左右 padding 28 = **308px**。
+   六个 Tab 等分：gap 2 × 5 = 10 → 每格约 49.67px；中文两字 13px 约 26px，
+   余量约 23.7px —— 不缩字号、不改图标。
+   ⚠️ 再加 Tab 必须重算本行，并按窄屏规则复核 320 宽（max-width: calc(100vw - 16px)）。
+   max-height 取 148 = 默认 dock top 132 + 16：默认位置下不会顶出视口底，
+   拖到别处由 clamp 兜。 */
 .sheet {
   display: none;
   flex-direction: column;
-  /* 300px（2026-11-16 改版，原 280px）：内容区 = 300 − 左右 padding 28 = **272px**。
-     五个 Tab 等分后每格约 56px；中文两字 13px 约 26px，余量够。
-     原来的 280px 是按"三个 Tab + 一行开关 + 副标题"算的，加到第五个 Tab
-     和 36px 高的开关行之后已经贴边。
-     ⚠️ 上限仍是 02-ui-spec 的口径：**不许出现横向滚动**；
-     再往上加必须重新真机量直播页左侧的遮挡（ADR 0033 阶段 0 那套）。 */
-  width: 300px;
+  box-sizing: border-box;
+  width: 336px;
+  max-width: calc(100vw - 16px);
+  max-height: min(600px, calc(100vh - 148px));
   padding: 12px 14px 14px;
   /* 底板 = **一层材质**，不再是"实色 + 描边 + 投影"三件套（2026-11-16 改版，方案 §2.2）。
      材质必须铺在 ::before 而不是 .sheet 上：写在容器上会让后代（二级浮层）拿到
      新的 fixed 包含块，定位整体错位 —— 这是 DSH 「MenuSurface.module.css」 的原话。
      border 也必须为 0：0.5px 描边是 elevation 的**第一层**，两者并存会画成双线。 */
   border: 0;
-  border-radius: 0 var(--pluma-radius-card) var(--pluma-radius-card) 0;
-  color: var(--pluma-text);
+  border-radius: var(--pluma-radius-float);
+  color: var(--mui-color-on-surface);
   font-size: var(--pluma-font-body);
   line-height: 1.5;
   pointer-events: auto;
   position: relative;
   isolation: isolate;
-  box-shadow: var(--pluma-elevation-panel);
+  box-shadow: var(--pluma-elevation-prominent);
 }
 
 /* 材质层：70% 近白 + 40px 模糊（照搬 DSH 的值，见 tokens.css）。
@@ -161,62 +166,50 @@ export const PANEL_CSS = `
 
 /* 回退：内核不认 backdrop-filter 时，只剩一层 70% 透明 —— 换成实色。
    v1 只支持 Chrome/Edge（AGENTS §3 第 9 条），但"不认"不等于"不存在"：
-   旧内核、被禁用的 GPU 合成都可能走到这里，那时面板会变成"能看见页面文字"。
-   贴边条回到改版前的半透明白（没有模糊垫底，72% 白恰好是"隐约可见"） */
+   旧内核、被禁用的 GPU 合成都可能走到这里，那时面板会变成"能看见页面文字"。 */
 @supports not (backdrop-filter: blur(1px)) {
   .sheet {
-    background: var(--pluma-surface);
+    background: var(--mui-color-surface);
   }
 
   .sheet::before,
-  .strip::before {
+  .capsule::before {
     display: none;
   }
 
-  .strip {
-    background: color-mix(in srgb, var(--pluma-surface) 72%, transparent);
-  }
-
-  .strip:hover {
-    background: color-mix(in srgb, var(--pluma-surface) 92%, transparent);
+  .capsule {
+    background: var(--mui-color-surface);
   }
 }
 
 /* 系统级"减少透明"偏好：直接给实色，不跟用户对着干 */
 @media (prefers-reduced-transparency: reduce) {
   .sheet {
-    background: var(--pluma-surface);
+    background: var(--mui-color-surface);
   }
 
   .sheet::before,
-  .strip::before {
+  .capsule::before {
     display: none;
   }
 
-  .strip {
-    background: color-mix(in srgb, var(--pluma-surface) 72%, transparent);
-  }
-
-  .strip:hover {
-    background: color-mix(in srgb, var(--pluma-surface) 92%, transparent);
+  .capsule {
+    background: var(--mui-color-surface);
   }
 }
 
-/* 展开时隐藏贴边条：两者并排会多出 8px 的空隙，看起来像没对齐 */
-.panel.open .strip {
+/* 展开时隐藏胶囊：与 .sheet 二选一 */
+.panel.open .capsule {
+  display: none;
+}
+
+/* 顶栏 Pluma 按钮接管入口时隐藏悬浮胶囊（ADR 0061）：面板本体 / 位置 / 拖拽不变 */
+.panel.capsule-hidden .capsule {
   display: none;
 }
 
 .panel.open .sheet {
   display: flex;
-}
-
-/* ── 钉住态的可视提示（2026-11-10）──
-   钉住 = 鼠标离开不会收起。这本身对用户是"面板不会自己跑掉"，
-   但**必须让状态可见** —— 否则用户不知道"为什么有时候收起、有时候不收"。
-   做法：给面板加一道信息色左边框。颜色走 tokens，不硬编码。 */
-.panel.pinned .sheet {
-  border-left: 2px solid var(--pluma-accent);
 }
 
 .sheet-head {
@@ -226,9 +219,17 @@ export const PANEL_CSS = `
   gap: 8px;
   padding-bottom: 8px;
   /* 面板里**唯一**一条横贯线（2026-11-16 改版：Tab 行那条已删）。
-     走 --pluma-line（10%）而不是 --pluma-border（15%）：
-     15% 在半透明白底上会显成一道灰杠，10% 才是"发丝"。 */
-  border-bottom: 0.5px solid var(--pluma-line);
+     走 --mui-color-divider（细分隔线）而不是 --mui-color-outline（描边）：
+     后者在半透明白底上会显成一道灰杠，divider 才是"发丝"。 */
+  border-bottom: 0.5px solid var(--mui-color-divider);
+  /* 拖拽把手（ADR 0053）：整条 header 是把手；落在按钮上时由 pointerdown 的判据让路 */
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.panel[data-dragging="true"] .sheet-head {
+  cursor: grabbing;
 }
 
 .sheet-title {
@@ -251,7 +252,7 @@ export const PANEL_CSS = `
   border: none;
   border-radius: var(--pluma-radius-control);
   background: transparent;
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   font-family: inherit;
   line-height: 1;
   cursor: pointer;
@@ -261,8 +262,8 @@ export const PANEL_CSS = `
 }
 
 .close:hover {
-  background: var(--pluma-accent-bg);
-  color: var(--pluma-text);
+  background: var(--mui-color-primary-soft);
+  color: var(--mui-color-on-surface);
 }
 
 /* ── 头部右侧的按钮组（2026-11-21，入口重排 C-2）──
@@ -284,8 +285,8 @@ export const PANEL_CSS = `
 
    ## 与 .close 共用同一套尺寸口径
    24×24 命中区 / --pluma-radius-control / 120ms 只动颜色。
-   ⚠️ **强调色只给"当前 / 可执行"（D2）**：静止态是 --pluma-text-muted，
-   hover 才升到 --pluma-text。这里**不用蓝色** —— 蓝意味着"这是当前页 / 现在该点它"，
+   ⚠️ **强调色只给"当前 / 可执行"（D2）**：静止态是 --mui-mat-glass-fg-muted，
+   hover 才升到 --mui-color-on-surface。这里**不用蓝色** —— 蓝意味着"这是当前页 / 现在该点它"，
    而诊断是一个常驻的次要入口，抢注意力会误导。
 
    ⚠️ 千万不要把这两个规则合成一条 「.close, .diag-open」 选择器：.close 的注释
@@ -304,7 +305,7 @@ export const PANEL_CSS = `
   border: none;
   border-radius: var(--pluma-radius-control);
   background: transparent;
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   font-family: inherit;
   line-height: 1;
   cursor: pointer;
@@ -314,13 +315,46 @@ export const PANEL_CSS = `
 }
 
 .diag-open:hover {
-  background: var(--pluma-accent-bg);
-  color: var(--pluma-text);
+  background: var(--mui-color-primary-soft);
+  color: var(--mui-color-on-surface);
 }
 
 /* 键盘用户也要看得见焦点 —— 图标按钮没有文字，失焦时"我在哪"完全靠这一圈 */
 .diag-open:focus-visible {
-  outline: 2px solid var(--pluma-accent);
+  outline: 2px solid var(--mui-color-primary);
+  outline-offset: 1px;
+}
+
+/* ── 重置面板位置（ADR 0053）──
+   与 .diag-open / .close 同一套 24×24 口径（不合并选择器：三者尺寸来源各自独立）。
+   永远渲染（位置重置始终有意义；与 .diag-open 的"不传就不画"不同）。 */
+.float-reset {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--pluma-radius-control);
+  background: transparent;
+  color: var(--mui-mat-glass-fg-muted);
+  font-family: inherit;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color var(--pluma-duration) var(--pluma-ease),
+    color var(--pluma-duration) var(--pluma-ease);
+}
+
+.float-reset:hover {
+  background: var(--mui-color-primary-soft);
+  color: var(--mui-color-on-surface);
+}
+
+.float-reset:focus-visible {
+  outline: 2px solid var(--mui-color-primary);
   outline-offset: 1px;
 }
 
@@ -328,29 +362,31 @@ export const PANEL_CSS = `
   margin: 10px 0 0;
   padding: 10px;
   border-radius: var(--pluma-radius-control);
-  background: var(--pluma-accent-bg);
-  color: var(--pluma-text);
+  background: var(--mui-color-primary-soft);
+  color: var(--mui-color-on-surface);
   font-size: var(--pluma-font-caption);
   line-height: 1.45;
 }
 
 /* ── 展开区里的面板主体（阶段 2）──
    尺寸按 02-ui-spec §1：面板比 popup 窄一档，但同样不许出现横向滚动。
-   高度给上限 + 纵向滚动：直播页左侧空间有限，内容多了让它自己滚，
-   而不是把面板撑到盖住整个页面。 */
+   高度改由 .sheet 的 max-height 管总高（ADR 0053）：.panel-body 弹性占满剩余高度，
+   .panel-content 自己纵向滚动；旧的 max-height 上限已删（两处会打架）。 */
 .panel-body {
   display: flex;
   flex-direction: column;
+  min-height: 0;
+  flex: 1 1 auto;
   margin-top: 8px;
-  max-height: min(420px, calc(100vh - 120px));
 }
 
 /* ── Tab 栏 ──
-   ## 五个 Tab 放得下（2026-11-16 改版重算；原注释算的是"四个 Tab / 280px"）
-   面板 300px 减左右 padding 28px = 272px，再减 4 个 gap（2px × 4 = 8px）= 264px。
-   .tab 是 flex 1 1 0，每格 **52.8px**。
+   ## 六个 Tab 放得下（ADR 0053，2026-12-22 改版重算：336 宽）
+   .sheet 336px 减左右 padding 28px = 308px，再减 5 个 gap（2px × 5 = 10px）= 298px。
+   .tab 是 flex 1 1 0，每格约 **49.67px**。
    中文「画质」在 13px 字号下约 26px，横向零 padding、纵向 min-height 32px，
-   富余 26px —— 不需要缩字号，也不需要改成图标。
+   余量约 23.7px —— 不缩字号，也不需要改成图标。
+   ⚠️ 再加 Tab 必须重算本行，并按窄屏规则复核 320 宽（.sheet 的 max-width）。
 
    ## 为什么从「浅蓝圆角底」改成「下划线」（2026-11-16）
    参考图实测：激活项 = 蓝字 + 2px 下划线，**没有底色块**
@@ -382,7 +418,7 @@ export const PANEL_CSS = `
   border-bottom: 2px solid transparent;
   border-radius: 0;
   background: transparent;
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   font-family: inherit;
   font-size: var(--pluma-font-body);
   cursor: pointer;
@@ -393,7 +429,7 @@ export const PANEL_CSS = `
 
 /* hover 只改文字色，**不给底色** —— 底色会和"激活"抢注意力（D2） */
 .tab:hover {
-  color: var(--pluma-text);
+  color: var(--mui-color-on-surface);
 }
 
 /* 「关于」Tab 的红点：有新版本时出现。
@@ -405,7 +441,7 @@ export const PANEL_CSS = `
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--pluma-danger, #d33);
+  background: var(--mui-color-error-text, #d33);
 }
 
 .tab-dot[hidden] {
@@ -429,7 +465,7 @@ export const PANEL_CSS = `
   gap: 4px;
   padding: 8px 10px;
   /* 与 .unlock-card 同一档描边（见上） */
-  border: 0.5px solid var(--pluma-line);
+  border: 0.5px solid var(--mui-color-divider);
   border-radius: var(--pluma-radius-card);
   background: var(--pluma-card);
 }
@@ -455,7 +491,7 @@ export const PANEL_CSS = `
 
 /* 「上次检查」不是主角，值也用 muted —— 否则三个值权重一样，看不清哪个是重点 */
 .about-meta .diag-value.soft {
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
 }
 
 /* 主操作按钮：只换填充与字重，**高度/圆角/字号完全沿用 「.acct-btn」**。
@@ -471,9 +507,9 @@ export const PANEL_CSS = `
    ⚠️ 不要为了"语义更准"再加第二个名字 —— 一个没人用的类名只会让下一次改版
    以为它还在某处生效。 */
 .acct-btn.accent {
-  border-color: var(--pluma-accent);
-  background: var(--pluma-accent);
-  color: var(--pluma-surface);
+  border-color: var(--mui-color-primary);
+  background: var(--mui-color-primary);
+  color: var(--mui-color-on-primary);
   /* 主操作加粗到 600（§6.3 只许 400/600）。与次按钮的差别从"只有底色"
      变成"底色 + 字重"，一眼能分出主次。 */
   font-weight: 600;
@@ -482,7 +518,7 @@ export const PANEL_CSS = `
 /* 实心按钮的 hover 不能再叠 「.acct-btn:hover」 那层浅底（会出现"半蓝半灰"），
    改用轻微提亮 */
 .acct-btn.accent:hover:not(:disabled) {
-  background: var(--pluma-accent);
+  background: var(--mui-color-primary);
   filter: brightness(1.06);
 }
 
@@ -499,14 +535,14 @@ export const PANEL_CSS = `
   padding: 0;
   border: none;
   background: transparent;
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   font-family: inherit;
   font-size: var(--pluma-font-caption);
   cursor: pointer;
 }
 
 .btn-link:hover {
-  color: var(--pluma-text);
+  color: var(--mui-color-on-surface);
   text-decoration: underline;
 }
 
@@ -515,7 +551,7 @@ export const PANEL_CSS = `
    屏上会被拉成 2px 灰条，看起来发毛；0.5px 的 border 会按 DPI 正确取整。 */
 .about-divider {
   height: 0;
-  border-top: 0.5px solid var(--pluma-border);
+  border-top: 0.5px solid var(--mui-color-outline);
 }
 
 /* 署名区：一块，内部 6px */
@@ -551,7 +587,7 @@ export const PANEL_CSS = `
 }
 
 .contributor:hover {
-  background: var(--pluma-accent-bg);
+  background: var(--mui-color-primary-soft);
 }
 
 .contributor-avatar {
@@ -567,7 +603,7 @@ export const PANEL_CSS = `
 
 /* 名字用正文色（不是 muted）：这一排要读起来像**署名**，不是一排待点按钮 */
 .contributor-name {
-  color: var(--pluma-text);
+  color: var(--mui-color-on-surface);
 }
 
 /* 激活态 = 蓝字 + 2px 下划线，**没有底色**（2026-11-16 改版）。
@@ -575,14 +611,37 @@ export const PANEL_CSS = `
    这样下一个人想加"选中底色"时必须先动这一行，动不了就会看见冲突。 */
 .tab.active {
   background: transparent;
-  color: var(--pluma-accent);
-  border-bottom-color: var(--pluma-accent);
+  color: var(--mui-color-primary-text);
+  border-bottom-color: var(--mui-color-primary);
   font-weight: var(--pluma-font-weight-strong);
 }
 
 .panel-content {
   overflow-y: auto;
+  min-height: 0;
+  flex: 1 1 auto;
   padding-top: 8px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--mui-color-outline) transparent;
+}
+
+/* v3.1 滚动条：Showcase base.css 同款（透明轨道 + 8px 圆角 thumb，hover 变深） */
+.panel-content::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.panel-content::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.panel-content::-webkit-scrollbar-thumb {
+  background: var(--mui-color-outline);
+  border-radius: var(--mui-radius-full);
+}
+
+.panel-content::-webkit-scrollbar-thumb:hover {
+  background: var(--mui-color-text-tertiary);
 }
 
 /* 组间距 **12px，全局唯一值**（2026-11-16 裁决 E）。
@@ -621,7 +680,7 @@ export const PANEL_CSS = `
    本段禁止写反引号（模板字符串内部，会把 PANEL_CSS 提前闭合）。 */
 .pane-line-inline {
   margin-left: 8px;
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   font-size: var(--pluma-font-caption);
   align-self: center;
 }
@@ -639,8 +698,8 @@ export const PANEL_CSS = `
 }
 
 .pill-neutral {
-  background: color-mix(in srgb, var(--pluma-text-muted) 16%, transparent);
-  color: var(--pluma-text);
+  background: color-mix(in srgb, var(--mui-mat-glass-fg-muted) 16%, transparent);
+  color: var(--mui-color-on-surface);
 }
 
 /* 「事实：正常」用绿，不用蓝（2026-11-16 裁决 A）。
@@ -648,18 +707,18 @@ export const PANEL_CSS = `
 .pill-good {
   /* 文字与底色是同一个绿，所以对比度靠绿够深而不是底够淡：
      ok 压深一档之后，16% 底上才过 4.5:1（压之前只有 4.07） */
-  background: color-mix(in srgb, var(--pluma-ok) 16%, transparent);
-  color: var(--pluma-ok);
+  background: color-mix(in srgb, var(--mui-color-success) 16%, transparent);
+  color: var(--mui-color-success);
 }
 
 .pill-warn {
-  background: color-mix(in srgb, var(--pluma-warning) 18%, transparent);
-  color: var(--pluma-warning);
+  background: color-mix(in srgb, var(--mui-color-warning) 18%, transparent);
+  color: var(--mui-color-warning);
 }
 
 .pill-bad {
-  background: color-mix(in srgb, var(--pluma-danger) 16%, transparent);
-  color: var(--pluma-danger);
+  background: color-mix(in srgb, var(--mui-color-error-text) 16%, transparent);
+  color: var(--mui-color-error-text);
 }
 
 /* ── BV 号 chip（2026-11-23，第 4 步；C-3 裁决）──
@@ -669,13 +728,13 @@ export const PANEL_CSS = `
    不是状态。所以静止态只有等宽文字。
 
    ## hover 为什么浮 6px 圆角浅蓝底
-   浅蓝（--pluma-accent-bg）在 D2 裁决里的语义是「可交互」，
+   浅蓝（--mui-color-primary-soft）在 D2 裁决里的语义是「可交互」，
    正好回答"这行字能点吗" —— 不需要额外的下划线或图标。
    6px 圆角小于 --pluma-radius-control（8px）是刻意的：chip 只有 18px 高，
    用 8px 会显得像个药丸，反而与旁边的胶囊撞型。
 
    ## 用 color-mix 而不是新令牌
-   bv-copied / bv-failed 用的是 --pluma-ok / --pluma-danger 的 16% 混色，
+   bv-copied / bv-failed 用的是 --mui-color-success / --mui-color-error-text 的 16% 混色，
    与 .pill-good / .pill-bad 同一套配方（那里也是 16%）—— 不新造令牌，
    明暗两套主题自动一致。
 
@@ -693,7 +752,7 @@ export const PANEL_CSS = `
   font-size: var(--pluma-font-caption);
   line-height: 1;
   letter-spacing: 0.02em;
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   cursor: pointer;
   transition:
     background-color var(--pluma-duration) var(--pluma-ease),
@@ -702,19 +761,19 @@ export const PANEL_CSS = `
 
 /* 只在真能复制时才给 hover 底。不可点的两种态是 .bv-chip-muted，见下 */
 .bv-chip:hover {
-  background: var(--pluma-accent-bg);
-  color: var(--pluma-text);
+  background: var(--mui-color-primary-soft);
+  color: var(--mui-color-on-surface);
 }
 
 /* 按下时的反馈比 hover 深一档（18% vs accent-bg 的固定浅蓝）——
    没有这个的话，点击到复制完成之间那几十毫秒完全没有"按下去了"的证据 */
 .bv-chip:active {
-  background: color-mix(in srgb, var(--pluma-accent) 18%, transparent);
+  background: color-mix(in srgb, var(--mui-color-primary) 18%, transparent);
 }
 
 /* 键盘用户：与 .diag-open:focus-visible 同一套焦点口径 */
 .bv-chip:focus-visible {
-  outline: 2px solid var(--pluma-accent);
+  outline: 2px solid var(--mui-color-primary);
   outline-offset: 1px;
 }
 
@@ -729,7 +788,7 @@ export const PANEL_CSS = `
 .bv-chip-muted {
   font-family: inherit;
   letter-spacing: 0;
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   cursor: default;
 }
 
@@ -737,45 +796,45 @@ export const PANEL_CSS = `
    绿色而非蓝：与 .pill-good 同一条语义（事实：正常），
    也与 D2 裁决一致 —— 蓝只表示"可交互"，复制完成是一个事实。 */
 .bv-chip.bv-copied {
-  background: color-mix(in srgb, var(--pluma-ok) 16%, transparent);
-  color: var(--pluma-ok);
+  background: color-mix(in srgb, var(--mui-color-success) 16%, transparent);
+  color: var(--mui-color-success);
 }
 
 /* ── 复制失败：2.5s 后摘掉 ——
    比成功久一倍：失败要读，而且用户往往需要重试一次。
    用 danger 不是为了吓人，是让"没成"和"成了"在余光里就能分辨。 */
 .bv-chip.bv-failed {
-  background: color-mix(in srgb, var(--pluma-danger) 16%, transparent);
-  color: var(--pluma-danger);
+  background: color-mix(in srgb, var(--mui-color-error-text) 16%, transparent);
+  color: var(--mui-color-error-text);
 }
 
 .pane-line {
   margin: 0;
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   font-size: var(--pluma-font-caption);
   line-height: 1.45;
 }
 
 .pane-note {
   margin: 0;
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   font-size: var(--pluma-font-caption);
   line-height: 1.45;
 }
 
 .pane-note.warn {
-  color: var(--pluma-warning);
+  color: var(--mui-color-warning);
 }
 
 /* ── 解锁画质卡（对应 02-ui-spec §2.3）──
-   2026-11-16：底从 --pluma-surface（实色白）换成 --pluma-card（半透明）。
+   2026-11-16：底从 --mui-color-surface（实色白）换成 --pluma-card（半透明）。
    用户真机反馈：磨砂底板上一块实白卡"很突兀" —— 卡应该让材质透出来，
    只用一档更亮来分层（方案 §4.5）。 */
 .unlock-card {
   padding: 8px 10px;
   /* 描边走发丝（10%）：卡底只有 50% 白，去掉描边会在磨砂底上"消失"，
      而 15% 又像画了个框 —— 10% 是这两者之间唯一说得通的值。 */
-  border: 0.5px solid var(--pluma-line);
+  border: 0.5px solid var(--mui-color-divider);
   border-radius: var(--pluma-radius-card);
   background: var(--pluma-card);
 }
@@ -794,15 +853,15 @@ export const PANEL_CSS = `
 
 .unlock-title.good {
   /* 与 pill-good 同一个语义：这是事实（已解锁），不是交互 —— 所以是绿不是蓝 */
-  color: var(--pluma-ok);
+  color: var(--mui-color-success);
 }
 
 .unlock-title.muted {
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
 }
 
 .unlock-anchor {
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   font-size: var(--pluma-font-caption);
   text-align: right;
 }
@@ -818,8 +877,8 @@ export const PANEL_CSS = `
 .badge-chip {
   padding: 1px 6px;
   border-radius: var(--pluma-radius-chip);
-  background: var(--pluma-accent-bg);
-  color: var(--pluma-accent);
+  background: var(--mui-color-primary-soft);
+  color: var(--mui-color-primary-text);
   font-size: var(--pluma-font-caption);
   line-height: 1.5;
 }
@@ -843,7 +902,7 @@ export const PANEL_CSS = `
 }
 
 .row:hover {
-  background: var(--pluma-accent-soft);
+  background: var(--mui-color-primary-soft);
 }
 
 .row.dim {
@@ -858,7 +917,7 @@ export const PANEL_CSS = `
 }
 
 .row-hint {
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   font-size: var(--pluma-font-caption);
   line-height: 1.35;
 }
@@ -870,12 +929,12 @@ export const PANEL_CSS = `
   width: 36px;
   height: 20px;
   border-radius: 10px;
-  background: var(--pluma-border);
+  background: var(--mui-color-outline);
   transition: background-color var(--pluma-duration) var(--pluma-ease);
 }
 
 .switch.on {
-  background: var(--pluma-accent);
+  background: var(--mui-color-primary);
 }
 
 .switch.busy {
@@ -897,7 +956,7 @@ export const PANEL_CSS = `
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: var(--pluma-surface);
+  background: var(--mui-color-on-primary);
   transition: transform var(--pluma-duration) var(--pluma-ease);
   pointer-events: none;
 }
@@ -919,10 +978,10 @@ export const PANEL_CSS = `
   width: 100%;
   min-height: var(--pluma-h-row);
   padding: 6px 8px;
-  border: 0.5px solid var(--pluma-line);
+  border: 0.5px solid var(--mui-color-divider);
   border-radius: var(--pluma-radius-control);
   background: transparent;
-  color: var(--pluma-text);
+  color: var(--mui-color-on-surface);
   font-family: inherit;
   font-size: var(--pluma-font-body);
   text-align: left;
@@ -931,12 +990,12 @@ export const PANEL_CSS = `
 }
 
 .sub-entry:hover {
-  background: var(--pluma-accent-bg);
+  background: var(--mui-color-primary-soft);
 }
 
 .sub-entry-hint {
   flex: 1 1 auto;
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   font-size: var(--pluma-font-caption);
 }
 
@@ -945,7 +1004,7 @@ export const PANEL_CSS = `
   display: flex;
   align-items: center;
   flex: 0 0 auto;
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
 }
 
 /* 展开态：同一枚 › 转 90 度变成朝下（2026-11-17，T7 的「原始事件」）。
@@ -961,7 +1020,7 @@ export const PANEL_CSS = `
   align-items: center;
   gap: 6px;
   padding-bottom: 6px;
-  border-bottom: 0.5px solid var(--pluma-border);
+  border-bottom: 0.5px solid var(--mui-color-outline);
 }
 
 .sub-back {
@@ -972,14 +1031,14 @@ export const PANEL_CSS = `
   border: none;
   border-radius: var(--pluma-radius-control);
   background: transparent;
-  color: var(--pluma-accent);
+  color: var(--mui-color-primary-text);
   font-family: inherit;
   font-size: var(--pluma-font-body);
   cursor: pointer;
 }
 
 .sub-back:hover {
-  background: var(--pluma-accent-bg);
+  background: var(--mui-color-primary-soft);
 }
 
 .sub-title {
@@ -1023,7 +1082,7 @@ export const PANEL_CSS = `
 
 .acct-row.playback {
   background: var(--pluma-card);
-  border: 0.5px solid var(--pluma-line);
+  border: 0.5px solid var(--mui-color-divider);
 }
 
 /* 24 → 28px：24 里塞一个 11px 汉字，四周只剩 6px，看起来像"字挤在圈里" */
@@ -1035,14 +1094,14 @@ export const PANEL_CSS = `
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  background: color-mix(in srgb, var(--pluma-text-muted) 22%, transparent);
-  color: var(--pluma-text);
+  background: color-mix(in srgb, var(--mui-mat-glass-fg-muted) 22%, transparent);
+  color: var(--mui-color-on-surface);
   font-size: var(--pluma-font-caption);
 }
 
 .acct-avatar.accent {
-  background: color-mix(in srgb, var(--pluma-accent) 28%, transparent);
-  color: var(--pluma-accent);
+  background: color-mix(in srgb, var(--mui-color-primary) 28%, transparent);
+  color: var(--mui-color-primary-text);
 }
 
 .acct-main {
@@ -1124,7 +1183,7 @@ export const PANEL_CSS = `
   border: none;
   border-radius: var(--pluma-radius-chip);
   background: transparent;
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   font-family: inherit;
   font-size: var(--pluma-font-caption);
   line-height: 1.2;
@@ -1135,8 +1194,8 @@ export const PANEL_CSS = `
 }
 
 .acct-identity-btn:hover {
-  background: var(--pluma-accent-soft);
-  color: var(--pluma-accent);
+  background: var(--mui-color-primary-soft);
+  color: var(--mui-color-primary-text);
 }
 
 /* 未知身份（读不到设置）→ **不可点**，所以 hover 不给"可点"的证据 */
@@ -1155,7 +1214,7 @@ export const PANEL_CSS = `
    用中性色而不是整块变淡：这与「dim（本质不可用）」是两种灰，
    混用会让用户以为功能坏了。 */
 .acct-identity-btn.unknown {
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   cursor: default;
 }
 
@@ -1171,7 +1230,7 @@ export const PANEL_CSS = `
 }
 
 .acct-sub {
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   font-size: var(--pluma-font-caption);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1215,28 +1274,28 @@ export const PANEL_CSS = `
  * 整份 CSS 变成非法 TS），所以代码标识符一律不加 markdown 行内代码。
  */
 .acct-health {
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
 }
 
 /* 凭据异常：这是**事实异常**（绿/琥珀/红的语义里，凭据失效=红），不是"当前可执行" */
 .acct-health.bad {
-  color: var(--pluma-danger);
+  color: var(--mui-color-error-text);
 }
 
 .acct-tag {
   flex: 0 0 auto;
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   font-size: var(--pluma-font-caption);
 }
 
 .acct-tag.accent {
-  color: var(--pluma-accent);
+  color: var(--mui-color-primary-text);
 }
 
 /* ── 面板内**并排按钮行**（2026-11-10 加，2026-11-17 起两个 Tab 共用）──
    账号 Tab：重新登录 / 退出播放账号；关于 Tab：立即更新 / 检查更新。
-   两处都是"两个短中文按钮并排、各占一半"。面板内容区 272px
-   （「.sheet」是 300px，减去左右各 14px padding），两格各约 133px，
+   两处都是"两个短中文按钮并排、各占一半"。面板内容区 308px
+   （「.sheet」是 336px，减去左右各 14px padding），两格各约 151px，
    11px 字号下四字按钮约 44px —— 余量充足，竖排反而把下面的内容挤下去。 */
 .acct-actions {
   display: flex;
@@ -1255,9 +1314,9 @@ export const PANEL_CSS = `
      高度会随字号/行高漂移，五个 Tab 之间对不齐）
    - 圆角 8（--pluma-radius-control，未改）
    - 字号只许 11/13 → 保持 11（caption）；字重 400（主按钮才是 600）
-   - **描边改用 --pluma-line-strong**：--pluma-border 是 15%、而 line-strong 是 16%，
-     暗色下前者几乎看不见；§6.3 末行要求"暗色只靠档位差，不靠描边分层"
-   - **底色不再 transparent**：用 --pluma-accent-soft 的 40% 混合，
+   - **描边改用 --mui-color-outline**（MIUIX outline，暗色下也立得住）：
+     §6.3 末行要求"暗色只靠档位差，不靠描边分层"
+   - **底色不再 transparent**：用 --mui-color-primary-soft 的 40% 混合，
      让它在磨砂底板上有"一块面"，而不是一行描边文字。**不写死色值**。
    - :focus-visible 焦点环（原来**完全没有**，键盘用户看不出选到哪）
    - :active 用 brightness(0.94) 做瞬时反馈：**只动 filter，不位移**，
@@ -1271,10 +1330,10 @@ export const PANEL_CSS = `
   gap: 6px;
   height: 30px;
   padding: 0 6px;
-  border: 0.5px solid var(--pluma-line-strong);
+  border: 0.5px solid var(--mui-color-outline);
   border-radius: var(--pluma-radius-control);
-  background: color-mix(in srgb, var(--pluma-accent-soft) 40%, transparent);
-  color: var(--pluma-text);
+  background: color-mix(in srgb, var(--mui-color-primary-soft) 40%, transparent);
+  color: var(--mui-color-on-surface);
   font-family: inherit;
   font-size: var(--pluma-font-caption);
   font-weight: 400;
@@ -1285,7 +1344,7 @@ export const PANEL_CSS = `
 }
 
 .acct-btn:hover:not(:disabled) {
-  background: var(--pluma-accent-bg);
+  background: var(--mui-color-primary-soft);
 }
 
 /* 按下时的即时反馈：只动 filter（不位移、不用 transition），
@@ -1296,7 +1355,7 @@ export const PANEL_CSS = `
 
 /* 键盘焦点环。⚠️ 用 :focus-visible 而不是 :focus —— 鼠标点击不该出现环。 */
 .acct-btn:focus-visible {
-  outline: 2px solid var(--pluma-accent);
+  outline: 2px solid var(--mui-color-primary);
   outline-offset: 2px;
 }
 
@@ -1319,11 +1378,11 @@ export const PANEL_CSS = `
  * .acct-btn.ghost 与 .acct-btn.danger 的特异性都是 (0,2,0) —— 同分时
  * **源码靠后的那条胜**。而「退出取流账号」按钮运行时会被 classList.add('danger')
  * 变成 acct-btn ghost danger（tabs.ts 的 removeBtn，点第一下确认时才加）。
- * 若本节在 danger 之后，ghost 的 color: var(--pluma-text-muted) 会盖掉红色的
- * --pluma-danger —— 实测（jsdom 注入真实 PANEL_CSS 算 computed style）：
+ * 若本节在 danger 之后，ghost 的 color: var(--mui-mat-glass-fg-muted) 会盖掉红色的
+ * --mui-color-error-text —— 实测（jsdom 注入真实 PANEL_CSS 算 computed style）：
  *
- *   改动前（.ghost 无 CSS）  acct-btn ghost danger → color: --pluma-danger   ✅ 红
- *   改动后（.ghost 在 danger 后）→ color: --pluma-text-muted                ❌ 灰
+ *   改动前（.ghost 无 CSS）  acct-btn ghost danger → color: --mui-color-error-text   ✅ 红
+ *   改动后（.ghost 在 danger 后）→ color: --mui-mat-glass-fg-muted                ❌ 灰
  *
  * 也就是说那条"第二次点击明显不同于第一次"的视觉警示**被这一轮修复吃掉了**。
  *
@@ -1357,21 +1416,21 @@ export const PANEL_CSS = `
 .acct-btn.ghost {
   border-color: transparent;
   background: transparent;
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
 }
 
 /* hover 才给它"可点"的证据 —— 底色与全项目其它可点区域同一个（.row:hover） */
 .acct-btn.ghost:hover:not(:disabled) {
-  background: var(--pluma-accent-soft);
-  color: var(--pluma-text);
+  background: var(--mui-color-primary-soft);
+  color: var(--mui-color-on-surface);
 }
 
 /* 「确认退出」—— 危险色，让第二次点击**明显不同于第一次**
    源码位置已不重要（复位规则硬胜），与 .ghost 谁先谁后都一样。
    当年靠顺序取胜的那段历史记在 .acct-btn.ghost 上方的注释里。*/
 .acct-btn.danger {
-  border-color: var(--pluma-danger);
-  color: var(--pluma-danger);
+  border-color: var(--mui-color-error-text);
+  color: var(--mui-color-error-text);
   font-weight: 600;
 }
 
@@ -1392,7 +1451,7 @@ export const PANEL_CSS = `
  * 比 danger 高出整整两档。**顺序救不了特异性差距**，把 ghost 挪到多前面都没用。
  *
  * 后果：classList.add('danger') 之后用户把鼠标停在「确认退出」上，
- * 颜色会跳回 --pluma-text（ghost:hover 定的是 var(--pluma-text)）。
+ * 颜色会跳回 --mui-color-on-surface（ghost:hover 定的是 var(--mui-color-on-surface)）。
  * 也就是说"第二次点击明显不同于第一次"这个警示**在用户真正准备点它的时候失效**。
  *
  * ## 为什么单独写一条而不是给 .ghost 加 :not(.danger)
@@ -1426,20 +1485,20 @@ export const PANEL_CSS = `
 
 .acct-btn.ghost.danger,
 .acct-btn.ghost.danger:hover:not(:disabled) {
-  border-color: var(--pluma-danger);
-  color: var(--pluma-danger);
+  border-color: var(--mui-color-error-text);
+  color: var(--mui-color-error-text);
 }
 
 /* 登录 / 退出的结果提示 */
 .acct-result {
   margin: 6px 0 0;
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   font-size: var(--pluma-font-caption);
   line-height: 1.4;
 }
 
 .acct-result.danger {
-  color: var(--pluma-danger);
+  color: var(--mui-color-error-text);
 }
 
 /* ── 面板底部提示条（登录失败等）──
@@ -1448,21 +1507,21 @@ export const PANEL_CSS = `
   margin: 8px 0 0;
   padding: 6px 8px;
   border-radius: var(--pluma-radius-control);
-  background: var(--pluma-accent-bg);
-  color: var(--pluma-text-muted);
+  background: var(--mui-color-primary-soft);
+  color: var(--mui-mat-glass-fg-muted);
   font-size: var(--pluma-font-caption);
   line-height: 1.4;
 }
 
 .panel-notice.danger {
-  background: color-mix(in srgb, var(--pluma-danger) 14%, transparent);
-  color: var(--pluma-danger);
+  background: color-mix(in srgb, var(--mui-color-error-text) 14%, transparent);
+  color: var(--mui-color-error-text);
 }
 
 /* ── 诊断浮层（阶段 3）── */
 .diag-section {
   margin: 4px 0 0;
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   font-size: var(--pluma-font-caption);
   font-weight: 600;
 }
@@ -1497,7 +1556,7 @@ export const PANEL_CSS = `
   flex-direction: column;
   gap: 6px;
   padding: 8px 10px;
-  border: 0.5px solid var(--pluma-line);
+  border: 0.5px solid var(--mui-color-divider);
   border-radius: var(--pluma-radius-card);
   background: var(--pluma-card);
 }
@@ -1505,10 +1564,10 @@ export const PANEL_CSS = `
 .diag-ad-verdict {
   margin: 0;
   padding: 5px 8px;
-  border-left: 3px solid var(--pluma-ok);
+  border-left: 3px solid var(--mui-color-success);
   border-radius: var(--pluma-radius-card);
-  background: color-mix(in srgb, var(--pluma-ok) 10%, transparent);
-  color: var(--pluma-text);
+  background: color-mix(in srgb, var(--mui-color-success) 10%, transparent);
+  color: var(--mui-color-on-surface);
   font-size: var(--pluma-font-body);
   font-variant-numeric: tabular-nums;
   font-weight: var(--pluma-font-weight-strong);
@@ -1517,8 +1576,8 @@ export const PANEL_CSS = `
 
 /* 警告档只换强调色，形状与字号不变（告警疲劳：不放大、不加图标） */
 .diag-ad-verdict.warn {
-  border-left-color: var(--pluma-warning);
-  background: color-mix(in srgb, var(--pluma-warning) 12%, transparent);
+  border-left-color: var(--mui-color-warning);
+  background: color-mix(in srgb, var(--mui-color-warning) 12%, transparent);
 }
 
 /* 诊断事实行（2026-11-16）：行首 6px 状态点 + label + 右对齐 value。
@@ -1533,7 +1592,7 @@ export const PANEL_CSS = `
   line-height: 1.4;
 }
 
-/* 状态点：ok 用 --pluma-ok-dot（更鲜的绿，只给圆点）、bad 用危险色、
+/* 状态点：ok 用 --mui-color-success（更鲜的绿，只给圆点）、bad 用危险色、
    没有状态时透明但仍占 6px（否则整列错位） */
 .diag-dot {
   flex: 0 0 auto;
@@ -1544,37 +1603,37 @@ export const PANEL_CSS = `
 }
 
 .diag-row.ok .diag-dot {
-  background: var(--pluma-ok-dot);
+  background: var(--mui-color-success);
 }
 
 .diag-row.bad .diag-dot {
-  background: var(--pluma-danger);
+  background: var(--mui-color-error);
 }
 
 .diag-label {
   flex: 0 0 auto;
   max-width: 50%;
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .diag-value {
   flex: 1 1 auto;
-  color: var(--pluma-text);
+  color: var(--mui-color-on-surface);
   text-align: right;
   word-break: break-all;
 }
 
 /* ok===true 绿 / false 红 / 省略中性 —— 与 02-ui-spec §4.2 的自检行同一语义。
-   2026-11-16：ok 从 accent 蓝改成 --pluma-ok 绿 —— 这是"事实：正常"，
+   2026-11-16：ok 从 accent 蓝改成 --mui-color-success 绿 —— 这是"事实：正常"，
    与 pill-good 同一个语义（裁决 A）。蓝只留给交互。 */
 .diag-row.ok .diag-value {
-  color: var(--pluma-ok);
+  color: var(--mui-color-success);
 }
 
 .diag-row.bad .diag-value {
-  color: var(--pluma-danger);
+  color: var(--mui-color-error-text);
 }
 
 /* 第三档色调（2026-11-17，T7）：warn。
@@ -1584,7 +1643,7 @@ export const PANEL_CSS = `
    特异性 0,2,0（两个类），与 .diag-row.bad .diag-value 相同、且两者互斥，
    所以谁先谁后都不会打架（顺序只是可读性）。 */
 .diag-row.warn .diag-value {
-  color: var(--pluma-warning);
+  color: var(--mui-color-warning);
 }
 
 /* 折叠态的原始事件表必须真的不占地方。
@@ -1601,7 +1660,7 @@ export const PANEL_CSS = `
   padding: 2px 0;
   font-size: var(--pluma-font-caption);
   line-height: 1.4;
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
 }
 
 .diag-time {
@@ -1611,7 +1670,7 @@ export const PANEL_CSS = `
 
 .diag-step {
   flex: 0 0 auto;
-  color: var(--pluma-text);
+  color: var(--mui-color-on-surface);
 }
 
 .diag-detail {
@@ -1633,7 +1692,7 @@ export const PANEL_CSS = `
   align-items: center;
   gap: 6px;
   padding: 8px 10px;
-  border: 0.5px solid var(--pluma-line);
+  border: 0.5px solid var(--mui-color-divider);
   border-radius: var(--pluma-radius-card);
   background: var(--pluma-card);
 }
@@ -1649,22 +1708,22 @@ export const PANEL_CSS = `
   align-items: center;
   gap: 4px;
   padding: 3px 6px;
-  border: 0.5px solid var(--pluma-line);
+  border: 0.5px solid var(--mui-color-divider);
   border-radius: var(--pluma-radius-card);
   background: transparent;
-  color: var(--pluma-text);
+  color: var(--mui-color-on-surface);
   font-family: inherit;
   font-size: var(--pluma-font-caption);
   cursor: pointer;
 }
 
 .diag-level-chip.active {
-  border-color: var(--pluma-accent);
-  background: var(--pluma-accent-soft);
+  border-color: var(--mui-color-primary);
+  background: var(--mui-color-primary-soft);
 }
 
 .diag-level-chip.dim {
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   opacity: 0.55;
 }
 
@@ -1677,10 +1736,10 @@ export const PANEL_CSS = `
   box-sizing: border-box;
   min-width: 0;
   padding: 3px 6px;
-  border: 0.5px solid var(--pluma-line);
+  border: 0.5px solid var(--mui-color-divider);
   border-radius: var(--pluma-radius-card);
   background: var(--pluma-card);
-  color: var(--pluma-text);
+  color: var(--mui-color-on-surface);
   font-family: inherit;
   font-size: var(--pluma-font-caption);
 }
@@ -1704,7 +1763,7 @@ export const PANEL_CSS = `
 }
 
 .diag-log-entry:hover {
-  background: var(--pluma-accent-soft);
+  background: var(--mui-color-primary-soft);
 }
 
 .diag-log-bar {
@@ -1712,12 +1771,12 @@ export const PANEL_CSS = `
   width: 3px;
   min-height: 16px;
   border-radius: var(--pluma-radius-card);
-  background: var(--pluma-text-muted);
+  background: var(--mui-mat-glass-fg-muted);
 }
 
 .diag-log-E .diag-log-bar,
-.diag-log-C .diag-log-bar { background: var(--pluma-danger); }
-.diag-log-W .diag-log-bar { background: var(--pluma-warning); }
+.diag-log-C .diag-log-bar { background: var(--mui-color-error); }
+.diag-log-W .diag-log-bar { background: var(--mui-color-warning); }
 
 .diag-log-level {
   flex: 0 0 auto;
@@ -1725,7 +1784,7 @@ export const PANEL_CSS = `
   padding: 1px 4px;
   border-radius: var(--pluma-radius-card);
   background: color-mix(in srgb, currentColor 14%, transparent);
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: var(--pluma-font-caption);
   font-weight: var(--pluma-font-weight-strong);
@@ -1733,23 +1792,23 @@ export const PANEL_CSS = `
 }
 
 .diag-log-level-C {
-  background: var(--pluma-danger);
-  color: var(--pluma-surface);
+  background: var(--mui-color-error-text);
+  color: var(--mui-color-on-primary);
 }
 
 .diag-log-level-E {
-  background: color-mix(in srgb, var(--pluma-danger) 16%, transparent);
-  color: var(--pluma-danger);
+  background: color-mix(in srgb, var(--mui-color-error-text) 16%, transparent);
+  color: var(--mui-color-error-text);
 }
 
 .diag-log-level-W {
-  background: color-mix(in srgb, var(--pluma-warning) 18%, transparent);
-  color: var(--pluma-warning);
+  background: color-mix(in srgb, var(--mui-color-warning) 18%, transparent);
+  color: var(--mui-color-warning);
 }
 
-.diag-log-level-I { color: var(--pluma-text); }
+.diag-log-level-I { color: var(--mui-color-on-surface); }
 .diag-log-level-D,
-.diag-log-level-V { color: var(--pluma-text-muted); }
+.diag-log-level-V { color: var(--mui-mat-glass-fg-muted); }
 
 .diag-log-main {
   flex: 1 1 auto;
@@ -1764,7 +1823,7 @@ export const PANEL_CSS = `
   gap: 4px;
   margin: 0 0 4px;
   padding: 6px 8px;
-  border: 0.5px solid var(--pluma-line);
+  border: 0.5px solid var(--mui-color-divider);
   border-radius: var(--pluma-radius-card);
   background: var(--pluma-card);
 }
@@ -1815,7 +1874,7 @@ export const PANEL_CSS = `
 
 .diag-log-tech {
   margin: 0;
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   font-size: var(--pluma-font-caption);
 }
 
@@ -1830,7 +1889,7 @@ export const PANEL_CSS = `
   align-items: center;
   gap: 6px;
   padding: 16px 10px;
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   text-align: center;
 }
 
@@ -1860,11 +1919,11 @@ export const PANEL_CSS = `
   width: 100%;
   min-height: 44px;
   padding: 4px 8px;
-  border: 0.5px solid var(--pluma-line);
+  border: 0.5px solid var(--mui-color-divider);
   border-left: 3px solid transparent;
   border-radius: var(--pluma-radius-card);
   background: var(--pluma-card);
-  color: var(--pluma-text);
+  color: var(--mui-color-on-surface);
   font-family: inherit;
   font-size: var(--pluma-font-caption);
   text-align: left;
@@ -1872,7 +1931,7 @@ export const PANEL_CSS = `
 }
 
 .diag-overview-metric:hover {
-  background: var(--pluma-accent-soft);
+  background: var(--mui-color-primary-soft);
 }
 
 /* 0 档没有可跳的目标：弱化视觉，去掉 hover 手型（仍可点以获得就地反馈） */
@@ -1884,10 +1943,10 @@ export const PANEL_CSS = `
   background: var(--pluma-card);
 }
 
-.diag-overview-good { border-left-color: var(--pluma-ok); }
-.diag-overview-warn { border-left-color: var(--pluma-warning); }
-.diag-overview-bad { border-left-color: var(--pluma-danger); }
-.diag-overview-unknown { border-left-color: var(--pluma-text-muted); }
+.diag-overview-good { border-left-color: var(--mui-color-success); }
+.diag-overview-warn { border-left-color: var(--mui-color-warning); }
+.diag-overview-bad { border-left-color: var(--mui-color-error-text); }
+.diag-overview-unknown { border-left-color: var(--mui-mat-glass-fg-muted); }
 
 .diag-overview-num {
   display: flex;
@@ -1902,18 +1961,18 @@ export const PANEL_CSS = `
   font-variant-numeric: tabular-nums;
 }
 
-.diag-overview-good .diag-overview-num { color: var(--pluma-ok); }
-.diag-overview-warn .diag-overview-num { color: var(--pluma-warning); }
-.diag-overview-bad .diag-overview-num { color: var(--pluma-danger); }
-.diag-overview-unknown .diag-overview-num { color: var(--pluma-text-muted); }
-.diag-overview-label { color: var(--pluma-text-muted); }
+.diag-overview-good .diag-overview-num { color: var(--mui-color-success); }
+.diag-overview-warn .diag-overview-num { color: var(--mui-color-warning); }
+.diag-overview-bad .diag-overview-num { color: var(--mui-color-error-text); }
+.diag-overview-unknown .diag-overview-num { color: var(--mui-mat-glass-fg-muted); }
+.diag-overview-label { color: var(--mui-mat-glass-fg-muted); }
 
 .diag-group {
   display: flex;
   flex-direction: column;
   gap: 4px;
   padding: 8px 10px;
-  border: 0.5px solid var(--pluma-line);
+  border: 0.5px solid var(--mui-color-divider);
   border-radius: var(--pluma-radius-card);
   background: var(--pluma-card);
 }
@@ -1921,13 +1980,13 @@ export const PANEL_CSS = `
 /* 概览卡点击后的落点提示：让"跳过去了"看得见，不靠焦点边框的默认样式 */
 .diag-group-focus,
 .diag-log-summary.diag-group-focus {
-  outline: 2px solid var(--pluma-accent);
+  outline: 2px solid var(--mui-color-primary);
   outline-offset: 2px;
 }
 
 .diag-group-title {
   margin: 0;
-  color: var(--pluma-text);
+  color: var(--mui-color-on-surface);
   font-size: var(--pluma-font-caption);
   font-weight: 600;
 }
@@ -1939,13 +1998,13 @@ export const PANEL_CSS = `
   gap: 6px;
   box-sizing: border-box;
   padding: 8px 10px;
-  border: 0.5px solid var(--pluma-line);
+  border: 0.5px solid var(--mui-color-divider);
   border-radius: var(--pluma-radius-card);
   background: var(--pluma-card);
 }
 
 .diag-log-summary-title {
-  color: var(--pluma-text);
+  color: var(--mui-color-on-surface);
   font-size: var(--pluma-font-caption);
   font-weight: 600;
 }
@@ -1954,14 +2013,14 @@ export const PANEL_CSS = `
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   font-size: var(--pluma-font-caption);
   font-variant-numeric: tabular-nums;
 }
 
-.diag-log-summary-error { color: var(--pluma-danger); }
-.diag-log-summary-warn { color: var(--pluma-warning); }
-.diag-log-summary-info { color: var(--pluma-text); }
+.diag-log-summary-error { color: var(--mui-color-error-text); }
+.diag-log-summary-warn { color: var(--mui-color-warning); }
+.diag-log-summary-info { color: var(--mui-color-on-surface); }
 .diag-log-summary .pane-note { width: 100%; margin: 0; }
 
 /* ── 加载时间轴：速览行 + 「本次加载」浮层（T5，2026-11-17）──
@@ -1977,7 +2036,7 @@ export const PANEL_CSS = `
    全部走 tokens.css 的 --pluma-*。两处"淡底"用 color-mix 把 currentColor
    混进 14% 透明底（圆点、结论卡的 44px 圆底），所以**换色调只改一个类名**，
    不需要为每种色调各写一条底色，也不需要新增令牌。
-   color-mix 在本文件里已有先例（.pill-neutral / .pill-good / .strip 的兜底）。 */
+   color-mix 在本文件里已有先例（.pill-neutral / .pill-good / .capsule 的兜底）。 */
 
 /* 速览行：与 .unlock-card 同一档（--pluma-card 底 + 发丝描边），
    它在画质 Tab 里紧挨着解锁卡，两块的层次必须一致。 */
@@ -1992,10 +2051,10 @@ export const PANEL_CSS = `
      实测 294 vs 272，横向溢出。 */
   box-sizing: border-box;
   padding: 8px 10px;
-  border: 0.5px solid var(--pluma-line);
+  border: 0.5px solid var(--mui-color-divider);
   border-radius: var(--pluma-radius-card);
   background: var(--pluma-card);
-  color: var(--pluma-text);
+  color: var(--mui-color-on-surface);
   font-family: inherit;
   font-size: var(--pluma-font-body);
   text-align: left;
@@ -2010,7 +2069,7 @@ export const PANEL_CSS = `
 }
 
 .ld-quick:not(.flat):hover {
-  background: var(--pluma-accent-soft);
+  background: var(--mui-color-primary-soft);
 }
 
 .ld-quick-head {
@@ -2021,7 +2080,7 @@ export const PANEL_CSS = `
 }
 
 .ld-quick-label {
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   font-size: var(--pluma-font-caption);
 }
 
@@ -2029,7 +2088,7 @@ export const PANEL_CSS = `
   display: flex;
   align-items: center;
   gap: 2px;
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   font-size: var(--pluma-font-caption);
 }
 
@@ -2056,7 +2115,7 @@ export const PANEL_CSS = `
    读起来是"主行的补充"，而不是另起一行。 */
 .ld-quick-sub {
   padding-left: 18px;
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   font-size: var(--pluma-font-caption);
   line-height: 1.35;
 }
@@ -2068,13 +2127,13 @@ export const PANEL_CSS = `
   align-items: center;
   gap: 10px;
   padding: 10px;
-  border: 0.5px solid var(--pluma-line);
+  border: 0.5px solid var(--mui-color-divider);
   border-radius: var(--pluma-radius-card);
   background: var(--pluma-card);
 }
 
 /* 44px 圆底：底色是 currentColor 的 14%（半透明），语义色由 .ld-tone-* 给。
-   不新增令牌：--pluma-ok / --pluma-warning / --pluma-danger / --pluma-text-muted
+   不新增令牌：--mui-color-success / --mui-color-warning / --mui-color-error-text / --mui-mat-glass-fg-muted
    四个都已在 tokens.css 里，深浅两套色值都齐。 */
 .ld-conclusion-icon {
   display: flex;
@@ -2096,7 +2155,7 @@ export const PANEL_CSS = `
 }
 
 .ld-conclusion-kicker {
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   font-size: var(--pluma-font-caption);
 }
 
@@ -2120,7 +2179,7 @@ export const PANEL_CSS = `
   flex-wrap: wrap;
   gap: 10px;
   width: 100%;
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   font-size: var(--pluma-font-caption);
   line-height: 1.35;
 }
@@ -2134,7 +2193,7 @@ export const PANEL_CSS = `
    挤在计数那一排里会被读成第四个数。 */
 .ld-conclusion-note {
   width: 100%;
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   font-size: var(--pluma-font-caption);
   line-height: 1.35;
 }
@@ -2145,7 +2204,7 @@ export const PANEL_CSS = `
    本文件的书写顺序。靠顺序的样式是"改个段落位置就静默变灰"的那类 bug。
    ⚠️ 这段注释在模板字符串里，**不许出现反引号**（会提前闭合字符串）。 */
 .ld-conclusion-note.ld-tone-warn {
-  color: var(--pluma-warning);
+  color: var(--mui-color-warning);
 }
 
 /* ── 时间轴 ──
@@ -2187,7 +2246,7 @@ export const PANEL_CSS = `
    里程碑（卡了一下 / 可以播放 / 开始播放 / 播放出错 / 页面开始加载）是
    "时间走到了这里"，不是"数据从哪条线路来" —— 它们**不占用线路形状**，
    否则会和图例里的圆/菱形撞形，看着像"一种没在图例里的线路"。
-   颜色用 --pluma-line：这一列在里程碑上不表达任何状态。
+   颜色用 --mui-color-divider：这一列在里程碑上不表达任何状态。
    margin-top 9px 让它的中线落在 19px 标题行的中线上（4 + 19/2 ≈ 13.5）。 */
 .ld-tick {
   display: block;
@@ -2195,10 +2254,10 @@ export const PANEL_CSS = `
   height: 10px;
   margin-top: 9px;
   border-radius: 1px;
-  background: var(--pluma-line);
+  background: var(--mui-color-divider);
 }
 
-/* 竖线从圆点下沿接到下一行的圆点上沿。用 --pluma-line-strong（16%）而不是
+/* 竖线从圆点下沿接到下一行的圆点上沿。用 --mui-color-outline 而不是
    状态色：它只表示"这两步是连续发生的"，不表示任何状态。 */
 .ld-conn {
   position: absolute;
@@ -2207,7 +2266,7 @@ export const PANEL_CSS = `
   left: 50%;
   width: 2px;
   margin-left: -1px;
-  background: var(--pluma-line-strong);
+  background: var(--mui-color-outline);
 }
 
 /* 最后一行的竖线没有下一个点可接，隐藏 —— 留一条悬空的线会被读成"还有下文" */
@@ -2226,7 +2285,7 @@ export const PANEL_CSS = `
   align-items: center;
   gap: 6px;
   margin: 1px 0;
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   font-size: var(--pluma-font-caption);
   line-height: var(--pluma-line-height-meta);
 }
@@ -2235,7 +2294,7 @@ export const PANEL_CSS = `
   content: '';
   flex: 0 0 30px;
   height: 1px;
-  background: var(--pluma-line);
+  background: var(--mui-color-divider);
 }
 
 .ld-body {
@@ -2268,7 +2327,7 @@ export const PANEL_CSS = `
    不 import 本文件，所以字符串被截断时它仍然跑得起来。 */
 .ld-delta {
   flex: 0 0 auto;
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   font-size: var(--pluma-font-caption);
   font-variant-numeric: tabular-nums;
 }
@@ -2277,7 +2336,7 @@ export const PANEL_CSS = `
    272px 放不下，换行会把每一行撑成两行、9 行串成 18 行。 */
 .ld-detail {
   overflow: hidden;
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   font-size: var(--pluma-font-caption);
   line-height: var(--pluma-line-height-meta);
   text-overflow: ellipsis;
@@ -2298,30 +2357,101 @@ export const PANEL_CSS = `
 }
 
 .ld-legend-text {
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
   font-size: var(--pluma-font-caption);
 }
 
 /* ── 语义色（本节的最后一块，理由见本节开头）──
    currentColor 是这一组唯一的入口：圆底、SVG 描边/填充、大字号结论全都跟着它走。 */
 .ld-tone-ok {
-  color: var(--pluma-ok);
+  color: var(--mui-color-success);
 }
 
 .ld-tone-warn {
-  color: var(--pluma-warning);
+  color: var(--mui-color-warning);
 }
 
 .ld-tone-bad {
-  color: var(--pluma-danger);
+  color: var(--mui-color-error-text);
 }
 
 .ld-tone-muted {
-  color: var(--pluma-text-muted);
+  color: var(--mui-mat-glass-fg-muted);
 }
 
 .ld-tone-accent {
-  color: var(--pluma-accent);
+  color: var(--mui-color-primary-text);
+}
+
+/* ── 视频环境光：扩散算法二选一（原生 radio，互斥 name，禁用保留值）──
+   只用 tokens.css 变量；不存在任何滑块/输入框，不显示工程参数数值。 */
+.radio-row {
+  cursor: default;
+}
+
+.radio-row:hover {
+  background: transparent;
+}
+
+.radio-group {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.radio-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--pluma-font-caption);
+  color: var(--mui-color-on-surface);
+  cursor: pointer;
+}
+
+.radio-item input[type='radio'] {
+  accent-color: var(--mui-color-primary);
+  margin: 0;
+  cursor: inherit;
+}
+
+.radio-item:has(input:disabled) {
+  cursor: default;
+}
+
+/* ── 美化 Tab：滑块行（2026-12-22，ADR 0052；v2 删材质分段） ──
+   .slider-row 沿用 .row 的横向布局（label 左 / 控件右），
+   这里只补「控件占满右侧」的容器与数值口径。 */
+.slider-row {
+  align-items: center;
+}
+
+.slider-box {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.slider-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  accent-color: var(--mui-color-primary);
+  cursor: pointer;
+}
+
+.slider-input:disabled {
+  cursor: default;
+}
+
+.slider-value {
+  flex: 0 0 auto;
+  min-width: 36px;
+  text-align: right;
+  font-size: var(--pluma-font-caption);
+  color: var(--mui-mat-glass-fg-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 /* ── 减少动态效果（2026-11-20，UI 审计）──
@@ -2366,37 +2496,68 @@ export const PANEL_CSS = `
 }
 `;
 
-/** 面板从静息切到展开 / 收回时要做的动作，由 `mountSidebar` 返回 */
+/** 默认 dock：顶栏下方（`.header-channel` 底 119 之下 13px），右贴 16（与旧角标同列、不同 y） */
+/**
+ * 默认停靠位置：原「换一换」按钮所在处（推荐流计数条右端，right 32 / top 74；v3.1 用户裁决）。
+ * 说明：32 = 内容区 gutter（≥1024 档）；74 = 计数条 top 76 − 2px（36px 胶囊与 32px 按钮中心对齐）。
+ */
+export const DEFAULT_FLOAT_POS = { right: 32, top: 74 } as const;
+
+/** 视口边缘最小留白（clamp 用） */
+export const FLOAT_EDGE = 8;
+
+/** 悬浮控件位置（视口 px；存 right 不存 left —— 窗口变宽变窄时右贴边语义稳定） */
+export interface PanelFloatPos {
+  right: number;
+  top: number;
+}
+
+/**
+ * 把位置 clamp 到视口内（纯函数，导出供单测）。
+ *
+ * `right ∈ [EDGE, max(EDGE, vw − w − EDGE)]`；`top ∈ [EDGE, max(EDGE, vh − h − EDGE)]`。
+ * `Math.max(EDGE, …)` 保证极端尺寸（视口比面板还小）下不会出现 min > max。
+ */
+export function clampPos(
+  pos: PanelFloatPos,
+  w: number,
+  h: number,
+  vw: number,
+  vh: number,
+): PanelFloatPos {
+  const maxRight = Math.max(FLOAT_EDGE, vw - w - FLOAT_EDGE);
+  const maxTop = Math.max(FLOAT_EDGE, vh - h - FLOAT_EDGE);
+  const clamp = (value: number, min: number, max: number): number =>
+    Math.min(max, Math.max(min, value));
+  return {
+    right: clamp(pos.right, FLOAT_EDGE, maxRight),
+    top: clamp(pos.top, FLOAT_EDGE, maxTop),
+  };
+}
+
+/** 面板从收起切到展开 / 收回时要做的动作，由 `mountSidebar` 返回 */
 export interface SidebarHandle {
   /** 是否已经展开 */
   isOpen(): boolean;
-  /** 是否处于钉住态（`pinned`）。诊断/单测用 */
-  isPinned(): boolean;
-  /** 展开（幂等） */
+  /** 展开（幂等；false → true 时触发 `onOpen`） */
   open(): void;
-  /** 收回（幂等）。会**退出钉住态** */
+  /** 收起（幂等；true → false 时触发 `onClose`，焦点回胶囊） */
   close(): void;
-  /** 摘掉 `document` 级监听器。面板销毁时必须调 */
+  /** 摘掉 `document` keydown 与 `window` resize 监听。面板销毁时必须调（幂等） */
   dispose(): void;
   /**
-   * 有新版本、且用户还没看过这一版时，让**贴边条**显眼一点（2026-11-17）。
+   * 有新版本、且用户还没看过这一版时，让**入口**显眼一点（2026-11-17，ADR 0053 沿用）。
    *
-   * ## 为什么这条通道必须存在
-   *
-   * 另外两条通知通道都要求用户先做点什么才看得见：
-   *
-   * | 通道 | 前提 |
-   * | --- | --- |
-   * | 工具栏角标 | 图标得**固定在工具栏**（Edge 默认把新装的扩展收进「扩展」菜单） |
-   * | 「关于」Tab 红点 | 面板得先被**展开** |
-   *
-   * 贴边条是唯一"打开 B站 页面就在那儿"的载体。真机反馈"检测到新版本后
-   * 不打开面板完全不知道"说的就是这件事。
-   *
-   * 面板展开时贴边条本来就隐藏（`.panel.open .strip{display:none}`），所以这里
-   * 不用管展开态 —— 展开后由「关于」Tab 的红点与卡里的徽标接管。
+   * 入口 = 悬浮胶囊（无顶栏页面）或顶栏 Pluma 按钮（`content-panel` 同步到
+   * `documentElement[data-pluma-panel-update]`，ADR 0061）。
+   * 展开时胶囊本来隐藏、顶栏按钮显示激活态，不在这里处理。
    */
   setUpdateDot(active: boolean): void;
+  /**
+   * 隐藏 / 恢复悬浮胶囊（ADR 0061：顶栏 Pluma 按钮接管入口时隐藏；顶栏消失 / 关闭美化时恢复）。
+   * 幂等；只切 `.panel.capsule-hidden`，不碰开合状态与位置。
+   */
+  setCapsuleHidden(hidden: boolean): void;
 }
 
 /** `mountSidebar` 的选项 */
@@ -2416,8 +2577,7 @@ export interface SidebarOptions {
    *
    * 有了这个回调，用户在「收起 → 展开」这个自然动作里就能刷新数据。
    *
-   * ⚠️ 只在**状态真的从 false 变 true** 时调，重复的 `open()` 不重复触发
-   * （hover 会连续命中，节流在调用方做）。
+   * ⚠️ 只在**状态真的从 false 变 true** 时调，重复的 `open()` 不重复触发。
    */
   onOpen?: (() => void) | undefined;
   /**
@@ -2435,7 +2595,7 @@ export interface SidebarOptions {
    *
    * ⚠️ **不传就不渲染那颗按钮**：渲染一个点了没反应的图标，比没有更糟
    * （handoff §2.3 第 9 条）。单测里 `mountSidebar(shadow)` 不传这一项，
-   * 那时头部只有标题与 ×，行为与改造前完全一致。
+   * 那时头部只有标题、重置位置与 ×。
    */
   onOpenDiagnostics?: (() => void) | undefined;
   /**
@@ -2446,45 +2606,80 @@ export interface SidebarOptions {
    * 扫码登录后的轮询（`login-poller.ts`）是每 3 秒发一次 `account/summary` 的定时器。
    * 用户收起面板后它**必须停** —— 否则面板都看不见了，还在后台一直唤醒 background。
    *
-   * 面板收起的路径有三条：鼠标离开（预览态）、点 × 、点面板外。
+   * 面板收起的路径（ADR 0053）：点 ×、按 ESC、外部调用 `close()`。
    * 三条都汇到 `setOpen(false)`，所以这里一个回调就能全覆盖。
    *
    * ⚠️ 与 `onOpen` 对称：只在**状态真的变了**时触发，重复的 `close()` 不重复调。
    */
   onClose?: (() => void) | undefined;
+  /** 初始位置（来自 `pluma:panel-float-pos`）；null / 缺省 → 默认 dock {right:16, top:132} */
+  initialPosition?: PanelFloatPos | null | undefined;
+  /** 拖拽松手 / 重置位置时回调（入口写 storage；sidebar 不碰 chrome.*） */
+  onPositionChange?: ((pos: PanelFloatPos) => void) | undefined;
 }
 
 /**
- * 在 shadow root 里搭出侧栏骨架，并绑好展开 / 收回。
+ * 在 shadow root 里搭出悬浮控件（胶囊 + 悬浮面板），并绑好开合 / 拖拽 / 键盘。
  *
  * ⚠️ 只在**新宿主建出时调用一次**（见 `host.ts` 的 `build` 参数）。
  * 重复调用会在同一个 DOM 上绑两套监听，表现为"点一次开、点两次关"。
  *
  * @param shadow `attachShadow()` 的返回值
  * @param opts 见 `SidebarOptions`
- *   - `body` 不传时退回阶段 1 的占位文案 —— 那条路径留给单测与"面板还没接上"的场景。
+ *   - `body` 不传时退回占位文案 —— 那条路径留给单测与"面板还没接上"的场景。
  *     ⚠️ 接上之后**不要**再渲染占位文案：一句"尚未接入"挂在一个已经能用的面板上，
  *     比没有更糟（用户会以为功能坏了）。
  */
 export function mountSidebar(shadow: ShadowRoot, opts: SidebarOptions = {}): SidebarHandle {
-  const { body, onOpen, onClose, onOpenDiagnostics } = opts;
-  const panel = document.createElement('div');
+  const { body, onOpen, onClose, onOpenDiagnostics, initialPosition, onPositionChange } = opts;
+
+  const panel = document.createElement('section');
   panel.className = 'panel';
+  panel.setAttribute('data-surface', 'glass');
+  panel.setAttribute('data-open', 'false');
+  panel.setAttribute('aria-label', 'Pluma 扩展面板');
 
-  const strip = document.createElement('div');
-  strip.className = 'strip';
-  strip.setAttribute('role', 'button');
-  strip.setAttribute('aria-label', '打开 Pluma 面板');
-  strip.setAttribute('tabindex', '0');
-  const dot = document.createElement('span');
-  dot.className = 'strip-dot';
-  strip.appendChild(dot);
+  /**
+   * ## 收起态：胶囊（ADR 0053）
+   *
+   * 原生 `<button>`：Enter / Space 自动触发 click（旧 `.strip` 是 `div role=button` 才要手写
+   * keydown）。`aria-expanded` 随开合同步；`aria-controls` 指向 `.sheet` 的 id。
+   */
+  const capsule = document.createElement('button');
+  capsule.className = 'capsule';
+  capsule.type = 'button';
+  capsule.setAttribute('aria-label', '打开 Pluma 面板');
+  capsule.setAttribute('aria-expanded', 'false');
+  capsule.setAttribute('aria-controls', 'pluma-panel-sheet');
 
+  const capsuleIcon = document.createElement('span');
+  capsuleIcon.className = 'capsule-icon';
+  capsuleIcon.setAttribute('aria-hidden', 'true');
+  capsuleIcon.appendChild(iconSparkle(16));
+  capsule.appendChild(capsuleIcon);
+
+  const capsuleLabel = document.createElement('span');
+  capsuleLabel.className = 'capsule-label';
+  capsuleLabel.textContent = 'Pluma';
+  capsule.appendChild(capsuleLabel);
+
+  const capsuleDot = document.createElement('span');
+  capsuleDot.className = 'capsule-dot';
+  capsuleDot.setAttribute('aria-hidden', 'true');
+  capsule.appendChild(capsuleDot);
+
+  /** 展开态：悬浮面板 */
   const sheet = document.createElement('div');
   sheet.className = 'sheet';
+  sheet.id = 'pluma-panel-sheet';
+  sheet.setAttribute('role', 'dialog');
+  sheet.setAttribute('aria-modal', 'false');
+  sheet.setAttribute('aria-label', 'Pluma 扩展面板');
 
-  const head = document.createElement('div');
+  /** header 同时是拖拽把手（`data-testid` 给单测/调试定位） */
+  const head = document.createElement('header');
   head.className = 'sheet-head';
+  head.setAttribute('data-testid', 'pluma-float-header');
 
   const title = document.createElement('span');
   title.className = 'sheet-title';
@@ -2492,15 +2687,15 @@ export function mountSidebar(shadow: ShadowRoot, opts: SidebarOptions = {}): Sid
   head.appendChild(title);
 
   /**
-   * ## 头部右侧按钮组：诊断 + 收起（2026-11-21，入口重排 C-2）
+   * ## 头部右侧按钮组：诊断 + 重置位置 + 收起（ADR 0053）
    *
    * 诊断从「显示」Tab 提到这里，成为**全局入口** —— 任何 Tab 都点得到。
    * 理由见 `SidebarOptions.onOpenDiagnostics` 的注释。
    *
-   * ⚠️ 用一层 `.sheet-actions` 包住而不是把两个按钮直接 append 到 `head`：
+   * ⚠️ 用一层 `.sheet-actions` 包住而不是把按钮直接 append 到 `head`：
    * `sheet-head` 是 `justify-content: space-between` 的**两段式**（标题 | 按钮组），
-   * 直接塞两个按钮会变成"标题 / 诊断 / ×"**三段均分**，
-   * 诊断图标会飘到面板正中 —— 看起来像标题的一部分。
+   * 直接塞三个按钮会变成"标题 / 诊断 / 重置 / ×"**四段均分**，
+   * 图标会飘到面板正中 —— 看起来像标题的一部分。
    */
   const actions = document.createElement('div');
   actions.className = 'sheet-actions';
@@ -2520,9 +2715,6 @@ export function mountSidebar(shadow: ShadowRoot, opts: SidebarOptions = {}): Sid
      * ⚠️ 必须 `stopPropagation()`：面板里每个交互点都要拦冒泡。
      *
      * 不拦的话点击会冒泡到 B站 页面（首页推荐卡片在 body 层监听 → 直接跳走一个视频）。
-     *
-     * 钉住态由 `panel` 上的**捕获阶段**监听负责（早于这里），所以拦冒泡
-     * 不会让面板在鼠标离开时收起 —— 那正是 2026-11-10 真机 bug 的修法。
      */
     diag.addEventListener('click', (ev) => {
       ev.stopPropagation();
@@ -2531,6 +2723,14 @@ export function mountSidebar(shadow: ShadowRoot, opts: SidebarOptions = {}): Sid
     });
     actions.appendChild(diag);
   }
+
+  /** 重置位置：永远渲染（位置重置始终有意义，与 `.diag-open` 的"不传就不画"不同） */
+  const reset = document.createElement('button');
+  reset.className = 'float-reset';
+  reset.type = 'button';
+  reset.setAttribute('aria-label', '重置面板位置');
+  reset.appendChild(iconRecenter(14));
+  actions.appendChild(reset);
 
   const close = document.createElement('button');
   close.className = 'close';
@@ -2560,272 +2760,276 @@ export function mountSidebar(shadow: ShadowRoot, opts: SidebarOptions = {}): Sid
     sheet.appendChild(skeleton);
   }
 
-  panel.appendChild(strip);
+  panel.appendChild(capsule);
   panel.appendChild(sheet);
   shadow.appendChild(panel);
 
+  /**
+   * ## 位置与 clamp（ADR 0053 §2.5）
+   *
+   * 位置用 inline style 的 `right/top`（不设 `left`）；默认 dock `{16,132}`。
+   * `clampToViewport()` 在 `panel.offsetWidth/offsetHeight <= 0` 时**跳过** ——
+   * jsdom 无布局（0 不能当真实尺寸），真机上尺寸来自布局。
+   */
+  let pos: PanelFloatPos = initialPosition
+    ? { right: initialPosition.right, top: initialPosition.top }
+    : { right: DEFAULT_FLOAT_POS.right, top: DEFAULT_FLOAT_POS.top };
+
+  const applyPos = (): void => {
+    panel.style.right = `${pos.right}px`;
+    panel.style.top = `${pos.top}px`;
+  };
+
+  const clampToViewport = (): void => {
+    const w = panel.offsetWidth;
+    const h = panel.offsetHeight;
+    if (w <= 0 || h <= 0) return;
+    const next = clampPos(pos, w, h, window.innerWidth, window.innerHeight);
+    if (next.right === pos.right && next.top === pos.top) return;
+    pos = next;
+    applyPos();
+  };
+
+  applyPos();
+  clampToViewport();
+
+  /** 展开后焦点落到当前 Tab（`tabindex=0`），退化到第一个 `.tab`；没有 Tab 时不动 */
+  const focusActiveTab = (): void => {
+    const tab =
+      sheet.querySelector<HTMLElement>('.tab[tabindex="0"]') ??
+      sheet.querySelector<HTMLElement>('.tab');
+    tab?.focus({ preventScroll: true });
+  };
+
+  /** 胶囊是否被顶栏入口接管隐藏（隐藏后收起面板不再把焦点还给不可见的胶囊） */
+  let capsuleHidden = false;
+
+  /** 收起后焦点不能掉到 body：若焦点还在 sheet 内或为空 → 回胶囊（胶囊隐藏时不抢焦点） */
+  const focusCapsuleIfNeeded = (): void => {
+    if (capsuleHidden) return;
+    const active = shadow.activeElement;
+    if (active === null || sheet.contains(active)) {
+      capsule.focus({ preventScroll: true });
+    }
+  };
+
+  /**
+   * 开合：class `open` 与 `data-open` 同步（两者都留：class 给既有测试与 CSS，
+   * data 给样式与调试），`aria-expanded` 同步；只在状态真的变化时回调。
+   */
   const setOpen = (next: boolean): void => {
     const was = panel.classList.contains('open');
+    if (was === next) return;
     panel.classList.toggle('open', next);
-    /**
-     * ⚠️ **只在 false → true 那一次**触发 `onOpen`。
-     *
-     * hover 会连续命中 `mouseenter`，重复的 `open()` 也会调到这里。
-     * 如果每次都回调，节流就成了唯一防线，而节流做在调用方 ——
-     * 这里少一道判据，调用方漏了就变成每一次 DOM 事件都取数。
-     */
-    if (!was && next) onOpen?.();
-    /**
-     * ⚠️ 收起时也要回调（2026-11-10）—— 扫码登录后的轮询必须停。
-     * 与 `onOpen` 对称：只在 true → false 那一次触发。
-     */
-    if (was && !next) onClose?.();
-  };
-
-  /**
-   * ## 钉住态（2026-11-10 真机修的 bug）
-   *
-   * ### 问题现象
-   *
-   * 用户点「诊断 ▸」→ 面板**直接消失**，必须重新唤起才能看到诊断界面。
-   *
-   * ### 根因
-   *
-   * `mouseleave` 无条件 `setOpen(false)`。而"悬停自动收起"（为了不打扰沉浸）
-   * 与"点击进入二级界面"（需要停留）**互相冲突**：
-   * 用户点完按钮，鼠标稍微一动就离开了面板 → 立刻收起。
-   *
-   * ### 修法：两种状态
-   *
-   * | 状态 | 触发 | 鼠标离开时 |
-   * | --- | --- | --- |
-   * | **预览态** | 悬停贴边条 / 面板 | 自动收起（保持沉浸） |
-   * | **钉住态** | **点击面板内任何元素** | **不收起** |
-   *
-   * ⚠️ **"任何元素"是刻意的**：只对 Tab 和「▸」生效的话，
-   * 用户点了一个开关、鼠标移开，面板照样消失 —— 那是同一个 bug 的另一种形态。
-   * 所以钉住绑在**面板容器**的 click 上（捕获阶段），不是在每个按钮上单独绑。
-   *
-   * ### 退出钉住
-   *
-   * - 点面板上的 × （`close()`）
-   * - **点面板外的页面区域** —— 监听 `document` 的 click
-   *
-   * 关于后者：面板内所有交互点都会 `stopPropagation()`（防冒泡到 B站 页面），
-   * 所以**页面级监听只会在真正点到面板外时触发** —— 不需要额外判"点的位置在哪"。
-   * 但要注意：这里的 click 监听在 panel 元素上，它自己也会收到冒泡 ——
-   * 所以用 `contains()` 再判一次，双保险。
-   */
-  let pinned = false;
-
-  /** 进入钉住态（幂等） */
-  const pin = (): void => {
-    if (pinned) return;
-    pinned = true;
-    panel.classList.add('pinned');
-  };
-
-  /** 退出钉住态（幂等） */
-  const unpin = (): void => {
-    if (!pinned) return;
-    pinned = false;
-    panel.classList.remove('pinned');
-  };
-
-  /**
-   * ## 点击是否发生在**面板内部**（2026-11-10 真机第二次踩坑的修法）
-   *
-   * ### 为什么不能靠 `panel.contains(ev.target)`
-   *
-   * 面板在 **`closed` shadow root** 里。document 层收到的 `ev.target` 已被
-   * **重定向为宿主元素** `#pluma-panel-host`，而 `panel` 是 shadow **内部**的 div
-   * → `panel.contains(宿主)` **恒为 false**。
-   *
-   * 于是"点面板内"与"点面板外"在 document 层**完全同形** → 点任意 Tab 都判成
-   * "点在外面" → 立刻收起。**用户看到的现象和修复前一模一样。**
-   *
-   * smoke 的真机证据（`composedPath`）：
-   * ```
-   * {"targetTag":"DIV","targetId":"pluma-panel-host"}
-   * {"composedPath":["DIV#pluma-panel-host","BODY","HTML"]}
-   * ```
-   *
-   * `composedPath()` **也救不了**：`closed` 模式下它在 document 层拿不到 shadow 内部节点。
-   * （jsdom 实测同样如此：closed 的 path 只有 `DIV,BODY,HTML,Document,Window`；
-   * open 才有 `BUTTON,ShadowRoot,...`。所以测试必须用 `closed` 才有意义。）
-   *
-   * ### 修法：**内部置标记，外部只看标记**
-   *
-   * `panel` 自己在 shadow 内部，它收到的 `ev.target` 是**真实**的内部节点。
-   * 由它置 `insideClick = true`，document 层只查这个标记 —— 不碰 `ev.target`。
-   *
-   * ### ⚠️ 时序：置标记用**捕获**、document 判标记用**冒泡**
-   *
-   * `DOM 事件流`：捕获（外→内）→ 目标 → **冒泡（内→外）**。
-   *
-   * | 监听 | 阶段 | 为什么 |
-   * | --- | --- | --- |
-   * | `panel` 置标记 | **捕获** | 必须**早于**内部元素的 `stopPropagation()` —— 否则它拦下冒泡，标记根本置不上 |
-   * | `document` 判标记 | **冒泡** | 必须**晚于** panel 置标记 |
-   *
-   * ⚠️ 第一版把置标记写成冒泡阶段，结果：内部元素 `stopPropagation()` 后
-   * 事件到不了 panel 的冒泡监听 → 标记永远置不上 → **和没修一样**。
-   * 捕获阶段在从外往里经过 panel 时就触发，早于任何子元素的拦截。
-   *
-   * ### ⚠️ 标记必须**同步消费**
-   *
-   * 不能只靠 `setTimeout(0)` 复位：那是**宏任务**，而"点完面板内部、
-   * 紧接着点页面别处"可能发生在同一个宏任务批次里 —— 那时标记还是 `true`
-   * → **外部点击被误放过**，面板收不起来。
-   *
-   * 所以 `onDocumentClick` **读完立刻置回 `false`**。
-   * 定时器只兜"没人消费"的情况（内部元素 stopPropagation 时 document 收不到）。
-   */
-  let insideClick = false;
-
-  /**
-   * 面板内部的 click —— **捕获阶段**置标记（理由见上方表格）。
-   *
-   * 不调 `stopPropagation`：只置标记，不改变事件传播
-   * （真正拦冒泡的是各交互点自己的 `stopPropagation`）。
-   */
-  panel.addEventListener(
-    'click',
-    () => {
-      insideClick = true;
-      setTimeout(() => {
-        insideClick = false;
-      }, 0);
-    },
-    true,
-  );
-
-  /**
-   * **点击面板内任何地方 → 钉住**。
-   *
-   * ## ⚠️ 必须用**捕获阶段**（与上面那个置标记的监听是两回事）
-   *
-   * 面板里每个交互点（Tab、开关、`▸` 入口）都调了 `ev.stopPropagation()`
-   * —— 那是为了阻止冒泡到 B站 页面（首页推荐卡片会跳走）。
-   *
-   * 但那个 `stopPropagation()` **也会拦住冒泡到 `.panel` 的这一层**。
-   * 第一版写成冒泡阶段（`panel.addEventListener('click', pin)`），
-   * 结果：点「诊断 ▸」→ `depth` 变成 1（面板内部处理了）但 `isPinned` 仍是 false
-   * → 鼠标一离开面板就收起 → **用户看到的 bug 一模一样**。
-   *
-   * 捕获阶段在**从外往里**传递时触发，早于任何子元素的 `stopPropagation`，
-   * 所以它一定能拿到这次点击。
-   */
-  panel.addEventListener(
-    'click',
-    () => {
-      pin();
-    },
-    true,
-  );
-
-  /**
-   * 点**面板外**的页面区域 → 退出钉住并收起。
-   *
-   * ⚠️ **冒泡阶段**（第三参 `false`），不是捕获 —— 理由见上面 `insideClick` 的注释：
-   * 捕获时 document 会比 panel 先执行，标记还没置上，判断失效。
-   *
-   * ## ⚠️ 标记要**同步消费**（读完立刻清）
-   *
-   * 不能只靠 `setTimeout(0)` 复位：那是**宏任务**，而用户"点完面板内部、
-   * 紧接着点页面别处"这两次点击可能在同一个宏任务批次里。
-   * 那时标记还是 `true` → **外部点击被误放过**，面板收不起来。
-   *
-   * 所以这里读完就立刻置回 `false`。定时器只兜"没人消费"的情况
-   * （面板内部元素 `stopPropagation()` 时 document 收不到事件链）。
-   */
-  const onDocumentClick = (): void => {
-    if (insideClick) {
-      insideClick = false; // 同步消费，见上方注释
+    panel.dataset.open = next ? 'true' : 'false';
+    capsule.setAttribute('aria-expanded', next ? 'true' : 'false');
+    if (next) {
+      clampToViewport();
+      onOpen?.();
+      focusActiveTab();
       return;
     }
-    if (!pinned) return;
-    unpin();
-    setOpen(false);
+    clampToViewport();
+    onClose?.();
+    focusCapsuleIfNeeded();
   };
-  document.addEventListener('click', onDocumentClick, false);
+
+  /**
+   * ## 拖拽（header 把手，ADR 0053 §2.5）
+   *
+   * - `pointerdown`：只认左键；落在 `button, input, select, textarea, [data-no-drag]`
+   *   上直接 return（点诊断 / 重置 / 关闭不进入拖拽）；`setPointerCapture` 保证
+   *   指针移出窗口也收到 move/up。
+   * - `pointermove`：`right = startRight − dx`（往右拖 = 离右边更近）、`top = startTop + dy`，
+   *   每次 clamp。
+   * - `pointerup` / `pointercancel`：释放 capture、删 `data-dragging`、四舍五入后回调
+   *   `onPositionChange`（拖拽过程不写 storage，避免每帧写）。
+   * - **不做 rubber band / 回弹动画**（tokens 的动效纪律是「只动颜色与 transform」）。
+   */
+  interface DragState {
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startRight: number;
+    startTop: number;
+    w: number;
+    h: number;
+  }
+
+  let drag: DragState | null = null;
+
+  const onPointerDown = (ev: PointerEvent): void => {
+    if (ev.button !== 0) return;
+    const target = ev.target;
+    if (
+      target instanceof Element &&
+      target.closest('button, input, select, textarea, [data-no-drag]')
+    ) {
+      return;
+    }
+    ev.preventDefault();
+    drag = {
+      pointerId: ev.pointerId,
+      startX: ev.clientX,
+      startY: ev.clientY,
+      startRight: pos.right,
+      startTop: pos.top,
+      w: panel.offsetWidth,
+      h: panel.offsetHeight,
+    };
+    panel.dataset.dragging = 'true';
+    if (typeof head.setPointerCapture === 'function') {
+      try {
+        head.setPointerCapture(ev.pointerId);
+      } catch {
+        // 合成事件 / 无指针捕获的环境（jsdom）下忽略
+      }
+    }
+  };
+
+  const onPointerMove = (ev: PointerEvent): void => {
+    if (!drag || ev.pointerId !== drag.pointerId) return;
+    const dx = ev.clientX - drag.startX;
+    const dy = ev.clientY - drag.startY;
+    pos = clampPos(
+      { right: drag.startRight - dx, top: drag.startTop + dy },
+      drag.w,
+      drag.h,
+      window.innerWidth,
+      window.innerHeight,
+    );
+    applyPos();
+  };
+
+  const endDrag = (ev: PointerEvent): void => {
+    if (!drag || ev.pointerId !== drag.pointerId) return;
+    const { startRight, startTop } = drag;
+    drag = null;
+    panel.removeAttribute('data-dragging');
+    if (typeof head.releasePointerCapture === 'function') {
+      try {
+        head.releasePointerCapture(ev.pointerId);
+      } catch {
+        // 同上
+      }
+    }
+    const nextRight = Math.round(pos.right);
+    const nextTop = Math.round(pos.top);
+    pos = { right: nextRight, top: nextTop };
+    applyPos();
+    /**
+     * ⚠️ 仅当本次拖拽**真的改变了位置**才回调（QA 复测观察项）。
+     *
+     * 视口 clamp 可能已经把内存里的 `pos` 改小（resize / open / close 都会 clamp），
+     * 此时一次**未位移**的 pointerdown→pointerup 若照旧回调，会把 clamp 后的值
+     * 误写回 `pluma:panel-float-pos` —— 用户没拖，位置却被"钉"小了。
+     * 比较的是四舍五入后的最终值与拖拽起点的 `startRight/startTop`。
+     */
+    if (nextRight !== startRight || nextTop !== startTop) {
+      onPositionChange?.({ right: pos.right, top: pos.top });
+    }
+  };
+
+  head.addEventListener('pointerdown', onPointerDown);
+  head.addEventListener('pointermove', onPointerMove);
+  head.addEventListener('pointerup', endDrag);
+  head.addEventListener('pointercancel', endDrag);
+
+  /**
+   * 重置位置：回到默认 dock {16,132} 并回调（写 storage 由入口做）。
+   * 极端小视口下仍会被 clamp 兜住 —— 回调上报的是 clamp 后的最终值。
+   */
+  const resetPosition = (): void => {
+    pos = { right: DEFAULT_FLOAT_POS.right, top: DEFAULT_FLOAT_POS.top };
+    clampToViewport();
+    applyPos();
+    onPositionChange?.({ right: Math.round(pos.right), top: Math.round(pos.top) });
+  };
 
   /**
    * 交互点。⚠️ 每个都要 `stopPropagation`：
    * 不拦的话点击会冒泡到 B站 页面，首页会直接跳走（推荐卡片自己在 body 层监听）。
    */
-  strip.addEventListener('click', (ev) => {
+  capsule.addEventListener('click', (ev) => {
     ev.stopPropagation();
-    setOpen(true);
-  });
-  // 键盘可达：只做角色不给行为，等于给读屏用户一个死控件
-  strip.addEventListener('keydown', (ev) => {
-    if (ev.key !== 'Enter' && ev.key !== ' ') return;
     ev.preventDefault();
-    ev.stopPropagation();
     setOpen(true);
   });
 
-  /**
-   * 鼠标移入展开 —— 绑在 **strip 与 panel 两层**上。
-   *
-   * 绑 `mouseenter` 而不是 `mouseover`（见文件头）。绑在 panel 上是为了让
-   * "从贴边条移进面板"这一段不触发 `mouseleave` 直接收回（两者是同一个父子链，
-   * `mouseleave` 只在整个 panel 被离开时触发）。
-   */
-  panel.addEventListener('mouseenter', () => {
-    setOpen(true);
-  });
-  panel.addEventListener('mouseleave', () => {
-    /**
-     * ## ⚠️ 钉住态下**不收起**（2026-11-10 真机 bug）
-     *
-     * 这是"点诊断后面板消失"的修复点。
-     * 严格说：`mouseleave` 只在**预览态**才收起。
-     */
-    if (pinned) return;
-    setOpen(false);
+  reset.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    ev.preventDefault();
+    resetPosition();
   });
 
   close.addEventListener('click', (ev) => {
     ev.stopPropagation();
-    // × 是**主动关闭**：无论预览还是钉住，都要退出并收起
-    unpin();
+    ev.preventDefault();
     setOpen(false);
   });
 
   /**
-   * 贴边条上的"有新版本"标记。
+   * ## ESC 收起（ADR 0053 §2.7）
    *
-   * ⚠️ `aria-label` 必须跟着切：那个 2px 的小点对**读屏用户没有任何信息量**，
+   * `document` 的 **捕获阶段**：B站 可能在冒泡阶段监听 ESC，
+   * 只有捕获才能抢在它之前把事件吃掉（`preventDefault + stopPropagation`）。
+   * 只看 `key` 与是否展开，**不依赖 `ev.target`**（closed shadow 下 target 会被重定向）。
+   */
+  const onKeyDown = (ev: KeyboardEvent): void => {
+    if (!panel.classList.contains('open')) return;
+    if (ev.key !== 'Escape') return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    setOpen(false);
+  };
+  document.addEventListener('keydown', onKeyDown, true);
+
+  /** 视口变化：重新 clamp（面板尺寸只在 open/close 变，不需要 ResizeObserver） */
+  const onResize = (): void => {
+    clampToViewport();
+  };
+  window.addEventListener('resize', onResize);
+
+  /**
+   * 胶囊上的"有新版本"标记（语义与旧贴边条一字不变）。
+   *
+   * ⚠️ `aria-label` 必须跟着切：那颗 6px 的小点对**读屏用户没有任何信息量**，
    * 只改颜色等于对他们什么都没发生。
    */
   const setUpdateDot = (active: boolean): void => {
-    strip.classList.toggle('has-update', active);
-    strip.setAttribute('aria-label', active ? '打开 Pluma 面板（有新版本）' : '打开 Pluma 面板');
+    capsule.classList.toggle('has-update', active);
+    capsule.setAttribute('aria-label', active ? '打开 Pluma 面板（有新版本）' : '打开 Pluma 面板');
   };
+
+  const setCapsuleHidden = (hidden: boolean): void => {
+    capsuleHidden = hidden;
+    panel.classList.toggle('capsule-hidden', hidden);
+  };
+
+  let disposed = false;
 
   return {
     isOpen: () => panel.classList.contains('open'),
-    /** 是否处于钉住态（诊断/单测用） */
-    isPinned: () => pinned,
     open: () => {
       setOpen(true);
     },
     close: () => {
-      unpin();
       setOpen(false);
     },
     /**
-     * 摘掉 `document` 上的监听。
+     * 摘掉 `document` keydown 与 `window` resize（幂等）。
      *
      * ⚠️ **必须在面板销毁时调用**（`content-panel.content.ts` 的 `removePanelHost()`
      * 那一路）。不摘的话：用户关掉开关 → 宿主移除 → 但 document 上还挂着一个
-     * 指向已删除 DOM 的监听器，每点一次页面就跑一次无用回调，长期累积。
+     * 指向已删除 DOM 的监听器，每按一次 ESC 就跑一次无用回调，长期累积。
      */
     dispose: () => {
-      document.removeEventListener('click', onDocumentClick, false);
+      if (disposed) return;
+      disposed = true;
+      document.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('resize', onResize);
     },
     setUpdateDot,
+    setCapsuleHidden,
   };
 }

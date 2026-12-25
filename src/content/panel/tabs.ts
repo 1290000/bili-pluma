@@ -1,5 +1,5 @@
 /**
- * 面板的三个 Tab 视图 —— **纯 DOM 构建函数**，每个接收模型、返回一个元素。
+ * 面板各 Tab 的视图 —— **纯 DOM 构建函数**，每个接收模型、返回一个元素。
  *
  * ## 职责边界
  *
@@ -25,7 +25,12 @@ import {
   type BvState,
   type QualityView,
 } from './panel-data';
-import { el, iconChevron, iconScan, iconSwap, pill, switchRow } from './dom';
+import { el, iconChevron, iconScan, iconSwap, pill, radioGroupRow, switchRow } from './dom';
+import type { AmbilightDiffusion } from '@shared/types/ambilight';
+import type { HomeBeautifySettings } from '@shared/types/home-beautify';
+import { h } from 'preact';
+import { BeautifyTab } from './preact/BeautifyTab';
+import { mountPreactTab } from './preact/mount';
 import { buildLoadingQuick, loadingQuickRow } from './loading-pane';
 import { describeExpiry, describeHealth } from '@core/ui/popup-state';
 import { describeStreamingIdentity } from '@core/ui/streaming-pill';
@@ -711,6 +716,19 @@ export function displayTab(
      */
     commentTreeEnabled?: boolean;
     toggleCommentTree?: (next: boolean) => void;
+    /**
+     * ── 视频环境光（BewlyCat 移植）──
+     *
+     * 只有这两项可写：总开关 + 算法二选一。影院预设与 30fps 全锁死，
+     * 界面不提供任何调参入口。四个字段**必填**，缺一个就是死控件
+     * （与 `PanelActions` 的可选纪律不同，这里刻意收紧）。
+     */
+    ambilightEnabled: boolean;
+    toggleAmbilight: (next: boolean) => void;
+    ambilightDiffusion: AmbilightDiffusion;
+    setAmbilightDiffusion: (next: AmbilightDiffusion) => void;
+    /** 非播放页置灰（守卫在面板入口/编排层；值保留，不谎报成"关"） */
+    ambilightDisabled?: boolean | undefined;
   },
 ): HTMLElement {
   const box = el('div', 'tab-pane');
@@ -759,6 +777,37 @@ export function displayTab(
      */
     box.appendChild(el('p', 'pane-note', `读不到角标开关的当前设置 —— ${RECOVERY_HINT}`));
   }
+
+  /**
+   * ── 视频环境光（BewlyCat 移植，PRD §4.2）──
+   *
+   * 这是"查看器不是操作台"的最直接落地：一个总开关、一个算法二选一，
+   * hint 只陈述"当前是什么"（影院预设 + 固定帧率），不展示任何可调参数。
+   * 算法组在总开关关闭时**置灰但保留值**，因为关掉总开关不等于丢掉选择。
+   */
+  box.appendChild(el('p', 'diag-section', '视频环境光'));
+  box.appendChild(
+    switchRow({
+      label: '视频环境光',
+      hint: '影院预设 · 高斯柔化 / 泊松扩散 · 30fps 固定',
+      checked: actions.ambilightEnabled === true,
+      disabled: actions.ambilightDisabled === true,
+      onToggle: actions.toggleAmbilight,
+    }),
+  );
+  box.appendChild(
+    radioGroupRow({
+      label: '扩散算法',
+      name: 'pluma-ambilight-diffusion',
+      options: [
+        { value: 'gaussian', label: '高斯柔化' },
+        { value: 'poisson', label: '泊松扩散' },
+      ],
+      value: actions.ambilightDiffusion,
+      disabled: actions.ambilightDisabled === true || actions.ambilightEnabled !== true,
+      onSelect: (value) => actions.setAmbilightDiffusion(value as AmbilightDiffusion),
+    }),
+  );
 
   /**
    * ## 首页推荐流（2026-11-11 从「账号」Tab 迁来）
@@ -2139,5 +2188,62 @@ export function aboutTab(
     box.appendChild(credit);
   }
 
+  return box;
+}
+
+// ─────────────────────────── 美化 Tab ───────────────────────────
+
+/**
+ * 「美化」Tab（2026-12-22，ADR 0052；v2 删材质）—— 首页美化的 5 个控件 + 恢复默认。
+ *
+ * ## 顺序与「不加分组标题」
+ *
+ * 与其它 5 个一级 Tab 一致：**不加分组标题**（`tab-pane` 直接是控件行）。
+ * 顺序固定为：总开关 → 卡片圆角 → 背景透明度 → 悬浮效果 → 动效 → 恢复默认。
+ * v2 起材质只留 glass（无分段控件；旧 `cardMaterial` 存储字段忽略）。
+ *
+ * ## 总开关关着时：4 个子控件 `disabled` + `dim`，**值保留**
+ *
+ * 关掉总开关不等于丢掉参数 —— 每个子控件仍渲染当前值，只是点不动；
+ * 总开关本身永远可点（否则关掉之后就再也开不回来）。
+ *
+ * ## 「恢复默认」只重置 4 个参数，**不改总开关**
+ *
+ * 与上面的纪律同源：`actions.reset()` 由编排层实现，那里只重置
+ * `homeBeautifySettings`，`enabled` 一个字不动。
+ *
+ * ## 这里不取数、不写存储
+ *
+ * 与其它 Tab 同一职责边界：只把 `view` 画成 DOM、把用户动作回调给编排层
+ * （乐观更新 / 回滚 / 写存储都在 `panel.ts` 与入口）。
+ */
+export function beautifyTab(
+  view: { enabled: boolean; settings: HomeBeautifySettings },
+  actions: {
+    toggleEnabled: (next: boolean) => void;
+    setSetting: (patch: Partial<HomeBeautifySettings>) => void;
+    reset: () => void;
+  },
+): HTMLElement {
+  /**
+   * B-lite T03 试点（ADR 0056 §6.2）：**渲染改走 Preact**（`BeautifyTab`），
+   * 但对外签名 / 返回的 `div.tab-pane` / 内部 DOM 契约与旧实现逐字一致。
+   *
+   * - 挂载点是这里的 `tab-pane` 容器（`mountPreactTab` = `render(vnode, container)`）；
+   * - `panel.ts` 的「美化」分支**不**调本函数（它用跨 render 复用的持久容器 + `mountPreactTab`，
+   *   切 Tab 时 `unmountPreactTab` 卸载，避免每次 render 新建一棵 Preact 树造成泄漏）；
+   *   本函数保留给既有单测与「一次性渲染」场景（调用方可自行 `unmountPreactTab(box)` 验证卸载）。
+   */
+  const box = el('div', 'tab-pane');
+  mountPreactTab(
+    box,
+    h(BeautifyTab, {
+      enabled: view.enabled,
+      settings: view.settings,
+      onToggleEnabled: actions.toggleEnabled,
+      onPatch: actions.setSetting,
+      onReset: actions.reset,
+    }),
+  );
   return box;
 }

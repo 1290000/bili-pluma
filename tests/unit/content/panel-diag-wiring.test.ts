@@ -109,7 +109,7 @@ vi.mock('../../../src/content/site-clean/ads', () => ({
 }));
 vi.mock('../../../src/content/site-clean/home-clean', () => ({ applyHomeClean: () => undefined }));
 
-import { mountPanelBody } from '../../../src/content/panel/panel';
+import { PANEL_TABS, mountPanelBody } from '../../../src/content/panel/panel';
 import { diagnosticsPane } from '../../../src/content/panel/diagnostics';
 import { mountSidebar } from '../../../src/content/panel/sidebar';
 import type { PanelModel } from '../../../src/content/panel/panel-data';
@@ -425,7 +425,7 @@ describe('★ 端到端：点「诊断」后不会收起（2026-11-10 真机 bug
    * 捕获阶段监听，早于按钮自己的冒泡拦截，所以这条必须**真的点那颗按钮**才测得出来。
    * 用 `controller.openDiagnostics()` 绕过按钮的用例覆盖不到这一点。
    */
-  it('★★ 点头部诊断图标后：进入二级浮层，且面板仍在钉住态（不会因鼠标离开收起）', () => {
+  it('★★ 点头部诊断图标后：进入二级浮层，且面板保持打开（不因鼠标离开收起）', () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
     const shadow = host.attachShadow({ mode: 'open' });
@@ -449,9 +449,11 @@ describe('★ 端到端：点「诊断」后不会收起（2026-11-10 真机 bug
     controller.showTab('display');
 
     const panel = shadow.querySelector('.panel') as HTMLElement;
-    // 悬停展开（预览态）
-    panel.dispatchEvent(new MouseEvent('mouseenter'));
-    expect(sidebar.isPinned()).toBe(false);
+    // 点胶囊展开（ADR 0053：不再有 hover 开合）
+    const capsule = shadow.querySelector('.capsule');
+    expect(capsule, '找不到悬浮胶囊').not.toBeNull();
+    capsule?.dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true }));
+    expect(sidebar.isOpen()).toBe(true);
 
     // 点 `sheet-head` 里的诊断图标
     const diagBtn = shadow.querySelector('.diag-open');
@@ -460,8 +462,8 @@ describe('★ 端到端：点「诊断」后不会收起（2026-11-10 真机 bug
 
     // 进入了二级浮层
     expect(controller.depth()).toBe(1);
-    // ★ 而且面板被钉住了 —— 鼠标离开不会收起
-    expect(sidebar.isPinned()).toBe(true);
+    // ★ 面板保持打开 —— 鼠标离开恒不收起（旧钉住态已整体删除）
+    expect(sidebar.isOpen()).toBe(true);
 
     panel.dispatchEvent(new MouseEvent('mouseleave'));
     expect(sidebar.isOpen(), '点完诊断，鼠标一离开面板就消失了 —— 正是用户报的 bug').toBe(true);
@@ -490,7 +492,7 @@ describe('★ 端到端：点「诊断」后不会收起（2026-11-10 真机 bug
       },
     });
 
-    for (const tab of ['quality', 'clean', 'display', 'account', 'about'] as const) {
+    for (const tab of PANEL_TABS) {
       controller.showTab(tab);
       expect(
         shadow.querySelector('.diag-open'),

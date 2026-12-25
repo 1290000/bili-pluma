@@ -22,6 +22,10 @@ function acts(overrides: Record<string, unknown> = {}) {
     badgeReadFailed: false,
     commentIpEnabled: false,
     toggleCommentIp: () => undefined,
+    ambilightEnabled: false,
+    toggleAmbilight: () => undefined,
+    ambilightDiffusion: 'gaussian' as const,
+    setAmbilightDiffusion: () => undefined,
     ...overrides,
   };
 }

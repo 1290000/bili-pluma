@@ -85,6 +85,10 @@ function displayActs(overrides: Record<string, unknown> = {}) {
     /** 评论 IP 属地开关（ADR 0049）：与本文件断言无关，给"关着" */
     commentIpEnabled: false,
     toggleCommentIp: () => undefined,
+    ambilightEnabled: false,
+    toggleAmbilight: () => undefined,
+    ambilightDiffusion: 'gaussian' as const,
+    setAmbilightDiffusion: () => undefined,
     ...overrides,
   };
 }

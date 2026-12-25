@@ -53,6 +53,10 @@ function acts(overrides: Record<string, unknown> = {}) {
     toggleCommentIp: () => undefined,
     /** 第 4 步（2026-11-23）：`copyBv` 必填，本组与复制无关 */
     copyBv: () => undefined,
+    ambilightEnabled: false,
+    toggleAmbilight: () => undefined,
+    ambilightDiffusion: 'gaussian' as const,
+    setAmbilightDiffusion: () => undefined,
     ...overrides,
   };
 }

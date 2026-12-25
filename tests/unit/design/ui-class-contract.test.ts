@@ -60,8 +60,20 @@ import { PANEL_CSS } from '../../../src/content/panel/sidebar';
 const CONTRACT: Record<string, readonly string[]> = {
   浮层壳: [
     'panel',
-    'strip',
-    'strip-dot',
+    /**
+     * 2026-12-22（ADR 0053）：左侧贴边条 `.strip` / `.strip-dot` 整体删除，
+     * 换成 Preview 式 Pluma 悬浮控件：
+     * - `capsule` —— 收起态胶囊按钮（36px 高、pill 圆角、材质在 `::before`）；
+     * - `capsule-icon` / `capsule-label` / `capsule-dot` —— 图标、文案、有新版本的圆点；
+     * - `float-reset` —— `sheet-head` 里重置面板位置的 24×24 图标按钮。
+     * ⚠️ `.capsule.has-update` **不登记进 COMPOUND**（它只有 `::before` / 后代规则，
+     * 没有无伪类的基规则；行为由 about-dismiss-wiring + panel-float 测试守）。
+     */
+    'capsule',
+    'capsule-icon',
+    'capsule-label',
+    'capsule-dot',
+    'float-reset',
     'sheet',
     'sheet-head',
     'sheet-title',
@@ -69,8 +81,8 @@ const CONTRACT: Record<string, readonly string[]> = {
     /**
      * 2026-11-21（入口重排 C-2）：诊断提到 `sheet-head` 的全局图标按钮。
      *
-     * - `.sheet-actions` —— 标题右侧那组（诊断 + 收起）。**必须有**：
-     *   没有它，两个按钮会插进 `sheet-head` 的三段式布局里，诊断图标飘到面板正中。
+     * - `.sheet-actions` —— 标题右侧那组（诊断 + 重置位置 + 收起）。**必须有**：
+     *   没有它，按钮会插进 `sheet-head` 的均分布局里，图标飘到面板正中。
      * - `.diag-open` —— 诊断图标按钮本体（24×24 命中区，与 `.close` 同一套尺寸口径）。
      *
      * 两者都是**当时新加的类名**，登记在这里是为了让"改 CSS 时漏掉 DOM"或
@@ -107,6 +119,16 @@ const CONTRACT: Record<string, readonly string[]> = {
   ],
   画质卡: ['unlock-card', 'unlock-head', 'unlock-title', 'unlock-anchor', 'badges', 'badge-chip'],
   开关行: ['row', 'row-label', 'row-hint', 'switch', 'knob'],
+  /**
+   * 美化 Tab（2026-12-22，ADR 0052；v2 删材质）。
+   *
+   * 控件行由 `dom.ts` 的 `sliderRow()` 产出：
+   * - `slider-row` / `slider-box` / `slider-input` / `slider-value` —— 滑块行。
+   *
+   * ⚠️ v2 起材质只留 glass，材质分段控件（`segmented-row` / `seg-*`）与
+   * `dom.ts` 的 `segmentedRow()` 已删除，条目同步移除。
+   */
+  美化: ['slider-row', 'slider-box', 'slider-input', 'slider-value'],
   账号卡: [
     'acct-row',
     'acct-avatar',

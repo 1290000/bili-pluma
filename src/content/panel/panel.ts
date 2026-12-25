@@ -51,6 +51,12 @@ import {
 } from '@platform/storage/diag-store';
 import { buildLogExport, buildLogFileName } from '@core/diagnostics/export-model';
 import type { ExportScope } from '@shared/types/diagnostics';
+import { AMBILIGHT_DIFFUSION_DEFAULT, type AmbilightDiffusion } from '@shared/types/ambilight';
+import {
+  HOME_BEAUTIFY_DEFAULTS,
+  normalizeHomeBeautifySettings,
+  type HomeBeautifySettings,
+} from '@shared/types/home-beautify';
 import { parsePlayPage } from '@shared/utils/video-page';
 import { el, replaceChildren } from './dom';
 import {
@@ -68,6 +74,9 @@ import {
   type PanelModel,
 } from './panel-data';
 import { aboutTab, accountTab, cleanTab, displayTab, homeCleanPane, qualityTab } from './tabs';
+import { h } from 'preact';
+import { BeautifyTab } from './preact/BeautifyTab';
+import { mountPreactTab, unmountPreactTab } from './preact/mount';
 import { loadingDetailPane, type LoadingOutcome } from './loading-pane';
 import { isStreamingReady, type StreamingIdentity } from '@shared/constants/streaming-identity';
 import { isNewerThan } from '@core/update/state';
@@ -84,7 +93,7 @@ import {
 import { logViewerPane } from './log-viewer';
 
 /**
- * 四个一级 Tab。
+ * 六个一级 Tab（画质 / 净化 / 美化 / 显示 / 账号 / 关于；2026-12-22 起）。
  *
  * ## 为什么 2026-11-10 从三个变成四个（真机反馈）
  *
@@ -96,19 +105,21 @@ import { logViewerPane } from './log-viewer';
  *
  * 面板里犯了当初避开过的同一个错，所以单开「显示」Tab。
  */
-export const PANEL_TABS = ['quality', 'clean', 'display', 'account', 'about'] as const;
+export const PANEL_TABS = ['quality', 'clean', 'beautify', 'display', 'account', 'about'] as const;
 export type PanelTab = (typeof PANEL_TABS)[number];
 
 /**
  * Tab 显示文字。
  *
- * ⚠️ **五个 Tab 挤在 300px 里**（2026-11-16 改版前是 280px / 四个），
- * 每个约 56px（扣掉 padding 与 gap）。两字中文在 13px 字号下约 26px，
- * 完全放得下 —— 所以**不需要缩字号或改成图标**。见 `PANEL_CSS` 里 `.tab` 的注释。
+ * ⚠️ **六个 Tab 挤在 336px 里**（2026-12-22 改版，ADR 0053）：内容区 308px，
+ * 每格约 49.67px（扣掉 padding 与 gap）。两字中文在 13px 字号下约 26px，
+ * 余量约 23.7px —— 完全放得下，**不需要缩字号或改成图标**。
+ * 见 `PANEL_CSS` 里 `.sheet` 与 `.tabs` 的注释。
  */
 const TAB_LABEL: Record<PanelTab, string> = {
   quality: '画质',
   clean: '净化',
+  beautify: '美化',
   display: '显示',
   account: '账号',
   about: '关于',
@@ -345,6 +356,33 @@ export interface PanelActions {
   commentTreeEnabled?: boolean;
   /** 拨树状楼中楼开关。写 `storage.local`；失败时面板回滚并提示 */
   toggleCommentTree?: (next: boolean) => void;
+
+  /**
+   * ── 视频环境光（BewlyCat 移植）──
+   *
+   * 做成可选：与 `commentIpEnabled` 同纪律，面板缺它也能渲染（当"关"处理），
+   * 不强迫既有单测桩补字段；生产路径 `content-panel.content.ts` 会传全。
+   */
+  ambilightEnabled?: boolean;
+  toggleAmbilight?: (next: boolean) => void;
+  ambilightDiffusion?: AmbilightDiffusion;
+  setAmbilightDiffusion?: (next: AmbilightDiffusion) => void;
+
+  /**
+   * ── 首页美化（2026-12-22，ADR 0052）──
+   *
+   * 全部可选：与 `commentIpEnabled` / `ambilightEnabled` 同纪律 —— 面板缺它
+   * 也能渲染（当"关 / 全默认"处理），不强迫既有单测桩补字段；生产路径
+   * `content-panel.content.ts` 会传全。
+   *
+   * `toggle/set/reset` 允许返回 Promise：入口的写入函数是 async 的，
+   * 面板 `await` 它 → 失败时回滚本地镜像 + `showNotice`（与 ambilight 同形）。
+   */
+  homeBeautifyEnabled?: boolean;
+  homeBeautifySettings?: HomeBeautifySettings;
+  toggleHomeBeautify?: (next: boolean) => void | Promise<void>;
+  setHomeBeautify?: (patch: Partial<HomeBeautifySettings>) => void | Promise<void>;
+  resetHomeBeautify?: () => void | Promise<void>;
 }
 
 /**
@@ -440,11 +478,24 @@ export function mountPanelBody(actions: PanelActions): PanelController {
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 
   const nav = el('nav', 'tabs');
+  /**
+   * ## Tab 栏的 ARIA + roving tabindex（2026-12-22，ADR 0053 §2.4）
+   *
+   * - `role="tablist"` + `aria-label`：读屏用户知道这是一组分区切换；
+   * - 每个 `.tab`：`type=button` / `role="tab"` / `id="pluma-tab-<key>"` /
+   *   `aria-controls="pluma-tabpanel"`；`aria-selected` 与 `tabIndex` 在 `render()` 每次同步；
+   * - `nav` 上 `keydown`：`ArrowLeft` / `ArrowRight` 循环、`Home` / `End` 跳首尾，
+   *   `showTab(next)` 后把焦点移到对应按钮（`preventDefault` 防页面滚动）。
+   */
+  nav.setAttribute('role', 'tablist');
+  nav.setAttribute('aria-label', 'Pluma 面板分区');
   const tabButtons = new Map<PanelTab, HTMLElement>();
   for (const t of PANEL_TABS) {
     const b = el('button', 'tab', TAB_LABEL[t]);
     b.type = 'button';
+    b.id = `pluma-tab-${t}`;
     b.setAttribute('role', 'tab');
+    b.setAttribute('aria-controls', 'pluma-tabpanel');
     b.addEventListener('click', (ev) => {
       ev.stopPropagation();
       ev.preventDefault();
@@ -453,10 +504,34 @@ export function mountPanelBody(actions: PanelActions): PanelController {
     tabButtons.set(t, b);
     nav.appendChild(b);
   }
+  nav.addEventListener('keydown', (ev) => {
+    if (
+      ev.key !== 'ArrowLeft' &&
+      ev.key !== 'ArrowRight' &&
+      ev.key !== 'Home' &&
+      ev.key !== 'End'
+    ) {
+      return;
+    }
+    const current = PANEL_TABS.indexOf(tab);
+    let next = current;
+    if (ev.key === 'ArrowLeft') next = (current - 1 + PANEL_TABS.length) % PANEL_TABS.length;
+    if (ev.key === 'ArrowRight') next = (current + 1) % PANEL_TABS.length;
+    if (ev.key === 'Home') next = 0;
+    if (ev.key === 'End') next = PANEL_TABS.length - 1;
+    const target = PANEL_TABS[next];
+    if (target === undefined) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    showTab(target);
+    tabButtons.get(target)?.focus();
+  });
   root.appendChild(nav);
 
   /** 内容区：每次重画都整个替换（结构简单，比 diff 可靠） */
   const content = el('div', 'panel-content');
+  content.id = 'pluma-tabpanel';
+  content.setAttribute('role', 'tabpanel');
   root.appendChild(content);
 
   let tab: PanelTab = 'quality';
@@ -932,6 +1007,108 @@ export function mountPanelBody(actions: PanelActions): PanelController {
       commentTreeEnabled = prev;
       render();
       showNotice('树状楼中楼开关没保存成功 —— 稍后再拨一次', false);
+    }
+  };
+
+  /**
+   * ── 视频环境光：总开关 + 算法各自的本地镜像（同构、互不影响）──
+   *
+   * 两个控件都先本地翻转再写存储，失败回滚并走既有 `showNotice()`。
+   * 算法切换不会改总开关，关掉总开关也不会丢算法选择。
+   */
+  let ambilightEnabled = actions.ambilightEnabled ?? false;
+  let ambilightDiffusion: AmbilightDiffusion =
+    actions.ambilightDiffusion ?? AMBILIGHT_DIFFUSION_DEFAULT;
+
+  const toggleAmbilight = async (next: boolean): Promise<void> => {
+    const prev = ambilightEnabled;
+    ambilightEnabled = next;
+    render();
+    try {
+      await actions.toggleAmbilight?.(next);
+    } catch {
+      ambilightEnabled = prev;
+      render();
+      showNotice('视频环境光开关没保存成功 —— 稍后再拨一次', false);
+    }
+  };
+
+  const setAmbilightDiffusion = async (next: AmbilightDiffusion): Promise<void> => {
+    const prev = ambilightDiffusion;
+    ambilightDiffusion = next;
+    render();
+    try {
+      await actions.setAmbilightDiffusion?.(next);
+    } catch {
+      ambilightDiffusion = prev;
+      render();
+      showNotice('扩散算法没保存成功 —— 稍后再拨一次', false);
+    }
+  };
+
+  /**
+   * ── 首页美化：总开关 + 4 个参数的本地镜像（2026-12-22，ADR 0052；v2 删材质）──
+   *
+   * 与 ambilight 同形：乐观更新 → `render()` → `await` 入口的写入 → 失败回滚 +
+   * `showNotice()`。与 ambilight 的差别：4 个参数是**整块对象**，
+   * `setHomeBeautify(patch)` 只传 patch，由入口合并 + 归一化后写 `storage.local`
+   * （面板是美化设置的唯一写者，不做读-改-写；`refreshModel()` 也不调）。
+   *
+   * ⚠️ `resetHomeBeautify()` 只重置 4 个参数（`{ ...HOME_BEAUTIFY_DEFAULTS }`），
+   * **不动 `homeBeautifyEnabled`** —— 关掉开关不等于丢参数，反过来恢复默认也不等于关开关。
+   */
+  let homeBeautifyEnabled = actions.homeBeautifyEnabled === true;
+  let homeBeautifySettings: HomeBeautifySettings = normalizeHomeBeautifySettings(
+    actions.homeBeautifySettings ?? HOME_BEAUTIFY_DEFAULTS,
+  );
+
+  /**
+   * 美化 Tab 的 **Preact 挂载根**（B-lite T03 试点，ADR 0056 §6.2）。
+   *
+   * - 跨 `render()` 复用**同一个** `div.tab-pane`：`replaceChildren(content, [beautifyRoot])`
+   *   只是把它重新 append 回 content，Preact 树不重建 → 原地 diff（滑块拖动 / 开关切换不丢焦点）；
+   * - 切走 Tab 时 `unmountPreactTab`（`render(null)`）→ 容器清空（切 Tab 往返不泄漏）；
+   * - `dispose()` 同样卸载（面板销毁后不留 Preact 树）。
+   */
+  const beautifyRoot = el('div', 'tab-pane');
+  let beautifyMounted = false;
+
+  const toggleHomeBeautify = async (next: boolean): Promise<void> => {
+    const prev = homeBeautifyEnabled;
+    homeBeautifyEnabled = next;
+    render();
+    try {
+      await actions.toggleHomeBeautify?.(next);
+    } catch {
+      homeBeautifyEnabled = prev;
+      render();
+      showNotice('美化开关没保存成功 —— 稍后再试一次', false);
+    }
+  };
+
+  const setHomeBeautify = async (patch: Partial<HomeBeautifySettings>): Promise<void> => {
+    const prev = homeBeautifySettings;
+    homeBeautifySettings = normalizeHomeBeautifySettings({ ...homeBeautifySettings, ...patch });
+    render();
+    try {
+      await actions.setHomeBeautify?.(patch);
+    } catch {
+      homeBeautifySettings = prev;
+      render();
+      showNotice('美化设置没保存成功 —— 稍后再试一次', false);
+    }
+  };
+
+  const resetHomeBeautify = async (): Promise<void> => {
+    const prev = homeBeautifySettings;
+    homeBeautifySettings = { ...HOME_BEAUTIFY_DEFAULTS };
+    render();
+    try {
+      await actions.resetHomeBeautify?.();
+    } catch {
+      homeBeautifySettings = prev;
+      render();
+      showNotice('美化设置没保存成功 —— 稍后再试一次', false);
     }
   };
 
@@ -1796,10 +1973,20 @@ export function mountPanelBody(actions: PanelActions): PanelController {
     const suppressDismiss = suppressDismissOnce;
     suppressDismissOnce = false;
 
-    // Tab 高亮
+    // Tab 高亮 + roving tabindex / ARIA（2026-12-22，ADR 0053 §2.4）
     for (const [t, b] of tabButtons) {
-      b.classList.toggle('active', t === tab);
-      b.setAttribute('aria-selected', t === tab ? 'true' : 'false');
+      const active = t === tab;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-selected', active ? 'true' : 'false');
+      // roving：当前 Tab 可 Tab 键聚焦（0），其余 -1（方向键在 nav 的 keydown 里切）
+      b.tabIndex = active ? 0 : -1;
+    }
+    content.setAttribute('aria-labelledby', `pluma-tab-${tab}`);
+
+    // B-lite T03：切走「美化」Tab 时卸载它的 Preact 子树（`render(null)`，往返不泄漏）
+    if (tab !== 'beautify' && beautifyMounted) {
+      unmountPreactTab(beautifyRoot);
+      beautifyMounted = false;
     }
 
     /**
@@ -2251,6 +2438,32 @@ export function mountPanelBody(actions: PanelActions): PanelController {
         break;
 
       /**
+       * 「美化」Tab（2026-12-22，ADR 0052）：首页美化的 5 个控件 + 恢复默认。
+       *
+       * B-lite T03 试点（ADR 0056 §6.2）：**渲染走 Preact**（`preact/BeautifyTab.tsx`）——
+       * 挂到跨 render 复用的 `beautifyRoot` 上（同容器重复 `mountPreactTab` = 原地 diff），
+       * DOM 契约（`row` / `switch` / `slider-box` / `acct-btn ghost`）与旧 `beautifyTab` 逐字一致。
+       *
+       * 与其它一级 Tab 并列（在 `!model` 早退之后）：美化设置是 `storage.local`
+       * 的独立键，与页面模型无关；但一级页的契约是"没取到模型先显示正在读取"，
+       * 不为美化单开例外。
+       */
+      case 'beautify':
+        replaceChildren(content, [beautifyRoot]);
+        mountPreactTab(
+          beautifyRoot,
+          h(BeautifyTab, {
+            enabled: homeBeautifyEnabled,
+            settings: homeBeautifySettings,
+            onToggleEnabled: (next: boolean) => void toggleHomeBeautify(next),
+            onPatch: (patch: Partial<HomeBeautifySettings>) => void setHomeBeautify(patch),
+            onReset: () => void resetHomeBeautify(),
+          }),
+        );
+        beautifyMounted = true;
+        break;
+
+      /**
        * 「显示」Tab（2026-11-10 新增）：页内角标 + 首页推荐流开关。
        *
        * 角标开关是**懒读**的（首次进这个 Tab 才读），不占首屏。
@@ -2305,6 +2518,13 @@ export function mountPanelBody(actions: PanelActions): PanelController {
             /** 树状楼中楼（2026-12-17）：传本地镜像，乐观更新见 `toggleCommentTree` */
             commentTreeEnabled,
             toggleCommentTree: (n) => void toggleCommentTree(n),
+            /** 视频环境光：传本地镜像，乐观更新 / 失败回滚见上方两个函数 */
+            ambilightEnabled,
+            toggleAmbilight: (n) => void toggleAmbilight(n),
+            ambilightDiffusion,
+            setAmbilightDiffusion: (n) => void setAmbilightDiffusion(n),
+            /** 非播放页置灰；判据来自本轮取数现解析的 `pageKind`，不在 popup 判页面 */
+            ambilightDisabled: model?.pageKind !== 'play',
           }),
         ]);
         break;
@@ -2523,6 +2743,11 @@ export function mountPanelBody(actions: PanelActions): PanelController {
        * 且 `bvCopyChip` 会一直持着它（不可回收）。
        */
       resetBvCopyChip();
+      // B-lite T03：卸载美化 Tab 的 Preact 子树（render(null)，幂等）
+      if (beautifyMounted) {
+        unmountPreactTab(beautifyRoot);
+        beautifyMounted = false;
+      }
     },
     root,
   };

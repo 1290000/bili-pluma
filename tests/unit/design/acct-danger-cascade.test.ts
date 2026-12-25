@@ -284,7 +284,7 @@ describe('「确认退出」的红不许被 .ghost 吃掉（.acct-btn.ghost.dang
 
     /** 正反面都要钉：它确实在做那两件事，否则"没有 background"可能是整条规则没生效 */
     expect(body, '复位规则必须设 border-color: var(--pluma-danger)').toMatch(
-      /border-color:\s*var\(--pluma-danger\)/,
+      /border-color:\s*var\(--mui-color-error-text\)/,
     );
     /**
      * ⚠️ **必须有左边界 `(?<![\w-])`**（2026-11-23，QA 独立发现）。
@@ -299,7 +299,7 @@ describe('「确认退出」的红不许被 .ghost 吃掉（.acct-btn.ghost.dang
      * 实测（删掉 color 行）：修前 4/4 全绿（漏抓）；修后第 3 条红。
      */
     expect(body, '复位规则必须设 color: var(--pluma-danger)').toMatch(
-      /(?<![\w-])color:\s*var\(--pluma-danger\)/,
+      /(?<![\w-])color:\s*var\(--mui-color-error-text\)/,
     );
   });
 

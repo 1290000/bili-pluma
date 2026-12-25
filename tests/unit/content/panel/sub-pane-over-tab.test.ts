@@ -15,7 +15,7 @@
  * | # | 场景 | 必须 |
  * | --- | --- | --- |
  * | 1 | 关于 Tab 真点 `.diag-open` | 内容区变成诊断浮层；返回回关于 Tab |
- * | 2 | 五个一级 Tab + `model === null` | 都能进诊断，不被 about / `!model` 早退吞掉 |
+ * | 2 | 六个一级 Tab + `model === null` | 都能进诊断，不被 about / `!model` 早退吞掉 |
  * | 3 | 异步 `render()` 重入（`setModel` / `applyUpdateStatus`） | 浮层不被一级页重画覆盖 |
  * | 4 | homeClean / loadingDetail / logViewer | 同样受"栈优先"保护 |
  *
@@ -250,7 +250,7 @@ describe('★ 关于 Tab 的全局诊断入口（用户报的 bug）', () => {
   });
 });
 
-describe('★ 五个一级 Tab / model=null：诊断入口都不能被早退吃掉', () => {
+describe('★ 六个一级 Tab / model=null：诊断入口都不能被早退吃掉', () => {
   it('★★ 每个一级 Tab 都能进诊断，返回后仍在原 Tab', async () => {
     for (const tab of PANEL_TABS) {
       const c = mountPanelBody(ACTS);

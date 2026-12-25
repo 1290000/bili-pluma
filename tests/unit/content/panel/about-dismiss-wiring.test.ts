@@ -656,7 +656,7 @@ describe('手动检查后的提示：只看有没有新版，不看 outcome', ()
 });
 
 /**
- * 贴边条上的「有新版本」提示（2026-11-17，方案 A）。
+ * 胶囊上的「有新版本」提示（2026-11-17，方案 A；ADR 0053 后载体从贴边条改为胶囊）。
  *
  * ## 为什么需要第三条通道
  *
@@ -664,7 +664,7 @@ describe('手动检查后的提示：只看有没有新版，不看 outcome', ()
  * | --- | --- |
  * | 工具栏角标 | 图标得**固定在工具栏**（Edge 默认把新装的扩展收进「扩展」菜单） |
  * | 「关于」Tab 红点 | 面板得先被**展开**，而且一进去 `ensureUpdateDismissed()` 就把角标灭了 |
- * | **贴边条** | 打开 B站 页面就在那儿 —— 不需要用户先做任何事 |
+ * | **胶囊** | 打开 B站 页面就在那儿 —— 不需要用户先做任何事 |
  *
  * 真机反馈"检测到新版本后不打开面板完全不知道"，说的就是前两条同时失效。
  *
@@ -674,7 +674,7 @@ describe('手动检查后的提示：只看有没有新版，不看 outcome', ()
  * 引用还没赋值的 `handle`），再 `mountSidebar()`。这样连"挂载时那次同步 render
  * 发生在 handle 之前"这个边界也一并覆盖了。
  */
-describe('贴边条提示点：不打开面板也能知道有新版本', () => {
+describe('胶囊提示点：不打开面板也能知道有新版本', () => {
   let handle: SidebarHandle | null = null;
 
   beforeEach(() => {
@@ -682,7 +682,7 @@ describe('贴边条提示点：不打开面板也能知道有新版本', () => {
   });
 
   /** 按生产的顺序挂：body 先建（回调闭包引用 handle），sidebar 后建 */
-  function mountWithStrip(): { body: PanelController; strip: HTMLElement } {
+  function mountWithCapsule(): { body: PanelController; capsule: HTMLElement } {
     const host = document.createElement('div');
     document.body.appendChild(host);
     const shadow = host.attachShadow({ mode: 'open' });
@@ -692,42 +692,42 @@ describe('贴边条提示点：不打开面板也能知道有新版本', () => {
     // 与生产同序：body 先建、sidebar 后建，再把信号接上（接上即回放当前状态）
     body.setUpdateSink((available) => handle?.setUpdateDot(available));
 
-    const strip = shadow.querySelector('.strip') as HTMLElement;
-    expect(strip, '找不到贴边条 —— 挂载结构变了').not.toBeNull();
-    return { body, strip };
+    const capsule = shadow.querySelector('.capsule') as HTMLElement;
+    expect(capsule, '找不到悬浮胶囊 —— 挂载结构变了').not.toBeNull();
+    return { body, capsule };
   }
 
-  function hasUpdate(strip: HTMLElement): boolean {
-    return strip.classList.contains('has-update');
+  function hasUpdate(capsule: HTMLElement): boolean {
+    return capsule.classList.contains('has-update');
   }
 
-  it('★★★ 后台报 available ⇒ 贴边条亮起，且 aria-label 也说了「有新版本」', async () => {
+  it('★★★ 后台报 available ⇒ 胶囊亮起，且 aria-label 也说了「有新版本」', async () => {
     stubBackend({ status: view({ phase: 'available', latestVersion: '1.2.0' }) });
-    const { strip } = mountWithStrip();
+    const { capsule } = mountWithCapsule();
 
     await vi.waitFor(() => {
-      expect(hasUpdate(strip), '不打开面板就完全看不到提示 —— 这正是要修的').toBe(true);
+      expect(hasUpdate(capsule), '不打开面板就完全看不到提示 —— 这正是要修的').toBe(true);
     });
-    // 那个 2px 的点对读屏用户零信息量，标签必须跟着变
-    expect(strip.getAttribute('aria-label')).toContain('有新版本');
+    // 那颗 6px 的圆点对读屏用户零信息量，标签必须跟着变
+    expect(capsule.getAttribute('aria-label')).toContain('有新版本');
   });
 
-  it('★★ idle / dismissed ⇒ 贴边条不许亮（判据与红点完全一致）', async () => {
+  it('★★ idle / dismissed ⇒ 胶囊不许亮（判据与红点完全一致）', async () => {
     stubBackend({ status: view({ phase: 'idle', latestVersion: '1.1.0' }) });
-    const first = mountWithStrip();
+    const first = mountWithCapsule();
     await vi.waitFor(() => {
-      expect(first.strip.getAttribute('aria-label')).toBe('打开 Pluma 面板');
+      expect(first.capsule.getAttribute('aria-label')).toBe('打开 Pluma 面板');
     });
-    expect(hasUpdate(first.strip)).toBe(false);
+    expect(hasUpdate(first.capsule)).toBe(false);
     handle?.dispose();
 
     // dismissed：用户已经看过这一版，不该再打扰
     stubBackend({ status: view({ phase: 'dismissed', latestVersion: '1.2.0' }) });
-    const second = mountWithStrip();
+    const second = mountWithCapsule();
     await vi.waitFor(() => {
-      expect(hasUpdate(second.strip)).toBe(false);
+      expect(hasUpdate(second.capsule)).toBe(false);
     });
-    expect(second.strip.getAttribute('aria-label')).not.toContain('有新版本');
+    expect(second.capsule.getAttribute('aria-label')).not.toContain('有新版本');
   });
 
   /**
@@ -738,35 +738,35 @@ describe('贴边条提示点：不打开面板也能知道有新版本', () => {
    * 变异验证：把判据从 `phase === 'available'` 改成 `updateStatus !== null`
    * （或干脆无脑 `true`）→ 本条必红。
    */
-  it('★★ 读不到状态（update/status 返错）⇒ 贴边条不许亮', async () => {
+  it('★★ 读不到状态（update/status 返错）⇒ 胶囊不许亮', async () => {
     const h = stubBackend({ status: null });
-    const { strip } = mountWithStrip();
+    const { capsule } = mountWithCapsule();
 
     await vi.waitFor(() => {
       expect(h.statusCalls()).toBe(1);
     });
     await flush();
-    expect(hasUpdate(strip), '读不到状态却亮了 —— 等于编一个"有新版本"').toBe(false);
+    expect(hasUpdate(capsule), '读不到状态却亮了 —— 等于编一个"有新版本"').toBe(false);
   });
 
   /**
    * 跨 Tab：另一个标签页里看过这一版 ⇒ 后台落盘 dismissed ⇒ `storage.onChanged`
-   * 推给本 Tab ⇒ `applyUpdateStatus()` 换缓存重画 ⇒ 贴边条也要跟着灭。
+   * 推给本 Tab ⇒ `applyUpdateStatus()` 换缓存重画 ⇒ 胶囊也要跟着灭。
    *
-   * 这条把 `applyUpdateStatus` 与"贴边条"两条路径接在一起验一遍。
+   * 这条把 `applyUpdateStatus` 与"胶囊"两条路径接在一起验一遍。
    */
-  it('★★ 别的 Tab 写了「已读」⇒ 本 Tab 的贴边条也要灭', async () => {
+  it('★★ 别的 Tab 写了「已读」⇒ 本 Tab 的胶囊也要灭', async () => {
     stubBackend({ status: view({ phase: 'available', latestVersion: '1.2.0' }) });
-    const { body, strip } = mountWithStrip();
+    const { body, capsule } = mountWithCapsule();
 
     await vi.waitFor(() => {
-      expect(hasUpdate(strip)).toBe(true);
+      expect(hasUpdate(capsule)).toBe(true);
     });
 
     body.applyUpdateStatus(view({ phase: 'dismissed', latestVersion: '1.2.0' }));
 
-    expect(hasUpdate(strip), '别的 Tab 已经读过，这里的贴边条还亮着').toBe(false);
-    expect(strip.getAttribute('aria-label')).toBe('打开 Pluma 面板');
+    expect(hasUpdate(capsule), '别的 Tab 已经读过，这里的胶囊还亮着').toBe(false);
+    expect(capsule.getAttribute('aria-label')).toBe('打开 Pluma 面板');
   });
 });
 
