@@ -1,0 +1,410 @@
+/**
+ * 共享 UI kit 令牌 —— MIUIX 设计令牌唯一真相源（`--mui-*`）。
+ *
+ * 从 `showcase/src/design/tokens.css` 拆出（ADR 0056，方案 A）：
+ * - 本文件 = MIUIX 通用令牌（颜色 / 透明度 / 阴影 / 材质 / 圆角 / 间距 / 排版 / 动效 / 层级 / 尺寸）
+ *   + `[data-motion=off]` / `prefers-reduced-motion` 归零块；
+ * - Showcase 专用的 `--pv-*` / 样张素材色 / fx 回退块 → `showcase/src/design/preview-tokens.css`。
+ *
+ * 约定（Showcase 与扩展 shadow 共用）：浅色块选择器 `:root, [data-theme='light']`；
+ * 深色块 `:root[data-theme='dark'], [data-theme='dark']`（只写差异项，写在后面）。
+ * 扩展 shadow 注入前用 `scopeKitTokensForShadow()`（src/ui-kit/scope.ts）把 `:root` 重写为 `:host`。
+ */
+
+:root,
+[data-theme='light'] {
+  /* 1. 颜色 —— Primary */
+  --mui-color-primary: #3482ff;
+  --mui-color-on-primary: #ffffff;
+  --mui-color-primary-text: #1d5fd6; /* 派生：primary 作正文/链接（AA） */
+  --mui-color-primary-variant: #3482ff;
+  --mui-color-primary-container: #5d9bff;
+  --mui-color-on-primary-container: #ffffff;
+  --mui-color-primary-soft: #eaf2ff;
+  --mui-color-primary-soft-text: #3482ff;
+  --mui-color-primary-disabled: #c2d9ff;
+  --mui-color-on-primary-disabled: #ffffff;
+
+  /* 1. 颜色 —— Secondary */
+  --mui-color-secondary: #e6e6e6;
+  --mui-color-on-secondary: #ffffff;
+  --mui-color-secondary-variant: #f0f0f0;
+  --mui-color-on-secondary-variant: #303030;
+  --mui-color-secondary-container: #f0f0f0;
+  --mui-color-on-secondary-container: #a9a9a9;
+
+  /* 1. 颜色 —— Surface / Background */
+  --mui-color-background: #ffffff;
+  --mui-color-page: #f7f7f7;
+  --mui-color-surface: #ffffff;
+  --mui-color-surface-variant: #ffffff;
+  --mui-color-surface-elevated: #f0f0f0;
+  --mui-color-surface-highest: #e8e8e8;
+
+  /* 1. 颜色 —— Text */
+  --mui-color-on-surface: #000000;
+  --mui-color-text-secondary: rgba(0, 0, 0, 0.8);
+  --mui-color-text-summary: rgba(0, 0, 0, 0.6);
+  --mui-color-text-tertiary: rgba(0, 0, 0, 0.4);
+  --mui-color-text-on-variant: #959595;
+  --mui-color-text-disabled: #b2b2b2;
+
+  /* 1. 颜色 —— Accent / Outline / Divider */
+  --mui-color-accent: #3482ff;
+  --mui-color-outline: #d9d9d9;
+  --mui-color-divider: #e0e0e0;
+  --mui-color-border-subtle: rgba(0, 0, 0, 0.06); /* 派生：阴影后的 1px 细边 */
+
+  /* 1. 颜色 —— Error */
+  --mui-color-error: #e94634;
+  --mui-color-on-error: #ffffff;
+  --mui-color-error-text: #c2352a; /* 派生：错误文字/helper（AA） */
+  --mui-color-error-container: #fdf6f4;
+  --mui-color-on-error-container: #410002;
+
+  /* 1. 颜色 —— Success / Warning（派生，AA 可用的深色） */
+  --mui-color-success: #15803d;
+  --mui-color-on-success: #ffffff;
+  --mui-color-warning: #b45309;
+  --mui-color-on-warning: #ffffff;
+
+  /* 1. 颜色 —— Scrim / Overlay / Slider / Inverse（旧 glass 名已改为 alias，见共享块末尾） */
+  --mui-color-scrim: rgba(0, 0, 0, 0.3);
+  --mui-color-overlay-hover: rgba(0, 0, 0, var(--mui-opacity-hover));
+  --mui-color-overlay-press: rgba(0, 0, 0, var(--mui-opacity-press));
+  --mui-color-overlay-focus: rgba(0, 0, 0, var(--mui-opacity-focus));
+  --mui-color-slider-track: rgba(0, 0, 0, 0.06);
+  --mui-color-track-off: rgba(0, 0, 0, 0.08);
+  --mui-color-surface-inverse: #1f1f1f;
+  --mui-color-on-surface-inverse: #ffffff;
+
+  /* 2. 透明度 */
+  --mui-opacity-hover: 0.08;
+  --mui-opacity-press: 0.078;
+  --mui-opacity-focus: 0.08;
+  --mui-opacity-disabled: 0.38;
+  --mui-opacity-scrim: 0.3;
+  --mui-opacity-glass: 0.65;
+
+  /* 5. 阴影 */
+  --mui-elevation-0: none;
+  --mui-elevation-1: 0 1px 2px rgba(0, 0, 0, 0.05), 0 1px 1px rgba(0, 0, 0, 0.03);
+  --mui-elevation-2: 0 2px 8px rgba(0, 0, 0, 0.06);
+  --mui-elevation-3: 0 8px 24px rgba(0, 0, 0, 0.1);
+  --mui-elevation-4: 0 16px 48px rgba(0, 0, 0, 0.16);
+
+  /* 材质 —— 三类语义材质（light）：solid 实色 / tint 轻透 / glass 柔光玻璃
+   * 对比度手算（最不利底；合成色 = α·fg_bg + (1−α)·backdrop，WCAG 相对亮度）：
+   *   glass 亮 rgba(255,255,255,.62)：最不利底 0.62·255=158.1（#9E9E9E）
+   *     正文 #000 → 7.84:1；次要 rgba(0,0,0,.72) → 合成≈44 → 5.1:1（正常浅壁纸≈9.0:1）
+   *   glass 暗 rgba(36,36,36,.66)：最不利底 0.66·36+0.34·255=110.5（#6F6F6F）
+   *     正文 #f2f2f2 → 4.52:1（floor，禁止再降 α）；次要 rgba(255,255,255,.92) → 4.57:1
+   *   tint 亮 rgba(255,255,255,.82)：底 209 → 正文 13.8:1；次要 rgba(0,0,0,.72) → 7.4:1
+   *   tint 暗 rgba(36,36,36,.8)：底 79.8 → 正文 7.2:1；次要 rgba(255,255,255,.92) → 7.1:1
+   *   solid：不透明 on-surface（同现状）；次要文字 text-summary（同现状）
+   * 硬规则：玻璃 / 轻透内禁用 --mui-color-text-summary，一律 --mui-mat-{glass,tint}-fg(-muted)。 */
+  --mui-mat-solid-bg: var(--mui-color-surface);
+  --mui-mat-solid-fg: var(--mui-color-on-surface);
+  --mui-mat-solid-border: var(--mui-color-border-subtle);
+  --mui-mat-solid-shadow: var(--mui-elevation-1);
+  --mui-mat-tint-bg: rgba(255, 255, 255, 0.82);
+  --mui-mat-tint-fg: var(--mui-color-on-surface);
+  --mui-mat-tint-fg-muted: rgba(0, 0, 0, 0.72);
+  --mui-mat-tint-border: rgba(255, 255, 255, 0.45);
+  --mui-mat-tint-shadow: var(--mui-elevation-2);
+  --mui-mat-glass-bg: rgba(255, 255, 255, 0.62);
+  --mui-mat-glass-fg: var(--mui-color-on-surface);
+  --mui-mat-glass-fg-muted: rgba(0, 0, 0, 0.72);
+  --mui-mat-glass-border: rgba(255, 255, 255, 0.55);
+  --mui-mat-glass-highlight: rgba(255, 255, 255, 0.65);
+  --mui-mat-glass-lowlight: rgba(255, 255, 255, 0.22);
+  --mui-mat-glass-shadow: 0 2px 24px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04);
+  --mui-mat-glass-saturate-toolbar: 1.8;
+  --mui-mat-glass-saturate-surface: 1.6;
+}
+/* ==========================================================================
+ * 1–2–5. 主题相关令牌 — 深色（只写差异项）
+ * ========================================================================== */
+:root[data-theme='dark'],
+[data-theme='dark'] {
+  /* 1. 颜色 —— Primary */
+  --mui-color-primary: #277af7;
+  --mui-color-on-primary: #ffffff;
+  --mui-color-primary-text: #6ab0ff;
+  --mui-color-primary-variant: #0073dd;
+  --mui-color-primary-container: #338fe4;
+  --mui-color-on-primary-container: #ffffff;
+  --mui-color-primary-soft: #2b3b54;
+  --mui-color-primary-soft-text: #4788ff;
+  --mui-color-primary-disabled: #253e64;
+  --mui-color-on-primary-disabled: #677893;
+
+  /* 1. 颜色 —— Secondary */
+  --mui-color-secondary: #505050;
+  --mui-color-on-secondary: #ffffff;
+  --mui-color-secondary-variant: #434343;
+  --mui-color-on-secondary-variant: #d9d9d9;
+  --mui-color-secondary-container: #434343;
+  --mui-color-on-secondary-container: #7c7c7c;
+
+  /* 1. 颜色 —— Surface / Background */
+  --mui-color-background: #242424;
+  --mui-color-page: #000000;
+  --mui-color-surface: #242424;
+  --mui-color-surface-variant: #242424;
+  --mui-color-surface-elevated: #292929;
+  --mui-color-surface-highest: #2d2d2d;
+
+  /* 1. 颜色 —— Text */
+  --mui-color-on-surface: #f2f2f2;
+  --mui-color-text-secondary: rgba(255, 255, 255, 0.8);
+  --mui-color-text-summary: rgba(255, 255, 255, 0.5);
+  --mui-color-text-tertiary: rgba(255, 255, 255, 0.4);
+  --mui-color-text-on-variant: #737373;
+  --mui-color-text-disabled: #666666;
+
+  /* 1. 颜色 —— Accent / Outline / Divider */
+  --mui-color-accent: #277af7;
+  --mui-color-outline: #404040;
+  --mui-color-divider: #393939;
+  --mui-color-border-subtle: rgba(255, 255, 255, 0.08);
+
+  /* 1. 颜色 —— Error */
+  --mui-color-error: #f12522;
+  --mui-color-on-error: #ffffff;
+  --mui-color-error-text: #ff7a70;
+  --mui-color-error-container: #2e0603;
+  --mui-color-on-error-container: #ffdad6;
+
+  /* 1. 颜色 —— Success / Warning */
+  --mui-color-success: #4ade80;
+  --mui-color-on-success: #06240f;
+  --mui-color-warning: #ffb020;
+  --mui-color-on-warning: #2b1a00;
+
+  /* 1. 颜色 —— Scrim / Overlay / Slider / Inverse */
+  --mui-color-scrim: rgba(0, 0, 0, 0.6);
+  --mui-color-overlay-hover: rgba(255, 255, 255, var(--mui-opacity-hover));
+  --mui-color-overlay-press: rgba(255, 255, 255, var(--mui-opacity-press));
+  --mui-color-overlay-focus: rgba(255, 255, 255, var(--mui-opacity-focus));
+  --mui-color-slider-track: rgba(255, 255, 255, 0.15);
+  --mui-color-track-off: rgba(255, 255, 255, 0.1);
+  --mui-color-surface-inverse: #ededed;
+  --mui-color-on-surface-inverse: #1a1a1a;
+
+  /* 2. 透明度 */
+  --mui-opacity-hover: 0.06;
+  --mui-opacity-press: 0.141;
+  --mui-opacity-focus: 0.12;
+  --mui-opacity-disabled: 0.38;
+  --mui-opacity-scrim: 0.6;
+  --mui-opacity-glass: 0.6;
+
+  /* 5. 阴影（暗色加深，靠明度 + border-subtle 分界） */
+  --mui-elevation-0: none;
+  --mui-elevation-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --mui-elevation-2: 0 2px 8px rgba(0, 0, 0, 0.45);
+  --mui-elevation-3: 0 8px 24px rgba(0, 0, 0, 0.55);
+  --mui-elevation-4: 0 16px 48px rgba(0, 0, 0, 0.65);
+
+  /* 材质 —— 三类语义材质（dark）；对比度手算见浅色块注释与 §2.2 */
+  --mui-mat-solid-bg: var(--mui-color-surface);
+  --mui-mat-solid-fg: var(--mui-color-on-surface);
+  --mui-mat-solid-border: var(--mui-color-border-subtle);
+  --mui-mat-solid-shadow: var(--mui-elevation-1);
+  --mui-mat-tint-bg: rgba(36, 36, 36, 0.8);
+  --mui-mat-tint-fg: var(--mui-color-on-surface);
+  --mui-mat-tint-fg-muted: rgba(255, 255, 255, 0.92);
+  --mui-mat-tint-border: rgba(255, 255, 255, 0.1);
+  --mui-mat-tint-shadow: var(--mui-elevation-2);
+  --mui-mat-glass-bg: rgba(36, 36, 36, 0.66); /* ≥ .66 硬下限：白底最不利对比度 4.52:1 */
+  --mui-mat-glass-fg: var(--mui-color-on-surface);
+  --mui-mat-glass-fg-muted: rgba(255, 255, 255, 0.92);
+  --mui-mat-glass-border: rgba(255, 255, 255, 0.14);
+  --mui-mat-glass-highlight: rgba(255, 255, 255, 0.28);
+  --mui-mat-glass-lowlight: rgba(255, 255, 255, 0.08);
+  --mui-mat-glass-shadow: 0 4px 24px rgba(0, 0, 0, 0.45);
+  --mui-mat-glass-saturate-toolbar: 1.6;
+  --mui-mat-glass-saturate-surface: 1.6;
+}
+/* ==========================================================================
+ * 3–9. 与主题无关的令牌：圆角 / 间距 / 材质组合 / 排版 / 动效 / 层级 / 尺寸
+ * ========================================================================== */
+:root {
+  /* 3. 圆角（只用刻度：8/12/16/24/28/32/999） */
+  --mui-radius-xs: 8px;
+  --mui-radius-s: 12px;
+  --mui-radius-m: 16px;
+  --mui-radius-l: 24px;
+  --mui-radius-xl: 32px;
+  --mui-radius-sheet: 28px;
+  --mui-radius-full: 999px;
+
+  /* 4. 间距（4 基准） */
+  --mui-space-1: 4px;
+  --mui-space-2: 8px;
+  --mui-space-3: 12px;
+  --mui-space-4: 16px;
+  --mui-space-5: 20px;
+  --mui-space-6: 24px;
+  --mui-space-8: 32px;
+  --mui-space-10: 40px;
+  --mui-space-group-inset: 28px;
+
+  /* 4. 布局常量 */
+  --mui-layout-content-max: 1200px;
+  --mui-layout-content-x: clamp(24px, 4vw, 40px);
+  --mui-layout-block-gap: 32px;
+  --mui-layout-block-pad: 24px;
+  --mui-layout-canvas-pad: 24px;
+
+  /* 6. 材质（与主题无关的组合变量；主题色值见浅 / 深块，消费口径见架构 §2.3）
+   * blur 取值：工具栏 20px（上游 GlassFloatingToolbar blurRadius 20dp）；
+   * 面板 / 菜单 / Glass Dialog / 样张 24px（不取上游 60dp，差距表已记）。 */
+  --mui-mat-glass-blur-toolbar: 20px;
+  --mui-mat-glass-blur-surface: 24px;
+  --mui-mat-glass-filter-toolbar: blur(var(--mui-mat-glass-blur-toolbar))
+    saturate(var(--mui-mat-glass-saturate-toolbar));
+  --mui-mat-glass-filter-surface: blur(var(--mui-mat-glass-blur-surface))
+    saturate(var(--mui-mat-glass-saturate-surface));
+  --mui-mat-solid-edge: inset 0 0 0 1px var(--mui-mat-solid-border);
+  --mui-mat-tint-edge: inset 0 0 0 1px var(--mui-mat-tint-border);
+  --mui-mat-glass-edge:
+    inset 0 1px 0 var(--mui-mat-glass-highlight), inset 0 -1px 0 var(--mui-mat-glass-lowlight),
+    inset 0 0 0 1px var(--mui-mat-glass-border);
+
+  /* 7. 排版 */
+  --mui-font-sans:
+    system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans',
+    'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+  --mui-font-mono:
+    ui-monospace, 'SFMono-Regular', 'Cascadia Code', Consolas, 'Liberation Mono', monospace;
+  --mui-weight-regular: 400;
+  --mui-weight-medium: 500;
+  --mui-weight-semibold: 600;
+  --mui-weight-bold: 700;
+
+  --mui-text-display: 600 32px/1.2 var(--mui-font-sans); /* title1 — 页面标题 h1 */
+  --mui-text-h1: 600 24px/1.25 var(--mui-font-sans); /* title2 — 区块大标题 */
+  --mui-text-h2: 600 20px/1.3 var(--mui-font-sans); /* title3 — ShowBlock 标题 */
+  --mui-text-h3: 600 18px/1.35 var(--mui-font-sans); /* title4 — 卡片标题 */
+  --mui-text-title: 500 17px/1.4 var(--mui-font-sans); /* headline1 — 行标题 */
+  --mui-text-title-sm: 500 16px/1.4 var(--mui-font-sans); /* headline2 — 卡片小标题 */
+  --mui-text-body-lg: 400 17px/1.45 var(--mui-font-sans); /* main — 正文大 */
+  --mui-text-body: 400 16px/1.45 var(--mui-font-sans); /* body1 — 正文 */
+  --mui-text-body-sm: 400 14px/1.45 var(--mui-font-sans); /* body2 — 摘要/说明 */
+  --mui-text-label: 700 14px/1.35 var(--mui-font-sans); /* subtitle — 组标题 */
+  --mui-text-button: 500 17px/1.3 var(--mui-font-sans); /* button — 按钮文案 */
+  --mui-text-caption: 400 13px/1.35 var(--mui-font-sans); /* footnote1 — 脚注 */
+  --mui-text-caption-sm: 400 11px/1.35 var(--mui-font-sans); /* footnote2 — 最小脚注 */
+  --mui-text-body-sm-medium: 500 14px/1.45 var(--mui-font-sans); /* 导航项/标签 */
+  --mui-text-caption-mono: 400 12px/1.4 var(--mui-font-mono); /* TokenChip/代码 */
+
+  /* 8. 动效 —— 时长 */
+  --mui-dur-instant: 80ms;
+  --mui-dur-fast: 150ms;
+  --mui-dur-base: 200ms;
+  --mui-dur-slow: 300ms;
+  --mui-dur-slower: 380ms;
+  --mui-dur-skeleton: 1600ms;
+  --mui-dur-dismiss: 120ms; /* 沉浸退出（最短可感知淡出） */
+  /* 8. 动效 —— 缓动 */
+  --mui-ease-out: cubic-bezier(0.33, 1, 0.68, 1);
+  --mui-ease-in: cubic-bezier(0.32, 0, 0.67, 0);
+  --mui-ease-sine-out: cubic-bezier(0.39, 0.575, 0.565, 1);
+  --mui-ease-spring: cubic-bezier(0.2, 0.9, 0.25, 1.06);
+  --mui-ease-sheet: cubic-bezier(0.22, 1.05, 0.36, 1);
+  --mui-ease-linear: linear;
+  /* 8. 动效 —— 形变常量 */
+  --mui-press-scale: 0.98;
+  --mui-press-scale-sm: 0.94;
+  --mui-press-scale-fab: 0.96;
+  --mui-slider-thumb-scale: 1.127;
+  --mui-card-hover-lift: -2px;
+
+  /* 9. 层级 */
+  --mui-z-topbar: 90;
+  --mui-z-sidebar: 100;
+  --mui-z-float: 500;
+  --mui-z-floating: 520;
+  --mui-z-popover: 700;
+  --mui-z-tooltip: 800;
+  --mui-z-overlay: 900;
+  --mui-z-toast: 950;
+
+  /* 9. 尺寸 */
+  --mui-size-button-sm: 32px;
+  --mui-size-button-md: 40px;
+  --mui-size-button-lg: 48px;
+  --mui-size-icon-button: 40px;
+  --mui-size-icon-button-sm: 32px;
+  --mui-size-fab: 60px;
+  --mui-size-field: 48px;
+  --mui-size-searchbar: 45px; /* 来源 SearchBar.kt，非 4 倍数，保留源码值 */
+  --mui-size-row: 56px;
+  --mui-size-nav-item: 40px;
+  --mui-size-tab: 42px;
+  --mui-size-topbar: 56px;
+  --mui-size-sidebar: 240px;
+  --mui-size-sidebar-rail: 64px;
+  --mui-size-switch-w: 49px;
+  --mui-size-switch-h: 28px;
+  --mui-size-switch-thumb: 20px;
+  --mui-size-switch-travel: 21px;
+  --mui-size-checkbox: 26px;
+  --mui-size-radio: 26px;
+  --mui-size-slider-h: 28px;
+  --mui-size-slider-thumb: 20px;
+  --mui-size-dialog-max: 420px;
+  --mui-size-modal-max: 520px;
+  --mui-size-sheet-max: 520px;
+  --mui-size-panel: 320px;
+  --mui-size-menu-min: 200px;
+  --mui-size-menu-max: 320px;
+  --mui-size-tooltip-max: 240px;
+  --mui-size-toast-max: 420px;
+  --mui-divider-width: 0.75px;
+  --mui-touch-min: 40px;
+
+  /* @deprecated 旧玻璃 token alias（保留一版；全仓零消费者 → 请改用 --mui-mat-*） */
+  --mui-color-glass-bg: var(--mui-mat-glass-bg);
+  --mui-color-glass-border: var(--mui-mat-glass-border);
+  --mui-glass-bg: var(--mui-mat-glass-bg);
+  --mui-glass-border: var(--mui-mat-glass-border);
+  --mui-glass-blur: var(--mui-mat-glass-blur-surface);
+  --mui-glass-saturate: var(--mui-mat-glass-saturate-surface);
+}
+/* ==========================================================================
+ * 降级机制：data-motion 调试逃生舱 + OS prefers-reduced-motion 归零
+ * 所有动画时长都引用 token，reduced-motion 只归零 token 即全站生效。
+ * ========================================================================== */
+:root[data-motion='off'] {
+  --mui-dur-instant: 0ms;
+  --mui-dur-fast: 0ms;
+  --mui-dur-base: 0ms;
+  --mui-dur-slow: 0ms;
+  --mui-dur-slower: 0ms;
+  --mui-dur-dismiss: 0ms;
+  --mui-press-scale: 1;
+  --mui-press-scale-sm: 1;
+  --mui-press-scale-fab: 1;
+  --mui-slider-thumb-scale: 1;
+  --mui-card-hover-lift: 0px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --mui-dur-instant: 0ms;
+    --mui-dur-fast: 0ms;
+    --mui-dur-base: 0ms;
+    --mui-dur-slow: 0ms;
+    --mui-dur-slower: 0ms;
+    --mui-dur-skeleton: 0ms;
+    --mui-dur-dismiss: 0ms;
+    --mui-press-scale: 1;
+    --mui-press-scale-sm: 1;
+    --mui-press-scale-fab: 1;
+    --mui-slider-thumb-scale: 1;
+    --mui-card-hover-lift: 0px;
+  }
+}

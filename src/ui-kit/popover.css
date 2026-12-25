@@ -1,0 +1,61 @@
+/* ════════════════════════════════════════════════════════════════
+ * T02 追加：Popover / Menu / Select / ContextMenu / Tooltip / Floating
+ * ════════════════════════════════════════════════════════════════ */
+
+/* ── Popover ── */
+.mx-popover {
+  position: fixed;
+  z-index: var(--mui-z-popover);
+  min-width: var(--mui-size-menu-min);
+  max-width: var(--mui-size-menu-max);
+  padding: var(--mui-space-2);
+  border-radius: var(--mui-radius-m);
+  background: var(--mui-color-surface);
+  color: var(--mui-color-on-surface);
+  box-shadow:
+    var(--mui-elevation-2),
+    0 0 0 1px var(--mui-color-border-subtle);
+  overflow: auto;
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    opacity var(--mui-dur-fast) var(--mui-ease-out),
+    transform var(--mui-dur-fast) var(--mui-ease-out);
+}
+
+@starting-style {
+  .mx-popover[data-state='open'] {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+
+.mx-popover[data-state='closing'] {
+  opacity: 0;
+  transform: scale(0.98);
+}
+
+.mx-popover[data-placement='bottom-start'] {
+  transform-origin: top left;
+}
+
+.mx-popover[data-placement='bottom-end'] {
+  transform-origin: top right;
+}
+
+.mx-popover[data-placement='bottom'] {
+  transform-origin: top center;
+}
+
+.mx-popover[data-placement='top-start'] {
+  transform-origin: bottom left;
+}
+
+.mx-popover[data-placement='top-end'] {
+  transform-origin: bottom right;
+}
+
+.mx-popover[data-placement='top'] {
+  transform-origin: bottom center;
+}
+

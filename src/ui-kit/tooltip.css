@@ -1,0 +1,30 @@
+/* ── Tooltip ── */
+.mx-tooltip-anchor {
+  display: inline-flex;
+}
+
+.mx-tooltip {
+  position: fixed;
+  z-index: var(--mui-z-tooltip);
+  max-width: var(--mui-size-tooltip-max);
+  padding: var(--mui-space-1) var(--mui-space-2);
+  border-radius: var(--mui-radius-xs);
+  background: var(--mui-color-surface-inverse);
+  color: var(--mui-color-on-surface-inverse);
+  font: var(--mui-text-caption);
+  box-shadow: var(--mui-elevation-2);
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity var(--mui-dur-fast) var(--mui-ease-out);
+}
+
+@starting-style {
+  .mx-tooltip[data-state='open'] {
+    opacity: 0;
+  }
+}
+
+.mx-tooltip[data-state='closing'] {
+  opacity: 0;
+}
+

@@ -1,0 +1,409 @@
+/* shell.css — 壳层：grid 布局、侧栏、顶栏、页面头、内容区、主题过渡、棋盘格画布 */
+
+.mx-app {
+  display: grid;
+  grid-template-columns: var(--mx-sidebar-w, var(--mui-size-sidebar)) minmax(0, 1fr);
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--mui-color-page);
+  color: var(--mui-color-on-surface);
+}
+
+.mx-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.mx-app,
+.mx-sidebar,
+.mx-topbar {
+  transition:
+    background-color var(--mui-dur-fast) var(--mui-ease-out),
+    color var(--mui-dur-fast) var(--mui-ease-out),
+    border-color var(--mui-dur-fast) var(--mui-ease-out);
+}
+
+/* ── 侧栏 ── */
+.mx-sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  background: var(--mui-color-page);
+  border-right: 1px solid var(--mui-color-divider);
+  overflow: hidden;
+}
+
+.mx-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+  height: var(--mui-size-topbar);
+  padding: 0 var(--mui-space-5);
+  min-width: 0;
+}
+
+.mx-brand__mark {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+}
+
+.mx-brand__mark svg {
+  display: block;
+  width: 28px;
+  height: 28px;
+}
+
+.mx-brand__tile {
+  fill: var(--mui-color-primary);
+}
+
+.mx-brand__plume {
+  fill: var(--mui-color-on-primary);
+}
+
+.mx-brand__stem {
+  fill: none;
+  stroke: var(--mui-color-primary);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+
+.mx-brand__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.mx-brand__name {
+  font: var(--mui-text-title-sm);
+  font-weight: var(--mui-weight-semibold);
+  color: var(--mui-color-on-surface);
+  line-height: 1.2;
+}
+
+.mx-brand__sub {
+  font: var(--mui-text-caption-sm);
+  color: var(--mui-color-text-summary);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.mx-sidebar__nav {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-bottom: var(--mui-space-1);
+}
+
+.mx-sidebar__group-title {
+  padding: var(--mui-space-2) var(--mui-space-5) var(--mui-space-1);
+  font: var(--mui-text-caption-sm);
+  font-weight: var(--mui-weight-semibold);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--mui-color-text-summary);
+  white-space: nowrap;
+}
+
+.mx-sidebar__list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 0 var(--mui-space-3);
+}
+
+.mx-nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: var(--mui-size-nav-item);
+  padding: 0 var(--mui-space-3);
+  border-radius: var(--mui-radius-s);
+  color: var(--mui-color-text-secondary);
+  font: var(--mui-text-body-sm-medium);
+  overflow: hidden;
+  transition:
+    background-color var(--mui-dur-fast) var(--mui-ease-out),
+    color var(--mui-dur-fast) var(--mui-ease-out);
+}
+
+.mx-nav-item:hover {
+  background: var(--mui-color-overlay-hover);
+}
+
+.mx-nav-item[aria-current='page'] {
+  background: var(--mui-color-primary-soft);
+  color: var(--mui-color-primary-text);
+}
+
+.mx-nav-item[aria-current='page']::before {
+  content: '';
+  position: absolute;
+  left: 5px;
+  top: 50%;
+  width: 3px;
+  height: 16px;
+  border-radius: var(--mui-radius-full);
+  background: var(--mui-color-primary);
+  transform: translateY(-50%);
+}
+
+/* 展开态侧栏：15 项在 768 高视口一屏放下（仅侧栏作用域，不改全局 --mui-size-nav-item 40px） */
+.mx-sidebar .mx-nav-item {
+  height: 36px;
+}
+
+.mx-nav-item__icon {
+  flex: 0 0 auto;
+}
+
+.mx-nav-item__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mx-sidebar__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--mui-space-2);
+  flex: 0 0 auto;
+  padding: var(--mui-space-2) var(--mui-space-3);
+  border-top: 1px solid var(--mui-color-divider);
+}
+
+.mx-sidebar__version {
+  font: var(--mui-text-caption-sm);
+  color: var(--mui-color-text-summary);
+  white-space: nowrap;
+}
+
+/* 折叠态（rail 64px）：隐藏文字与组标题（组标题变 1px 分隔线），图标居中 */
+.mx-sidebar[data-collapsed='true'] .mx-brand {
+  justify-content: center;
+  padding: 0;
+}
+
+.mx-sidebar[data-collapsed='true'] .mx-sidebar__group-title {
+  height: 1px;
+  padding: 0;
+  margin: 10px var(--mui-space-4) 8px;
+  background: var(--mui-color-divider);
+  overflow: hidden;
+  color: transparent;
+  font-size: 0;
+  letter-spacing: 0;
+}
+
+.mx-sidebar[data-collapsed='true'] .mx-sidebar__list {
+  padding: 0 10px;
+}
+
+.mx-sidebar[data-collapsed='true'] .mx-nav-item {
+  justify-content: center;
+  padding: 0;
+}
+
+.mx-sidebar[data-collapsed='true'] .mx-nav-item__label {
+  display: none;
+}
+
+.mx-sidebar[data-collapsed='true'] .mx-sidebar__footer {
+  justify-content: center;
+  padding: var(--mui-space-3) var(--mui-space-2);
+}
+
+/* ── 顶栏 ── */
+.mx-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--mui-space-4);
+  flex: 0 0 auto;
+  height: var(--mui-size-topbar);
+  padding: 0 var(--mui-layout-content-x);
+  background: var(--mui-color-page);
+  border-bottom: 1px solid var(--mui-color-divider);
+  min-width: 0;
+}
+
+.mx-topbar__title {
+  display: flex;
+  align-items: center;
+  gap: var(--mui-space-2);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.mx-topbar__brand {
+  font: var(--mui-text-title-sm);
+  font-weight: var(--mui-weight-semibold);
+  color: var(--mui-color-on-surface);
+  white-space: nowrap;
+}
+
+.mx-topbar__sep {
+  color: var(--mui-color-text-tertiary);
+  flex: 0 0 auto;
+}
+
+.mx-topbar__section {
+  font: var(--mui-text-body-sm);
+  color: var(--mui-color-text-summary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mx-topbar__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--mui-space-2);
+  flex: 0 0 auto;
+}
+
+.mx-topbar__divider {
+  width: 1px;
+  height: 20px;
+  background: var(--mui-color-divider);
+}
+
+/* ── 内容区 ── */
+.mx-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 32px var(--mui-layout-content-x) 96px;
+  scroll-behavior: smooth;
+}
+
+.mx-content__inner {
+  max-width: var(--mui-layout-content-max);
+  margin: 0 auto;
+}
+
+/* ── 页面头 / 区块容器 ── */
+.mx-section {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.mx-page-header {
+  margin-bottom: var(--mui-layout-block-gap);
+  max-width: 820px;
+}
+
+.mx-page-header__eyebrow {
+  display: inline-block;
+  margin-bottom: var(--mui-space-2);
+  font: var(--mui-text-caption);
+  font-weight: var(--mui-weight-semibold);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mui-color-primary-text);
+}
+
+.mx-page-header__title {
+  margin: 0 0 var(--mui-space-3);
+  font: var(--mui-text-display);
+  color: var(--mui-color-on-surface);
+}
+
+.mx-page-header__lead {
+  font: var(--mui-text-body);
+  color: var(--mui-color-text-secondary);
+  max-width: 720px;
+}
+
+.mx-section__blocks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mui-layout-block-gap);
+  min-width: 0;
+}
+
+/* ── 设计说明 Dialog 内容 ── */
+.mx-notes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mui-space-4);
+}
+
+.mx-notes__skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mui-space-2);
+}
+
+.mx-notes__item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--mui-space-2) var(--mui-space-3);
+  border-radius: var(--mui-radius-s);
+  background: var(--mui-color-page);
+}
+
+.mx-notes__item-title {
+  font: var(--mui-text-body-sm-medium);
+  color: var(--mui-color-on-surface);
+}
+
+.mx-notes__item-body {
+  font: var(--mui-text-caption);
+  color: var(--mui-color-text-summary);
+}
+
+.mx-notes__meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mui-space-2);
+  font: var(--mui-text-caption);
+  color: var(--mui-color-text-summary);
+}
+
+.mx-notes__meta strong {
+  color: var(--mui-color-on-surface);
+  font-weight: var(--mui-weight-semibold);
+}
+
+/* ── 棋盘格画布（顶栏画布切换） ── */
+.mx-app[data-canvas='checker'] .show-block__preview {
+  background-image: repeating-conic-gradient(
+    color-mix(in srgb, var(--mui-color-on-surface) 4%, var(--mui-color-page)) 0% 25%,
+    var(--mui-color-page) 0% 50%
+  );
+  background-size: 16px 16px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mx-content {
+    scroll-behavior: auto;
+  }
+}
+
+/* 矮视口（max-height ≤ 745px）：15 项侧栏自然高度约 738px + 余量；覆盖 125% 缩放的 1024×640 / 1152×720。
+ * 导航允许内滚（细滚动条 + 滚动链隔离）；768/800 不命中该媒体查询，保持一屏 15 项不内滚。
+ * active 项可见性由 Sidebar 的 scrollIntoView 保证（阈值与本媒体查询一致：745px）。 */
+@media (max-height: 745px) {
+  .mx-sidebar__nav {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+
+  .mx-sidebar__nav::-webkit-scrollbar {
+    width: 6px;
+  }
+}

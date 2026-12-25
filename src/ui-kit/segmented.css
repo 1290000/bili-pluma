@@ -1,0 +1,83 @@
+/* ── SegmentedControl ── */
+.mx-seg {
+  position: relative;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  padding: 3px;
+  border-radius: var(--mui-radius-full);
+  background: var(--mui-color-surface-elevated);
+  user-select: none;
+}
+
+.mx-seg__indicator {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc((100% - 6px) / var(--mx-seg-count, 1));
+  border-radius: inherit;
+  background: var(--mui-color-surface);
+  box-shadow: var(--mui-elevation-1);
+  transform: translateX(calc(var(--mx-seg-index, 0) * 100%));
+  transition: transform var(--mui-dur-base) var(--mui-ease-out);
+  pointer-events: none;
+}
+
+.mx-seg__item {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--mui-space-1);
+  height: 26px;
+  padding: 0 var(--mui-space-3);
+  border-radius: var(--mui-radius-full);
+  color: var(--mui-color-text-summary);
+  font: var(--mui-text-body-sm-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  overflow: hidden;
+  transition: color var(--mui-dur-fast) var(--mui-ease-out);
+}
+
+.mx-seg--md .mx-seg__item {
+  height: 30px;
+  padding: 0 var(--mui-space-4);
+}
+
+.mx-seg__item:hover::after {
+  background: var(--mui-color-overlay-hover);
+}
+
+.mx-seg__item[data-active='true'] {
+  color: var(--mui-color-on-surface);
+}
+
+.mx-seg__item[data-active='true']::after {
+  background: transparent;
+}
+
+.mx-seg[data-disabled='true'] {
+  opacity: 0.6;
+}
+
+.mx-seg[data-disabled='true'] .mx-seg__indicator {
+  background: var(--mui-color-surface-highest);
+  box-shadow: none;
+}
+
+.mx-seg__item:disabled {
+  color: var(--mui-color-text-disabled);
+  cursor: not-allowed;
+}
+
+.mx-seg[data-disabled='true'] .mx-seg__item[data-active='true'] {
+  color: var(--mui-color-text-disabled);
+}
+
+.mx-seg__item:disabled:hover::after {
+  background: transparent;
+}
+

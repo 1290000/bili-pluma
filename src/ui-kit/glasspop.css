@@ -1,0 +1,158 @@
+/* ════════════════════════════════════════════════════════════════
+ * 语义材质工具类（集中定义；消费：GlassPopup / 头像 Popover / 创作菜单）
+ * ════════════════════════════════════════════════════════════════ */
+.mx-glass-surface {
+  background: var(--mui-mat-glass-bg);
+  color: var(--mui-mat-glass-fg);
+  backdrop-filter: var(--mui-mat-glass-filter-surface);
+  box-shadow: var(--mui-mat-glass-edge), var(--mui-mat-glass-shadow);
+}
+
+.mx-tint-surface {
+  background: var(--mui-mat-tint-bg);
+  color: var(--mui-mat-tint-fg);
+  box-shadow: var(--mui-mat-tint-edge), var(--mui-mat-tint-shadow);
+}
+
+/* Preview 级回退（manual / performance）时 Portal 浮层不继承 #pv-root 的 token 重绑：
+ * 由父组件追加 mx-force-solid → 实底、无 blur、实边影。 */
+.mx-glass-surface.mx-force-solid,
+.mx-tint-surface.mx-force-solid {
+  background: var(--mui-mat-solid-bg);
+  color: var(--mui-mat-solid-fg);
+  backdrop-filter: none;
+  box-shadow: var(--mui-mat-solid-edge), var(--mui-mat-solid-shadow);
+}
+
+/* ── GlassPopup（消息 / 通知列表；底为 .mx-popover + .mx-glass-surface） ──
+ * 不要再写 .mx-popover.mx-glass-surface { background } 之类覆盖：它 (0,2,0) 且更晚，会压过
+ * .mx-glass-surface.mx-force-solid（Preview 级回退）。工具类本身定义在 .mx-popover 之后即可胜。 */
+.mx-popover.mx-glasspop {
+  width: min(288px, calc(100vw - 24px));
+  min-width: 0;
+  max-width: 288px;
+  padding: var(--mui-space-2);
+  border-radius: var(--mui-radius-l);
+}
+
+.mx-glasspop__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mx-glasspop__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mx-glasspop__item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--mui-space-2);
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: var(--mui-radius-m);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  isolation: isolate;
+  transition: background-color var(--mui-dur-fast) var(--mui-ease-out);
+}
+
+.mx-glasspop__item::before {
+  content: '';
+  position: absolute;
+  inset: 7px;
+  border-radius: 15px;
+  background: var(--mui-color-overlay-press);
+  opacity: 0;
+  pointer-events: none;
+  z-index: -1;
+}
+
+.mx-glasspop__item:hover {
+  background: var(--mui-color-overlay-hover);
+}
+
+.mx-glasspop__item:focus-visible {
+  outline-offset: -2px;
+}
+
+.mx-glasspop__item:active::before {
+  opacity: 1;
+}
+
+.mx-glasspop__item--action {
+  justify-content: center;
+  font-weight: var(--mui-weight-medium);
+}
+
+.mx-glasspop__icon {
+  flex: 0 0 auto;
+  color: var(--mui-color-primary-text);
+}
+
+.mx-glasspop__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.mx-glasspop__title {
+  font: var(--mui-text-body-sm-medium);
+  color: var(--mui-mat-glass-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mx-glasspop__summary {
+  font: var(--mui-text-caption);
+  color: var(--mui-mat-glass-fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mx-glasspop__divider {
+  margin: 6px 20px;
+  border: 0;
+  border-top: var(--mui-divider-width) solid var(--mui-color-divider);
+}
+
+/* ════════════════════════════════════════════════════════════════
+ * Round 3：closing 期不拦截点击（非 modal 浮层 + modal 收尾窗）
+ * opacity / transform 的过渡属性列表在 open / closing 两端一致（不加 display:none）；模糊不参与过渡。
+ * ════════════════════════════════════════════════════════════════ */
+.mx-popover[data-state='closing'],
+.mx-menu--context[data-state='closing'],
+.mx-dialog[data-state='closing'],
+.mx-sheet[data-state='closing'],
+.mx-scrim[data-state='closing'],
+.mx-toast[data-leaving='true'] {
+  pointer-events: none;
+}
+
+.mx-float[data-open='false'] .mx-float__inner {
+  pointer-events: none;
+}
+
+/* 子元素兜底（pointer-events 可继承，但防未来新增 auto） */
+.mx-popover[data-state='closing'] *,
+.mx-float__inner[data-state='closing'] * {
+  pointer-events: none;
+}
+
+/* 菜单当前项（「更多」/ 其它 MenuList 的 current → aria-current="page"） */
+.mx-menu__item[aria-current='page'] {
+  background: var(--mui-color-primary-soft);
+  color: var(--mui-color-primary-text);
+}

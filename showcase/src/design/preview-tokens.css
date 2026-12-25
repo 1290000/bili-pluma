@@ -1,0 +1,90 @@
+/**
+ * Showcase 专属令牌（非通用设计 token）：`--pv-*` 运行时变量 / 基线色 / 材质样张素材色 / fx 回退块。
+ *
+ * 通用 MIUIX 令牌在 `src/ui-kit/tokens.css`（ADR 0056 方案 A 拆分）；本文件只被 Showcase 加载。
+ */
+
+:root {
+  /* 样张背景素材色（只给 Surfaces 材质样张；素材色，非通用设计 token） */
+  --mui-mat-sample-bright: linear-gradient(135deg, #ffffff 0%, #eef2f8 100%);
+  --mui-mat-sample-dark: linear-gradient(135deg, #0b0d11 0%, #1b2029 100%);
+  --mui-mat-sample-color: linear-gradient(135deg, #3482ff 0%, #ff7a59 52%, #34c77b 100%);
+  --mui-mat-sample-texture:
+    repeating-linear-gradient(
+      45deg,
+      rgba(255, 255, 255, 0.5) 0 4px,
+      rgba(255, 255, 255, 0) 4px 8px
+    ),
+    repeating-linear-gradient(-45deg, rgba(0, 0, 0, 0.06) 0 4px, rgba(0, 0, 0, 0) 4px 8px),
+    linear-gradient(135deg, #dfe6f0 0%, #f2f5fa 100%);
+}
+
+/* ==========================================================================
+ * 10. Preview 运行时变量 + 基线调色板（前缀 --pv-*，非通用设计 token）
+ * ========================================================================== */
+:root {
+  --pv-card-radius: 16px; /* 0..24，JS 写内联 */
+  --pv-bg-alpha: 1; /* 0..1，JS 写内联（数值，供 calc 用） */
+  --pv-wallpaper-alpha: 1; /* 壁纸层透明度：beautify on=1 / off=0 */
+  --pv-base-radius: 4px; /* 基线圆角 */
+  --pv-badge-bg: rgba(0, 0, 0, 0.62); /* Preview 封面时长角标底（封面素材色，非设计 token） */
+  --pv-badge-text: #ffffff; /* Preview 封面角标文字 */
+}
+
+:root,
+[data-theme='light'] {
+  --pv-base-page: #ffffff;
+  --pv-base-surface: #ffffff;
+  --pv-base-surface-2: #f1f2f3;
+  --pv-base-text: #18191c;
+  --pv-base-text-2: #61666d;
+  --pv-base-text-3: #9499a0;
+  --pv-base-link: #00aeec;
+  --pv-base-border: #e3e5e7;
+  --pv-base-on-link: #ffffff;
+}
+
+[data-theme='dark'] {
+  --pv-base-page: #17181a;
+  --pv-base-surface: #232527;
+  --pv-base-surface-2: #2a2c2f;
+  --pv-base-text: #e7e9eb;
+  --pv-base-text-2: #a2a7ae;
+  --pv-base-text-3: #767b82;
+  --pv-base-link: #00aeec;
+  --pv-base-border: #2f3235;
+  --pv-base-on-link: #ffffff;
+}
+/* ==========================================================================
+ * 降级机制（2）：材质实色回退 —— 属性选择器重绑 token，不新增优先级手段
+ * - 全站：html[data-fx-fallback]（unsupported / reduced-transparency，lib/fx.ts）
+ *         html[data-fx='solid']（调试逃生舱，纯 CSS）
+ * - Preview 级：[data-pv-fx-fallback]（manual / performance，写在 #pv-root 与 .pv-stage）
+ * 特异性：浅色块 :root,[data-theme='light'] = (0,1,0) < html[data-fx-fallback] (0,1,1)；
+ *         深色块 :root[data-theme='dark'] = (0,2,0) → 必须写 html[...][data-theme='dark'] (0,2,1)；
+ *         [data-pv-fx-fallback] = (0,1,0) 独占 #pv-root / .pv-stage 本元素（本元素声明胜过继承）。
+ * 注意：组合变量（edge / filter）在声明元素上求值，故回退块显式重绑 filter 与 edge。
+ * 回退时滤镜变量值为 none → computed 为 none（不写 blur(0px)）。
+ * ========================================================================== */
+html[data-fx-fallback],
+html[data-fx-fallback][data-theme='dark'],
+html[data-fx='solid'],
+html[data-fx='solid'][data-theme='dark'],
+[data-pv-fx-fallback] {
+  --mui-mat-tint-bg: var(--mui-mat-solid-bg);
+  --mui-mat-tint-fg: var(--mui-mat-solid-fg);
+  --mui-mat-tint-fg-muted: var(--mui-color-text-summary);
+  --mui-mat-tint-border: var(--mui-mat-solid-border);
+  --mui-mat-tint-shadow: var(--mui-mat-solid-shadow);
+  --mui-mat-tint-edge: var(--mui-mat-solid-edge);
+  --mui-mat-glass-bg: var(--mui-mat-solid-bg);
+  --mui-mat-glass-fg: var(--mui-mat-solid-fg);
+  --mui-mat-glass-fg-muted: var(--mui-color-text-summary);
+  --mui-mat-glass-border: var(--mui-mat-solid-border);
+  --mui-mat-glass-highlight: transparent;
+  --mui-mat-glass-lowlight: transparent;
+  --mui-mat-glass-shadow: var(--mui-mat-solid-shadow);
+  --mui-mat-glass-edge: var(--mui-mat-solid-edge);
+  --mui-mat-glass-filter-toolbar: none;
+  --mui-mat-glass-filter-surface: none;
+}

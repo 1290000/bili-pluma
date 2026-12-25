@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Pluma · MIUIX Showcase</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='8' fill='%233482FF'/%3E%3Cpath d='M7 21c0-7.5 4.8-12.6 14-13.2-.4 8.4-5.6 13.4-14 13.6V21Z' fill='%23fff'/%3E%3Cpath d='M9.2 19.4 17.4 11' stroke='%233482FF' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E"
+    />
+    <!-- ① 首屏无 FOUC：必须在样式生效/首次绘制前同步执行；只读 localStorage + matchMedia，不写任何东西 -->
+    <script>
+      (function () {
+        var mode = 'system';
+        try {
+          var saved = localStorage.getItem('pluma.showcase.theme');
+          if (saved === 'light' || saved === 'dark' || saved === 'system') mode = saved;
+        } catch (e) {
+          /* 隐私模式：忽略 */
+        }
+        var dark =
+          mode === 'dark' ||
+          (mode === 'system' &&
+            typeof window.matchMedia === 'function' &&
+            window.matchMedia('(prefers-color-scheme: dark)').matches);
+        var root = document.documentElement;
+        root.setAttribute('data-theme', dark ? 'dark' : 'light');
+        root.style.colorScheme = dark ? 'dark' : 'light';
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <div id="overlay-root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

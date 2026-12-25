@@ -1,0 +1,223 @@
+/* ════════════════════════════════════════════════════════════════
+ * T02 追加：TextField / SearchBar / Switch / Checkbox / Radio / Slider
+ * ════════════════════════════════════════════════════════════════ */
+
+/* ── TextField ── */
+.mx-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mui-space-1);
+  min-width: 0;
+}
+
+.mx-field__box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--mui-space-2);
+  height: var(--mui-size-field);
+  padding: 0 var(--mui-space-4);
+  border-radius: var(--mui-radius-m);
+  background: var(--mui-color-secondary-container);
+  transition: background-color var(--mui-dur-fast) var(--mui-ease-out);
+}
+
+.mx-field__box::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 2px var(--mui-color-primary);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--mui-dur-fast) var(--mui-ease-out);
+}
+
+.mx-field__box:focus-within::after {
+  opacity: 1;
+}
+
+.mx-field[data-invalid='true'] .mx-field__box::after {
+  box-shadow: inset 0 0 0 2px var(--mui-color-error-text);
+  opacity: 1;
+}
+
+.mx-field[data-multiline='true'] .mx-field__box {
+  align-items: flex-start;
+  height: auto;
+  min-height: 96px;
+  padding-top: var(--mui-space-2);
+  padding-bottom: var(--mui-space-2);
+}
+
+.mx-field__control {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+}
+
+.mx-field__label {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--mui-color-on-secondary-container);
+  font: var(--mui-text-body);
+  pointer-events: none;
+  transform: translateY(-50%);
+  transform-origin: left center;
+  transition:
+    transform var(--mui-dur-fast) var(--mui-ease-out),
+    color var(--mui-dur-fast) var(--mui-ease-out);
+}
+
+.mx-field[data-filled='true'] .mx-field__label,
+.mx-field__box:focus-within .mx-field__label {
+  transform: translateY(-24px) scale(0.65);
+  color: var(--mui-color-primary-text);
+}
+
+.mx-field[data-invalid='true'] .mx-field__label {
+  color: var(--mui-color-error-text);
+}
+
+.mx-field[data-disabled='true'] .mx-field__label {
+  color: var(--mui-color-text-disabled);
+}
+
+.mx-field[data-multiline='true'] .mx-field__label {
+  top: 0;
+  transform: scale(0.65);
+  transform-origin: left top;
+}
+
+.mx-field__input {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--mui-color-on-surface);
+  font: var(--mui-text-body);
+  caret-color: var(--mui-color-primary);
+}
+
+.mx-field[data-labeled='true'][data-multiline='false'] .mx-field__input {
+  padding-top: 18px;
+}
+
+.mx-field__input--multiline {
+  height: auto;
+  min-height: 80px;
+  padding-top: 20px;
+  resize: vertical;
+  line-height: 1.45;
+}
+
+.mx-field__input::placeholder {
+  color: var(--mui-color-on-secondary-container);
+  opacity: 1;
+}
+
+.mx-field__icon {
+  flex: 0 0 auto;
+  color: var(--mui-color-text-summary);
+}
+
+.mx-field__clear,
+.mx-searchbar__clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--mui-radius-full);
+  color: var(--mui-color-text-summary);
+  cursor: pointer;
+  transition:
+    background-color var(--mui-dur-fast) var(--mui-ease-out),
+    color var(--mui-dur-fast) var(--mui-ease-out);
+}
+
+.mx-field__clear:hover,
+.mx-searchbar__clear:hover {
+  background: var(--mui-color-overlay-hover);
+  color: var(--mui-color-on-surface);
+}
+
+.mx-field__helper {
+  font: var(--mui-text-caption);
+  color: var(--mui-color-text-summary);
+}
+
+.mx-field__helper[data-error='true'] {
+  color: var(--mui-color-error-text);
+}
+
+.mx-field[data-disabled='true'] .mx-field__box {
+  opacity: 0.6;
+}
+
+.mx-field[data-disabled='true'] .mx-field__input {
+  color: var(--mui-color-text-disabled);
+  cursor: not-allowed;
+}
+
+/* ── SearchBar（45px 胶囊） ── */
+.mx-searchbar {
+  display: flex;
+  align-items: center;
+  gap: var(--mui-space-2);
+  min-width: 0;
+  height: var(--mui-size-searchbar);
+  padding: 0 var(--mui-space-2) 0 var(--mui-space-4);
+  border-radius: var(--mui-radius-full);
+  background: var(--mui-color-surface-elevated);
+  transition:
+    background-color var(--mui-dur-fast) var(--mui-ease-out),
+    box-shadow var(--mui-dur-fast) var(--mui-ease-out);
+}
+
+.mx-searchbar:focus-within {
+  box-shadow: inset 0 0 0 2px var(--mui-color-primary);
+}
+
+.mx-searchbar__icon {
+  flex: 0 0 auto;
+  color: var(--mui-color-text-summary);
+}
+
+.mx-searchbar__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--mui-color-on-surface);
+  font: var(--mui-text-body-sm);
+}
+
+.mx-searchbar__input::placeholder {
+  color: var(--mui-color-text-summary);
+  opacity: 1;
+}
+
+.mx-searchbar__input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.mx-searchbar[data-disabled='true'] {
+  opacity: 0.6;
+}
+

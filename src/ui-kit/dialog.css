@@ -1,0 +1,238 @@
+/* overlay.css — 浮层：scrim / Dialog / BottomSheet / Toast / Popover / Menu / Select / ContextMenu
+ * / Tooltip / FloatingPanel / FloatingToolbar / 语义材质工具类 / GlassPopup
+ * 约定：z-index 只用 var(--mui-z-*)；动画时长 / 缓动只用 --mui-dur-* / --mui-ease-*。
+ * 动效：全部 state 驱动 transition（@starting-style 进场，[data-state='closing'] 退场），
+ * transition-property 列表在 open / closing 两端一致 → 反向自然中断，无 0→1 重播。 */
+
+/* ── Scrim ── */
+.mx-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: var(--mui-z-overlay);
+  background: var(--mui-color-scrim);
+  opacity: 1;
+  transition: opacity var(--mui-dur-base) var(--mui-ease-out);
+}
+
+@starting-style {
+  .mx-scrim[data-state='open'] {
+    opacity: 0;
+  }
+}
+
+.mx-scrim[data-state='closing'] {
+  opacity: 0;
+  transition-duration: var(--mui-dur-base);
+}
+
+/* ── Dialog / Modal ── */
+.mx-dialog-layer {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--mui-z-overlay) + 1);
+  display: grid;
+  place-items: center;
+  padding: var(--mui-space-6);
+  pointer-events: none;
+}
+
+.mx-dialog {
+  pointer-events: auto;
+  width: 100%;
+  max-width: var(--mui-size-dialog-max);
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--mui-space-4);
+  padding: var(--mui-space-6);
+  border-radius: var(--mui-radius-xl);
+  background: var(--mui-color-surface);
+  color: var(--mui-color-on-surface);
+  box-shadow:
+    var(--mui-elevation-4),
+    0 0 0 1px var(--mui-color-border-subtle);
+  opacity: 1;
+  transform: scale(1);
+  transform-origin: center;
+  transition:
+    opacity var(--mui-dur-slow) var(--mui-ease-out),
+    transform var(--mui-dur-slow) var(--mui-ease-spring);
+}
+
+@starting-style {
+  .mx-dialog[data-state='open'] {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+.mx-dialog[data-state='closing'] {
+  opacity: 0;
+  transform: scale(0.97);
+  transition-duration: var(--mui-dur-base);
+  transition-timing-function: var(--mui-ease-out);
+}
+
+/* Glass 变体（Overlays 示例用；r32 / 内距 24 不变） */
+.mx-dialog[data-surface='glass'] {
+  background: var(--mui-mat-glass-bg);
+  color: var(--mui-mat-glass-fg);
+  backdrop-filter: var(--mui-mat-glass-filter-surface);
+  box-shadow: var(--mui-mat-glass-edge), var(--mui-mat-glass-shadow);
+}
+
+/* data-motion='off'（Preview 动效开关透传 Portal）与 dlg 的 motion 关闭：立即到终态 */
+.mx-dialog[data-motion='off'],
+.mx-scrim[data-motion='off'] {
+  transition-duration: 0s;
+}
+
+/* Motion 区 .mo-dialog__panel 仍引用（一次性演示，PRD §4-15 允许保留） */
+@keyframes mx-dialog-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.mx-dialog__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--mui-space-3);
+}
+
+.mx-dialog__title {
+  font: var(--mui-text-h2);
+  color: var(--mui-color-on-surface);
+  min-width: 0;
+}
+
+.mx-dialog__desc {
+  font: var(--mui-text-body-sm);
+  color: var(--mui-color-text-summary);
+  margin-top: calc(-1 * var(--mui-space-2));
+}
+
+.mx-dialog__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mui-space-3);
+  font: var(--mui-text-body-sm);
+  color: var(--mui-color-text-secondary);
+  min-width: 0;
+}
+
+.mx-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--mui-space-2);
+  margin-top: var(--mui-space-1);
+}
+
+/* ── BottomSheet（桌面化：底部居中、顶角 r28） ── */
+.mx-sheet {
+  position: fixed;
+  left: 50%;
+  bottom: 0;
+  z-index: calc(var(--mui-z-overlay) + 1);
+  display: flex;
+  flex-direction: column;
+  width: min(var(--mui-size-sheet-max), calc(100vw - 32px));
+  max-height: 80vh;
+  padding-top: var(--mui-space-2);
+  padding-right: var(--mui-space-6);
+  padding-bottom: var(--mui-space-6);
+  padding-left: var(--mui-space-6);
+  border-radius: var(--mui-radius-sheet) var(--mui-radius-sheet) 0 0;
+  background: var(--mui-color-surface);
+  color: var(--mui-color-on-surface);
+  box-shadow:
+    var(--mui-elevation-4),
+    0 0 0 1px var(--mui-color-border-subtle);
+  transform: translateX(-50%);
+  opacity: 1;
+  transition:
+    transform var(--mui-dur-base) var(--mui-ease-out),
+    opacity var(--mui-dur-base) var(--mui-ease-out);
+}
+
+.mx-sheet[data-state='open'] {
+  transition-duration: var(--mui-dur-slow);
+  transition-timing-function: var(--mui-ease-sheet);
+}
+
+@starting-style {
+  .mx-sheet[data-state='open'] {
+    opacity: 0;
+    transform: translate(-50%, 24px);
+  }
+}
+
+.mx-sheet[data-state='closing'] {
+  opacity: 0;
+  transform: translate(-50%, 24px);
+  transition-duration: var(--mui-dur-base);
+  transition-timing-function: var(--mui-ease-out);
+}
+
+.mx-sheet__handle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 20px;
+  margin: 0 auto var(--mui-space-1);
+  cursor: grab;
+  touch-action: none;
+}
+
+.mx-sheet__handle:active {
+  cursor: grabbing;
+}
+
+.mx-sheet__grip {
+  display: block;
+  width: 36px;
+  height: 4px;
+  border-radius: var(--mui-radius-full);
+  background: var(--mui-color-outline);
+}
+
+.mx-sheet__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--mui-space-3);
+}
+
+.mx-sheet__title {
+  font: var(--mui-text-h2);
+  color: var(--mui-color-on-surface);
+  min-width: 0;
+}
+
+.mx-sheet__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mui-space-3);
+  padding: var(--mui-space-1) 0 var(--mui-space-2);
+  overflow: auto;
+  font: var(--mui-text-body-sm);
+  color: var(--mui-color-text-secondary);
+  min-width: 0;
+}
+
+.mx-sheet__actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--mui-space-2);
+}
+

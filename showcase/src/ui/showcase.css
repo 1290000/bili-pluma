@@ -1,0 +1,237 @@
+/* showcase.css — ShowBlock 蓝图 / 画布 / 状态行 / 参数表 / TokenChip / 演示辅助类
+ * （图标基类与 Feedback 原语已迁入 src/ui-kit/icon.css / feedback.css，ADR 0056） */
+
+/* ── ShowBlock ── */
+.show-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mui-space-3);
+  padding: var(--mui-layout-block-pad);
+  border-radius: var(--mui-radius-l);
+  background: var(--mui-color-surface);
+  box-shadow: var(--mui-elevation-0);
+  min-width: 0;
+  transition:
+    background-color var(--mui-dur-fast) var(--mui-ease-out),
+    color var(--mui-dur-fast) var(--mui-ease-out);
+}
+
+.show-block__head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mui-space-1);
+  min-width: 0;
+}
+
+.show-block__eyebrow {
+  font: var(--mui-text-caption-sm);
+  font-weight: var(--mui-weight-semibold);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--mui-color-text-summary);
+}
+
+.show-block__title {
+  font: var(--mui-text-h2);
+  color: var(--mui-color-on-surface);
+}
+
+.show-block__desc {
+  font: var(--mui-text-body-sm);
+  color: var(--mui-color-text-summary);
+  max-width: 760px;
+}
+
+.show-block__preview {
+  padding: var(--mui-layout-canvas-pad);
+  border-radius: var(--mui-radius-m);
+  background: var(--mui-color-page);
+  box-shadow: inset 0 0 0 1px var(--mui-color-border-subtle);
+  min-width: 0;
+  transition:
+    background-color var(--mui-dur-fast) var(--mui-ease-out),
+    box-shadow var(--mui-dur-fast) var(--mui-ease-out);
+}
+
+/* 状态行：左侧 11/600 uppercase 标签 + 内容 flex wrap gap 12 */
+.show-block__states {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--mui-space-3);
+  min-width: 0;
+}
+
+.show-block__label {
+  flex: 0 0 auto;
+  padding-top: 2px;
+  font: var(--mui-text-caption-sm);
+  font-weight: var(--mui-weight-semibold);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--mui-color-text-summary);
+}
+
+.show-block__states-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--mui-space-3);
+  min-width: 0;
+}
+
+/* 元信息折叠：一行摘要按钮（aria-expanded）+ 展开区（hidden 保留 DOM，旧 QA 的 querySelector 计数继续成立） */
+.show-block__meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mui-space-2);
+  min-width: 0;
+}
+
+.show-block__meta-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--mui-space-2);
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 2px;
+  border-radius: var(--mui-radius-s);
+  font: var(--mui-text-caption);
+  color: var(--mui-color-text-summary);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--mui-dur-fast) var(--mui-ease-out),
+    color var(--mui-dur-fast) var(--mui-ease-out);
+}
+
+.show-block__meta-toggle:hover {
+  background: var(--mui-color-surface-elevated);
+  color: var(--mui-color-text-secondary);
+}
+
+.show-block__meta-chevron {
+  transition: transform var(--mui-dur-fast) var(--mui-ease-out);
+}
+
+.show-block__meta-toggle[aria-expanded='true'] .show-block__meta-chevron {
+  transform: rotate(180deg);
+}
+
+.show-block__meta-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mui-space-3);
+  padding: var(--mui-space-3);
+  border-radius: var(--mui-radius-m);
+  background: var(--mui-color-page);
+  box-shadow: inset 0 0 0 1px var(--mui-color-border-subtle);
+  min-width: 0;
+}
+
+.show-block__meta-body[hidden] {
+  display: none;
+}
+
+.show-block__params {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--mui-space-2) var(--mui-space-6);
+  min-width: 0;
+}
+
+.show-block__param {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.show-block__param dt {
+  font: var(--mui-text-caption);
+  color: var(--mui-color-text-summary);
+}
+
+.show-block__param dd {
+  font: var(--mui-text-caption);
+  color: var(--mui-color-on-surface);
+  overflow-wrap: anywhere;
+}
+
+.show-block__param-note {
+  color: var(--mui-color-text-summary);
+}
+
+.show-block__tokens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.show-block__source,
+.show-block__note {
+  font: var(--mui-text-caption);
+  color: var(--mui-color-text-summary);
+}
+
+/* ── TokenChip ── */
+.mx-token-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 var(--mui-space-2);
+  border-radius: var(--mui-radius-xs);
+  background: var(--mui-color-surface-elevated);
+  color: var(--mui-color-text-secondary);
+  font: var(--mui-text-caption-mono);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--mui-dur-fast) var(--mui-ease-out),
+    color var(--mui-dur-fast) var(--mui-ease-out);
+}
+
+.mx-token-chip:hover {
+  background: var(--mui-color-primary-soft);
+  color: var(--mui-color-primary-text);
+}
+
+.mx-token-chip--static,
+.mx-token-chip--static:hover {
+  background: var(--mui-color-surface-elevated);
+  color: var(--mui-color-text-secondary);
+  cursor: default;
+}
+
+/* ── 演示辅助类 ── */
+.mx-demo-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--mui-space-3);
+  align-items: center;
+}
+
+.mx-demo-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mui-space-3);
+  min-width: 0;
+}
+
+.mx-demo-grid {
+  display: grid;
+  gap: var(--mui-space-4);
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+}
+
+.mx-demo-card {
+  background: var(--mui-color-surface);
+  border-radius: var(--mui-radius-m);
+  padding: var(--mui-space-4);
+  min-width: 0;
+}
+
+.mx-demo-label {
+  font: var(--mui-text-caption);
+  color: var(--mui-color-text-summary);
+}

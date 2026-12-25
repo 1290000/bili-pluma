@@ -1,0 +1,180 @@
+/* ── Floating UI：FloatingToolbar / FloatingPanel ── */
+.mx-floatbar {
+  position: relative;
+  z-index: var(--mui-z-float);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--mui-space-1);
+  padding: var(--mui-space-2) var(--mui-space-3);
+  border-radius: var(--mui-radius-full);
+  background: var(--mui-mat-glass-bg);
+  color: var(--mui-mat-glass-fg);
+  backdrop-filter: var(--mui-mat-glass-filter-toolbar);
+  box-shadow: var(--mui-mat-glass-edge), var(--mui-mat-glass-shadow);
+}
+
+.mx-float {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: var(--mui-z-floating);
+  max-width: 100%;
+}
+
+.mx-float[data-dragging='true'] {
+  transition: none;
+  will-change: transform;
+}
+
+.mx-float[data-snapping='true'] {
+  transition: transform var(--mui-dur-base) var(--mui-ease-spring);
+  will-change: transform;
+}
+
+.mx-float__inner {
+  display: flex;
+  flex-direction: column;
+  max-height: 100%;
+  border-radius: var(--mui-radius-l);
+  background: var(--mui-color-surface);
+  color: var(--mui-color-on-surface);
+  box-shadow:
+    var(--mui-elevation-3),
+    0 0 0 1px var(--mui-color-border-subtle);
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    opacity var(--mui-dur-base) var(--mui-ease-out),
+    transform var(--mui-dur-base) var(--mui-ease-out);
+}
+
+.mx-float__inner[data-state='open'] {
+  transition-duration: var(--mui-dur-slow);
+  transition-timing-function: var(--mui-ease-spring);
+}
+
+@starting-style {
+  .mx-float__inner[data-state='open'] {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+.mx-float__inner[data-state='closing'] {
+  opacity: 0;
+  transform: scale(0.97);
+}
+
+/* Motion 区 .mo-float 仍引用（一次性演示，PRD §4-15 允许保留） */
+@keyframes mx-float-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* 玻璃材质（仅 surface=glass）：展开面板 blur 24，胶囊 tint 无 blur */
+.mx-float[data-surface='glass'] .mx-float__inner {
+  background: var(--mui-mat-glass-bg);
+  color: var(--mui-mat-glass-fg);
+  backdrop-filter: var(--mui-mat-glass-filter-surface);
+  box-shadow: var(--mui-mat-glass-edge), var(--mui-mat-glass-shadow);
+}
+
+.mx-float[data-surface='glass'] .mx-float__pill {
+  background: var(--mui-mat-tint-bg);
+  color: var(--mui-mat-tint-fg);
+  box-shadow: var(--mui-mat-tint-edge), var(--mui-elevation-3);
+}
+
+.mx-float[data-surface='glass'] .mx-float__title {
+  color: var(--mui-mat-glass-fg);
+}
+
+.mx-float__header {
+  display: flex;
+  align-items: center;
+  gap: var(--mui-space-2);
+  flex: 0 0 auto;
+  height: 44px;
+  padding: 0 var(--mui-space-2) 0 var(--mui-space-4);
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.mx-float[data-dragging='true'] .mx-float__header {
+  cursor: grabbing;
+}
+
+.mx-float__icon {
+  flex: 0 0 auto;
+  color: var(--mui-color-primary-text);
+}
+
+.mx-float__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--mui-text-body-sm-medium);
+  font-weight: var(--mui-weight-semibold);
+  color: var(--mui-color-on-surface);
+}
+
+.mx-float__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--mui-space-1) var(--mui-space-4) var(--mui-space-4);
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.mx-float__pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--mui-space-2);
+  height: var(--mui-touch-min);
+  padding: 0 var(--mui-space-3);
+  border-radius: var(--mui-radius-full);
+  background: var(--mui-color-surface);
+  color: var(--mui-color-on-surface);
+  box-shadow:
+    var(--mui-elevation-3),
+    0 0 0 1px var(--mui-color-border-subtle);
+  font: var(--mui-text-body-sm-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    opacity var(--mui-dur-fast) var(--mui-ease-out),
+    transform var(--mui-dur-fast) var(--mui-ease-out),
+    background-color var(--mui-dur-fast) var(--mui-ease-out);
+}
+
+@starting-style {
+  .mx-float__pill {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+.mx-float__pill:hover {
+  background: var(--mui-color-surface-elevated);
+}
+
+.mx-float[data-surface='glass'] .mx-float__pill:hover {
+  background: var(--mui-mat-tint-bg);
+}
+
+.mx-float__pill:active {
+  transform: scale(var(--mui-press-scale));
+}
+

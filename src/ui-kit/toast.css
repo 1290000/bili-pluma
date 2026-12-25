@@ -1,0 +1,109 @@
+/* ── Toast / Snackbar ── */
+.mx-toast-region {
+  position: fixed;
+  left: 50%;
+  bottom: var(--mui-space-6);
+  transform: translateX(-50%);
+  z-index: var(--mui-z-toast);
+  display: flex;
+  flex-direction: column-reverse;
+  gap: var(--mui-space-2);
+  width: max-content;
+  max-width: min(var(--mui-size-toast-max), calc(100vw - 32px));
+  pointer-events: none;
+}
+
+.mx-toast {
+  display: flex;
+  align-items: center;
+  gap: var(--mui-space-3);
+  min-height: 48px;
+  padding: 10px var(--mui-space-3) 10px var(--mui-space-4);
+  border-radius: var(--mui-radius-m);
+  background: var(--mui-color-surface);
+  color: var(--mui-color-on-surface);
+  box-shadow:
+    var(--mui-elevation-3),
+    0 0 0 1px var(--mui-color-border-subtle);
+  font: var(--mui-text-body-sm);
+  pointer-events: auto;
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity var(--mui-dur-base) var(--mui-ease-out),
+    transform var(--mui-dur-base) var(--mui-ease-out);
+}
+
+@starting-style {
+  .mx-toast {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+.mx-toast[data-leaving='true'] {
+  opacity: 0;
+  transform: translateY(8px);
+  transition-duration: var(--mui-dur-fast);
+}
+
+.mx-toast__icon {
+  flex: 0 0 auto;
+}
+
+.mx-toast[data-kind='info'] .mx-toast__icon {
+  color: var(--mui-color-primary-text);
+}
+
+.mx-toast[data-kind='success'] .mx-toast__icon {
+  color: var(--mui-color-success);
+}
+
+.mx-toast[data-kind='warning'] .mx-toast__icon {
+  color: var(--mui-color-warning);
+}
+
+.mx-toast[data-kind='error'] .mx-toast__icon {
+  color: var(--mui-color-error-text);
+}
+
+.mx-toast__msg {
+  flex: 1 1 auto;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.mx-toast__action {
+  flex: 0 0 auto;
+  padding: var(--mui-space-1) var(--mui-space-2);
+  border-radius: var(--mui-radius-s);
+  color: var(--mui-color-primary-text);
+  font: var(--mui-text-body-sm-medium);
+  cursor: pointer;
+  transition: background-color var(--mui-dur-fast) var(--mui-ease-out);
+}
+
+.mx-toast__action:hover {
+  background: var(--mui-color-overlay-hover);
+}
+
+.mx-toast__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--mui-radius-full);
+  color: var(--mui-color-text-summary);
+  cursor: pointer;
+  transition:
+    background-color var(--mui-dur-fast) var(--mui-ease-out),
+    color var(--mui-dur-fast) var(--mui-ease-out);
+}
+
+.mx-toast__close:hover {
+  background: var(--mui-color-overlay-hover);
+  color: var(--mui-color-on-surface);
+}
+

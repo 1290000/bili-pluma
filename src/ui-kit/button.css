@@ -1,0 +1,253 @@
+/* controls.css — Button / IconButton / Fab / SegmentedControl（T01）
+ * T02 追加：TextField / SearchBar / Switch / Checkbox / Radio / Slider
+ * 约定：全部 var(--mui-*)，状态叠加统一 ::after overlay 模式。 */
+
+/* ── Button ── */
+.mx-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--mui-space-2);
+  height: var(--mui-size-button-md);
+  padding: 0 var(--mui-space-4);
+  border-radius: var(--mui-radius-m);
+  background: transparent;
+  color: var(--mui-color-on-surface);
+  font: var(--mui-text-button);
+  white-space: nowrap;
+  cursor: pointer;
+  overflow: hidden;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    transform var(--mui-dur-fast) var(--mui-ease-out),
+    background-color var(--mui-dur-fast) var(--mui-ease-out),
+    color var(--mui-dur-fast) var(--mui-ease-out);
+}
+
+.mx-btn::after,
+.mx-iconbtn::after,
+.mx-fab::after,
+.mx-seg__item::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: transparent;
+  pointer-events: none;
+  transition: background-color var(--mui-dur-fast) var(--mui-ease-out);
+}
+
+.mx-btn:hover::after,
+.mx-iconbtn:hover::after,
+.mx-fab:hover::after {
+  background: var(--mui-color-overlay-hover);
+}
+
+.mx-btn:active::after,
+.mx-iconbtn:active::after,
+.mx-fab:active::after {
+  background: var(--mui-color-overlay-press);
+}
+
+.mx-btn:focus-visible::after,
+.mx-iconbtn:focus-visible::after,
+.mx-fab:focus-visible::after {
+  background: var(--mui-color-overlay-focus);
+}
+
+.mx-btn:active:not(:disabled) {
+  transform: scale(var(--mui-press-scale));
+}
+
+.mx-btn--sm {
+  height: var(--mui-size-button-sm);
+  padding: 0 var(--mui-space-3);
+  border-radius: var(--mui-radius-s);
+  font: var(--mui-text-body-sm-medium);
+}
+
+.mx-btn--md {
+  height: var(--mui-size-button-md);
+}
+
+.mx-btn--lg {
+  height: var(--mui-size-button-lg);
+  padding: 0 var(--mui-space-5);
+}
+
+.mx-btn--pill {
+  border-radius: var(--mui-radius-full);
+}
+
+.mx-btn--full {
+  width: 100%;
+}
+
+.mx-btn--icon-only {
+  padding: 0;
+  width: var(--mui-size-button-md);
+}
+
+.mx-btn--icon-only.mx-btn--sm {
+  width: var(--mui-size-button-sm);
+}
+
+.mx-btn--icon-only.mx-btn--lg {
+  width: var(--mui-size-button-lg);
+}
+
+.mx-btn--filled {
+  background: var(--mui-color-primary);
+  color: var(--mui-color-on-primary);
+}
+
+.mx-btn--tonal {
+  background: var(--mui-color-secondary-variant);
+  color: var(--mui-color-on-secondary-variant);
+}
+
+.mx-btn--outlined {
+  border: 1px solid var(--mui-color-outline);
+  color: var(--mui-color-on-surface);
+}
+
+.mx-btn--text {
+  padding-left: var(--mui-space-3);
+  padding-right: var(--mui-space-3);
+  color: var(--mui-color-primary-text);
+}
+
+.mx-btn--danger {
+  background: var(--mui-color-error);
+  color: var(--mui-color-on-error);
+}
+
+.mx-btn:disabled {
+  cursor: not-allowed;
+}
+
+.mx-btn--filled:disabled {
+  background: var(--mui-color-primary-disabled);
+  color: var(--mui-color-on-primary-disabled);
+}
+
+.mx-btn--tonal:disabled,
+.mx-btn--outlined:disabled,
+.mx-btn--text:disabled {
+  color: var(--mui-color-text-disabled);
+  opacity: 0.6;
+}
+
+.mx-btn--danger:disabled {
+  background: color-mix(in srgb, var(--mui-color-error) 45%, var(--mui-color-surface));
+  color: var(--mui-color-on-error);
+  opacity: 0.6;
+}
+
+.mx-btn__icon {
+  flex: 0 0 auto;
+}
+
+.mx-btn__label {
+  display: inline-block;
+}
+
+.mx-btn__spinner {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--mui-radius-full);
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+}
+
+/* 连续旋转加载指示：1s 为循环周期（非过渡时长）；reduced-motion 下不播放 */
+@media (prefers-reduced-motion: no-preference) {
+  .mx-btn__spinner,
+  .mx-spin {
+    animation: mx-spin 1s linear infinite;
+  }
+}
+
+/* ── IconButton ── */
+.mx-iconbtn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: var(--mui-size-icon-button);
+  height: var(--mui-size-icon-button);
+  border-radius: var(--mui-radius-full);
+  background: transparent;
+  color: var(--mui-color-on-surface);
+  cursor: pointer;
+  overflow: hidden;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    transform var(--mui-dur-fast) var(--mui-ease-out),
+    background-color var(--mui-dur-fast) var(--mui-ease-out),
+    color var(--mui-dur-fast) var(--mui-ease-out);
+}
+
+.mx-iconbtn--sm {
+  width: var(--mui-size-icon-button-sm);
+  height: var(--mui-size-icon-button-sm);
+}
+
+.mx-iconbtn--tonal {
+  background: var(--mui-color-secondary-variant);
+  color: var(--mui-color-on-secondary-variant);
+}
+
+.mx-iconbtn--filled {
+  background: var(--mui-color-primary);
+  color: var(--mui-color-on-primary);
+}
+
+.mx-iconbtn--plain[aria-pressed='true'] {
+  background: var(--mui-color-primary-soft);
+  color: var(--mui-color-primary-text);
+}
+
+.mx-iconbtn:active:not(:disabled) {
+  transform: scale(var(--mui-press-scale-sm));
+}
+
+.mx-iconbtn:disabled {
+  color: var(--mui-color-text-disabled);
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* ── Fab ── */
+.mx-fab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--mui-size-fab);
+  height: var(--mui-size-fab);
+  border-radius: var(--mui-radius-full);
+  background: var(--mui-color-primary);
+  color: var(--mui-color-on-primary);
+  box-shadow: var(--mui-elevation-3);
+  cursor: pointer;
+  overflow: hidden;
+  transition:
+    transform var(--mui-dur-fast) var(--mui-ease-out),
+    box-shadow var(--mui-dur-fast) var(--mui-ease-out);
+}
+
+.mx-fab:active:not(:disabled) {
+  transform: scale(var(--mui-press-scale-fab));
+}
+
+.mx-fab:disabled {
+  background: var(--mui-color-primary-disabled);
+  color: var(--mui-color-on-primary-disabled);
+  cursor: not-allowed;
+}
+

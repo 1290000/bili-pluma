@@ -1,0 +1,173 @@
+/**
+ * base.css — reset、排版基础、focus-visible、::selection、滚动条、工具类。
+ * 约定：不写任何具体颜色/时长（一律 var(--mui-*)），只有 reset 段允许裸标签选择器。
+ */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  font: var(--mui-text-body);
+  background: var(--mui-color-page);
+  color: var(--mui-color-on-surface);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  transition:
+    background-color var(--mui-dur-fast) var(--mui-ease-out),
+    color var(--mui-dur-fast) var(--mui-ease-out);
+}
+
+#app {
+  height: 100dvh;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+p,
+figure,
+dl,
+dd,
+ul,
+ol {
+  margin: 0;
+  padding: 0;
+}
+
+ul,
+ol {
+  list-style: none;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+a {
+  color: var(--mui-color-primary-text);
+  text-decoration: none;
+}
+
+img,
+svg {
+  display: block;
+}
+
+hr {
+  border: 0;
+  border-top: var(--mui-divider-width) solid var(--mui-color-divider);
+  margin: 0;
+}
+
+table {
+  border-collapse: collapse;
+}
+
+/* 统一 focus 环：2px primary + 2px offset（outline 自动跟随元素圆角） */
+:where(a, button, input, textarea, select, [tabindex]):focus-visible {
+  outline: 2px solid var(--mui-color-primary);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--mui-color-primary) 28%, transparent);
+}
+
+/* 滚动条（全局 + WebKit） */
+html {
+  scrollbar-width: thin;
+  scrollbar-color: var(--mui-color-outline) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--mui-color-outline);
+  border-radius: var(--mui-radius-full);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--mui-color-text-tertiary);
+}
+
+/* modal 打开时锁住内容区滚动（引用计数由 lib/modal.ts 维护） */
+html[data-modal-open='true'] .mx-content {
+  overflow: hidden;
+}
+
+/* 工具类 */
+.mx-mono {
+  font-family: var(--mui-font-mono);
+}
+
+.mx-muted {
+  color: var(--mui-color-text-summary);
+}
+
+.mx-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.mx-grabbing,
+.mx-grabbing * {
+  cursor: grabbing;
+  user-select: none;
+}
+
+/* 渐进增强：支持 corner-shape 的浏览器上给 r ≥ 12 的表面更接近 HyperOS 的连续曲率（不支持则圆弧回退）。
+ * 只列 r ≥ 12 的表面；<input> 与 r ≤ 8 的 chip 不加；.mx-popover 不直接列（只列玻璃类 popover）。 */
+@supports (corner-shape: squircle) {
+  .show-block,
+  .show-block__preview,
+  .mx-float__inner,
+  .mx-dialog,
+  .mx-menu--context,
+  .pv-card,
+  .pv-cover-wrap,
+  .mx-glasspop,
+  .pv-avatar-pop,
+  .pv-detail__info,
+  .mat-card {
+    corner-shape: squircle;
+  }
+}

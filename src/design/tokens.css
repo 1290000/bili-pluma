@@ -153,6 +153,64 @@
 
   /* 图标：内联 SVG 的描边宽度（不在字库里找箭头） */
   --pluma-icon-stroke: 1.5;
+
+  /* ──────────────────────────────────────────────────────────────
+   * 首页美化 + 悬浮控件几何（2026-12-22，ADR 0052 / 0053；v2 glass-only）
+   *
+   * ⚠️ 这些令牌**必须写在本块与下面深色块的 `:host, :root` 内部** ——
+   *    首页美化用 `scopeTokensCss()` 只重写这两处选择器为
+   *    `html[data-pluma-home-beautify='on']`；写到别的选择器里会漏出作用域
+   *    （关闭美化后仍留在页面根上，违反「零残留」）。
+   *
+   * v2（Preview 对齐）：材质只留 glass（solid / tint 已删）；壁纸改为
+   * Preview 的渐变（值照搬 showcase mock-data.ts，逐字不改）。
+   * v3：壁纸**只保留渐变**（`--pluma-home-wallpaper-texture` 与 body 纹理层已删）。
+   * ────────────────────────────────────────────────────────────── */
+
+  /* 几何（无深浅差）：悬浮面板圆角 16 / 顶栏胶囊 24（与 Preview 同值） */
+  --pluma-radius-float: 16px;
+  --pluma-radius-topbar: 24px;
+
+  /* 首页美化 v2（glass-only，浅色）：页面表面 / 壁纸渐变 / 玻璃卡面 / 角标 */
+  --pluma-home-page-surface: #ffffff;
+  --pluma-home-wallpaper-gradient:
+    radial-gradient(900px 520px at 12% 8%, #dce9ff 0%, transparent 60%),
+    radial-gradient(760px 460px at 88% 12%, #ffe7d6 0%, transparent 62%),
+    radial-gradient(640px 420px at 60% 96%, #dff3e4 0%, transparent 60%),
+    linear-gradient(160deg, #f7f9fc 0%, #eef2f8 100%);
+  --pluma-home-glass-card-bg: rgba(255, 255, 255, 0.82);
+  --pluma-home-card-border: rgba(255, 255, 255, 0.45);
+  --pluma-home-card-edge: inset 0 0 0 1px var(--pluma-home-card-border);
+  --pluma-home-glass-topbar-bg: rgba(255, 255, 255, 0.62);
+  --pluma-home-glass-filter: blur(20px) saturate(180%);
+  /* 轮播宽卡专用（唯一常驻 blur 的卡片；深色同值，不重复） */
+  --pluma-home-glass-filter-surface: blur(20px) saturate(160%);
+  --pluma-home-glass-topbar-shadow: 0 2px 24px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04);
+  /* 时长角标（深色同值，不重复） */
+  --pluma-home-badge-bg: rgba(0, 0, 0, 0.62);
+  --pluma-home-badge-text: #ffffff;
+  --pluma-home-hover-lift: -2px;
+  --pluma-home-hover-shadow: 0 6px 18px rgba(0, 0, 0, 0.1);
+  --pluma-home-duration: 150ms;
+
+  /* ── 首页美化 v3.1 令牌桥（ADR 0056 §3.3）：值对齐 MIUIX（--mui-* 只进 shadow，这里只存数值） ── */
+  /* 卡片标题 = --mui-color-on-surface */
+  --pluma-home-card-title: #000000;
+  /* 卡片元数据 / UP 主 / 播放数 = --mui-mat-tint-fg-muted */
+  --pluma-home-card-meta: rgba(0, 0, 0, 0.72);
+  /* 填充类强调（= --mui-color-primary；白字 3.63:1 仅大文本，11px 小字用下面的 fill-text） */
+  --pluma-home-accent-fill: #3482ff;
+  /* 同一颜色的 RGB 三元组（供 `rgba(var(--x), .5)` 类外部组件使用，如评论区禁用态按钮） */
+  --pluma-home-accent-fill-rgb: 52, 130, 255;
+  /* 小字白底徽章底（= --mui-color-primary-text；白字 5.74:1 AA） */
+  --pluma-home-accent-fill-text: #1d5fd6;
+  /* hover / 选中底（= --mui-color-primary-soft） */
+  --pluma-home-accent-soft: #eaf2ff;
+  /* 选中项文字（= --mui-color-primary-soft-text） */
+  --pluma-home-accent-soft-text: #3482ff;
+  /* 封面左上角分类徽标（直播 / 番剧 / 国创…）：白底 + 深色文字；徽标内 SVG 图标保留自身配色 */
+  --pluma-home-badge-surface: #ffffff;
+  --pluma-home-badge-surface-fg: #0b0d11;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -177,6 +235,31 @@
     --pluma-ok: #3dd68c;
     --pluma-ok-dot: #3dd68c;
     --pluma-accent-soft: #1e2a44;
+
+    /* ── 首页美化 v2（深色，glass-only）：壁纸渐变 / 玻璃卡面 / 顶栏玻璃 ── */
+    --pluma-home-page-surface: #18191c;
+    --pluma-home-wallpaper-gradient:
+      radial-gradient(900px 520px at 12% 8%, #17263f 0%, transparent 62%),
+      radial-gradient(760px 460px at 88% 12%, #3a2418 0%, transparent 62%),
+      radial-gradient(640px 420px at 60% 96%, #142d24 0%, transparent 60%),
+      linear-gradient(160deg, #0b0d11 0%, #05070a 100%);
+    --pluma-home-glass-card-bg: rgba(36, 36, 36, 0.8);
+    --pluma-home-card-border: rgba(255, 255, 255, 0.1);
+    --pluma-home-glass-topbar-bg: rgba(36, 36, 36, 0.66);
+    --pluma-home-glass-filter: blur(20px) saturate(160%);
+    --pluma-home-glass-topbar-shadow: 0 4px 24px rgba(0, 0, 0, 0.45);
+    --pluma-home-hover-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+    /* v3.1 令牌桥（深色，= 深色 --mui-*；见 ADR 0056 §3.3） */
+    --pluma-home-card-title: #f2f2f2;
+    --pluma-home-card-meta: rgba(255, 255, 255, 0.92);
+    --pluma-home-accent-fill: #277af7;
+    --pluma-home-accent-fill-rgb: 39, 122, 247;
+    --pluma-home-accent-fill-text: #6ab0ff;
+    --pluma-home-accent-soft: #2b3b54;
+    --pluma-home-accent-soft-text: #4788ff;
+    /* 分类徽标固定白底（深浅同值：#fff 底 + #0b0d11 字 = 18:1），深色不重复定义 */
+    /* --pluma-home-card-edge / --pluma-home-glass-filter-surface / --pluma-home-badge-bg /
+       --pluma-home-badge-text / --pluma-home-hover-lift / --pluma-home-duration 深色同值，不重复 */
   }
 }
 
