@@ -66,6 +66,18 @@ export default tseslint.config(
        * ⚠️ 别"顺手"把它加回 lint：这条豁免是**明确决策**，不是遗漏。
        */
       'src/content/main-world.js',
+      /**
+       * BewlyCat 照搬源码（`.tmp/bewlycat-upstream/` 的逐字副本）。
+       *
+       * 为保持"与上游逐行 diff"的能力，这些文件不改算法行、只加来源注释；
+       * 上游 tsconfig 未开启 `noUncheckedIndexedAccess`，本仓库开启了，
+       * 所以 vendoring 时用 `@ts-nocheck` 关闭索引检查（文件头已写明理由）。
+       * ESLint 的 `ban-ts-comment` 对此会报错，而给 59 处索引逐条加断言会
+       * 破坏逐字照搬 —— 因此整目录不进 lint，与 main-world.js 同一类豁免。
+       * 外层新增的 `constants.ts` / `options.ts` / `controller.ts` / `host.ts`
+       * 仍照常受 lint 管。
+       */
+      'src/content/ambilight/upstream/',
     ],
   },
 
@@ -181,9 +193,51 @@ export default tseslint.config(
     },
   },
 
+  /**
+   * ── ★ 共享 UI kit（src/ui-kit）是叶子层（ADR 0056）──
+   *
+   * kit 只 import `preact` 与自身文件（`./lib/*` 等相对路径）：
+   * 不得 import 业务层（`@core` / `@shared` / `@platform` / `@/src/*` / `@design`），
+   * 也不得碰 `wxt` 与浏览器扩展全局（chrome / browser）。
+   * 反方向（业务层反向 import `@ui-kit`）由 `scripts/check-design-imports.mjs` 守。
+   */
+  {
+    files: ['src/ui-kit/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            { name: 'wxt', message: 'ui-kit 是叶子层：不得依赖 WXT / 扩展 API' },
+            { name: 'wxt/browser', message: 'ui-kit 是叶子层：不得依赖 WXT / 扩展 API' },
+          ],
+          patterns: [
+            {
+              group: ['@core/*', '@core', '@shared/*', '@shared', '@platform/*', '@platform'],
+              message: 'ui-kit 是叶子层：不得 import 业务层（@core / @shared / @platform）',
+            },
+            {
+              group: ['@/src/*', '@design/*', '@design', '@content/*'],
+              message: 'ui-kit 是叶子层：不得 import 业务层 / 设计令牌',
+            },
+            {
+              group: ['../core/*', '../shared/*', '../platform/*', '../content/*', '../design/*'],
+              message: 'ui-kit 是叶子层：相对路径也不许反向依赖业务层',
+            },
+          ],
+        },
+      ],
+      'no-restricted-globals': [
+        'error',
+        { name: 'chrome', message: 'ui-kit 是叶子层：禁止直接使用 chrome 全局' },
+        { name: 'browser', message: 'ui-kit 是叶子层：禁止直接使用 browser 全局' },
+      ],
+    },
+  },
+
   // ── 测试文件宽松一点 ──
   {
-    files: ['tests/**/*.ts'],
+    files: ['tests/**/*.{ts,tsx}'],
     rules: {
       '@typescript-eslint/no-explicit-any': 'off',
       'no-console': 'off',

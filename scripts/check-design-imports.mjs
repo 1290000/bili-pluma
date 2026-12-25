@@ -16,9 +16,13 @@
  * ## 检查什么
  *
  * 扫描 `shared` / `core` / `platform` 下的 .ts/.tsx：
- *   - 静态 import / export from '@design/…'
- *   - 动态 import('@design/…')
- *   - 相对路径的 '../design/…'（绕过别名）
+ *   - 静态 import / export from '@design/…' / '@ui-kit/…'
+ *   - 动态 import('@design/…') / import('@ui-kit/…')
+ *   - 相对路径的 '../design/…' / '../ui-kit/…'（绕过别名）
+ *
+ * ⚠️ `@ui-kit` 是共享 UI kit（Preact 叶子层，ADR 0056）：业务层（shared / core / platform）
+ *    同样不得反向依赖它 —— 和 `@design` 同一条规则、两套写法。
+ *    （快速跳过条件必须同时认 `design` 与 `ui-kit`，否则新规则永远不跑 = 假绿。）
  *
  * ## 用法
  *
@@ -53,7 +57,7 @@ const SOURCE_EXT = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs']);
  * 2026-10-26 实装时第一版漏了它，反例验证当场抓到（注入后脚本仍报通过）。
  * 这是整个脚本最容易再犯的错——加规则时先问"这种写法有没有 from"。
  */
-const RULES = [
+const DESIGN_RULES = [
   {
     id: 'side-effect-import',
     // import '@design/x'  /  import "@design/x"
@@ -84,6 +88,39 @@ const RULES = [
     hint: '相对路径绕过别名同样违反规则。改用 @design/ 之外的方式，或确认这行属于 entrypoints/。',
   },
 ];
+
+/**
+ * `@ui-kit/*` 的同款四类规则（ADR 0056：kit 是叶子层，业务层不得反向依赖）。
+ * 与 `@design` 规则逐条同构 —— 新增写法时两边一起加。
+ */
+const UI_KIT_RULES = [
+  {
+    id: 'ui-kit-side-effect-import',
+    re: /(?:^|[\s;}])import\s*['"](@ui-kit\/[^'"]+)['"]/g,
+    label: "副作用 import '@ui-kit/…'（无 from）",
+    hint: '共享 UI kit 是叶子层（Preact/DOM），业务层不得反向依赖；需要 UI 请留在 content / entrypoints。',
+  },
+  {
+    id: 'ui-kit-static-import',
+    re: /(?:^|[\s;}])(?:import|export)\s[^;']*?from\s*['"](@ui-kit\/[^'"]+)['"]/g,
+    label: "静态 import/export from '@ui-kit/…'",
+    hint: '共享 UI kit 是叶子层（Preact/DOM），业务层不得反向依赖；需要 UI 请留在 content / entrypoints。',
+  },
+  {
+    id: 'ui-kit-dynamic-import',
+    re: /import\s*\(\s*['"](@ui-kit\/[^'"]+)['"]\s*\)/g,
+    label: "动态 import('@ui-kit/…')",
+    hint: '同上。动态 import 也绕不过分层规则。',
+  },
+  {
+    id: 'ui-kit-relative-path',
+    re: /['"](\.{1,2}\/(?:[^'"]*\/)?ui-kit\/[^'"]+)['"]/g,
+    label: '相对路径引用 ui-kit/',
+    hint: '相对路径绕过别名同样违反规则。共享 UI kit 只许 Showcase 与 content / entrypoints 引用。',
+  },
+];
+
+const RULES = [...DESIGN_RULES, ...UI_KIT_RULES];
 
 /**
  * 递归收集文件（不跟随 node_modules，跳过隐藏目录）。
@@ -124,7 +161,8 @@ async function main() {
   const violations = [];
   for (const file of files) {
     const raw = await readFile(file, 'utf8');
-    if (!raw.includes('design')) continue; // 快速跳过，绝大多数文件不含这个词
+    // 快速跳过，绝大多数文件不含这两个词（⚠️ 必须同时认 ui-kit，否则新规则永远不跑）
+    if (!raw.includes('design') && !raw.includes('ui-kit')) continue;
 
     const rawLines = raw.split('\n');
     for (const rule of RULES) {
@@ -154,7 +192,7 @@ async function main() {
   });
 
   console.log(`[design] 扫描 ${files.length} 个文件（${FORBIDDEN_DIRS.join(', ')}）`);
-  console.log(`[design] 规则：只允许 ${ALLOWED_DIR_NOTE} 引用 @design/*`);
+  console.log(`[design] 规则：只允许 ${ALLOWED_DIR_NOTE} 引用 @design/* 与 @ui-kit/*`);
 
   if (unique.length === 0) {
     console.log('[design] ✅ 无越层引用');

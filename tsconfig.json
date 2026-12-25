@@ -12,7 +12,8 @@
       "@shared/*": ["./src/shared/*"],
       "@core/*": ["./src/core/*"],
       "@platform/*": ["./src/platform/*"],
-      "@design/*": ["./src/design/*"]
+      "@design/*": ["./src/design/*"],
+      "@ui-kit/*": ["./src/ui-kit/*"]
     }
   },
   "include": [

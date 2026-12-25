@@ -22,9 +22,10 @@
  *
  * ## 判据
  *
- * 1. 从 `src/design/tokens.css` 解析出所有 `--xxx:` 定义（全局可用）
- * 2. 扫描 `src/**`、`entrypoints/**` 下每个 `.css` 里的 `var(--xxx)`
- * 3. 引用了**既不在 tokens.css、也不在本文件内定义**的变量 → 报错
+ * 1. 从 `TOKENS_FILES`（`src/design/tokens.css` + `src/ui-kit/tokens.css`，ADR 0056 方案 A）
+ *    解析出所有 `--xxx:` 定义（全局可用，两源取并集）
+ * 2. 扫描 `src/**`、`entrypoints/**` 下每个 `.css` 里的 `var(--xxx)`（**含 `src/ui-kit/*.css`**）
+ * 3. 引用了**既不在 TOKENS_FILES、也不在本文件内定义**的变量 → 报错
  *
  * ## 三个必须处理的细节（都是会让这项检查变成"假检查"的地方）
  *
@@ -49,8 +50,8 @@ import { join, relative, sep } from 'node:path';
 
 const ROOT = process.cwd();
 
-/** 令牌定义的唯一真相源 */
-const TOKENS_FILE = 'src/design/tokens.css';
+/** 令牌定义的唯一真相源（多个：`--pluma-*` 页面级 + `--mui-*` 共享 UI kit；ADR 0056 方案 A） */
+const TOKENS_FILES = ['src/design/tokens.css', 'src/ui-kit/tokens.css'];
 
 /** 要扫描引用的目录（相对仓库根） */
 const SCAN_DIRS = ['src', 'entrypoints'];
@@ -149,6 +150,51 @@ const VAR_REF_RE = /var\(\s*(--[A-Za-z0-9_-]+)/g;
 const DEF_RE = /(^|[\s;{])(--[A-Za-z0-9_-]+)\s*:/g;
 
 /**
+ * 组件**运行时写入**的内联变量：
+ * - `style={{ '--mx-seg-count': items.length }}`（对象字面量 key）
+ * - `el.style.setProperty('--x', value)`
+ *
+ * 例：`src/ui-kit/segmented.css` 的 `var(--mx-seg-count, 1)` —— 变量不在任何 `.css` 里定义，
+ * 而是 TSX 渲染时写进元素的 inline style（CSS 里的 fallback 就是无 JS 时的默认值）。
+ * 不认这类写法的话，`src/ui-kit/*.css` 进扫描范围后会误报 4 处「未定义」。
+ * ⚠️ 只认**带引号**的变量名（TS 里真实写入的形态）；CSS 里写错名字（如 `--mx-seg-coun`）
+ * 不会出现在 TS 里 → 仍然会被抓。
+ */
+const RUNTIME_VAR_KEY_RE = /['"](--[A-Za-z0-9_-]+)['"]\s*:/g;
+const RUNTIME_VAR_SET_RE = /setProperty\(\s*['"](--[A-Za-z0-9_-]+)['"]/g;
+
+/** 递归收集 .ts/.tsx（找运行时变量写入点） */
+async function collectSource(dir, acc = []) {
+  let entries;
+  try {
+    entries = await readdir(dir, { withFileTypes: true });
+  } catch {
+    return acc;
+  }
+  for (const ent of entries) {
+    if (ent.name.startsWith('.') || ent.name === 'node_modules') continue;
+    const full = join(dir, ent.name);
+    if (ent.isDirectory()) {
+      await collectSource(full, acc);
+    } else if (/\.(ts|tsx)$/i.test(ent.name)) {
+      acc.push(full);
+    }
+  }
+  return acc;
+}
+
+async function collectRuntimeVars() {
+  const set = new Set();
+  const files = (await Promise.all(SCAN_DIRS.map((d) => collectSource(join(ROOT, d))))).flat();
+  for (const file of files) {
+    const raw = await readFile(file, 'utf8');
+    for (const m of raw.matchAll(RUNTIME_VAR_KEY_RE)) set.add(m[1]);
+    for (const m of raw.matchAll(RUNTIME_VAR_SET_RE)) set.add(m[1]);
+  }
+  return set;
+}
+
+/**
  * 从一段 CSS 里取出所有**定义**的变量名。
  *
  * @param {string} css 已经过注释掩码的 CSS
@@ -161,34 +207,39 @@ function definedVarsIn(css) {
 }
 
 async function main() {
-  // ── 1. 收集全局令牌 ──
-  const tokensPath = join(ROOT, TOKENS_FILE);
-  let tokensRaw;
-  try {
-    tokensRaw = await readFile(tokensPath, 'utf8');
-  } catch {
-    console.error(`[css-tokens] ❌ 找不到 ${TOKENS_FILE} —— 这是令牌的唯一真相源，检查无法进行`);
-    process.exitCode = 2;
-    return;
-  }
-  const globalVars = definedVarsIn(maskCssComments(tokensRaw));
-
-  if (globalVars.size === 0) {
-    console.error(`[css-tokens] ❌ ${TOKENS_FILE} 里一个 --变量 都没解析到，解析规则可能坏了`);
-    process.exitCode = 2;
-    return;
+  // ── 1. 收集全局令牌（两个定义源取并集：`--pluma-*` 与 `--mui-*`） ──
+  /** @type {Set<string>} */
+  const globalVars = new Set();
+  for (const rel of TOKENS_FILES) {
+    const tokensPath = join(ROOT, rel);
+    let tokensRaw;
+    try {
+      tokensRaw = await readFile(tokensPath, 'utf8');
+    } catch {
+      console.error(`[css-tokens] ❌ 找不到 ${rel} —— 这是令牌的唯一真相源，检查无法进行`);
+      process.exitCode = 2;
+      return;
+    }
+    const defined = definedVarsIn(maskCssComments(tokensRaw));
+    if (defined.size === 0) {
+      console.error(`[css-tokens] ❌ ${rel} 里一个 --变量 都没解析到，解析规则可能坏了`);
+      process.exitCode = 2;
+      return;
+    }
+    for (const name of defined) globalVars.add(name);
   }
 
   // ── 2. 扫描所有 CSS ──
   const files = (await Promise.all(SCAN_DIRS.map((d) => collectCss(join(ROOT, d))))).flat();
+  const runtimeVars = await collectRuntimeVars();
 
   const violations = [];
   let refCount = 0;
 
   for (const file of files) {
     const rel = relative(ROOT, file).split(sep).join('/');
-    // ⚠️ tokens.css 自己不需要检查引用（它只定义）
-    if (rel === TOKENS_FILE) continue;
+    // ⚠️ 令牌定义文件自己不需要检查引用（它只定义）
+    if (TOKENS_FILES.includes(rel)) continue;
 
     const raw = await readFile(file, 'utf8');
     const masked = maskCssComments(raw);
@@ -199,7 +250,7 @@ async function main() {
     for (const m of masked.matchAll(VAR_REF_RE)) {
       refCount++;
       const name = m[1];
-      if (globalVars.has(name) || localVars.has(name)) continue;
+      if (globalVars.has(name) || localVars.has(name) || runtimeVars.has(name)) continue;
 
       const idx = m.index ?? 0;
       const { line, column } = lineAndColumn(masked, idx);
@@ -215,7 +266,7 @@ async function main() {
   }
 
   console.log(
-    `[css-tokens] ${TOKENS_FILE} 定义 ${globalVars.size} 个令牌；扫描 ${files.length - 1} 个 CSS、${refCount} 处 var() 引用`,
+    `[css-tokens] ${TOKENS_FILES.join(' + ')} 定义 ${globalVars.size} 个令牌（${TOKENS_FILES.length} 个源）；运行时内联变量 ${runtimeVars.size} 个；扫描 ${files.length - TOKENS_FILES.length} 个 CSS、${refCount} 处 var() 引用`,
   );
 
   if (violations.length === 0) {

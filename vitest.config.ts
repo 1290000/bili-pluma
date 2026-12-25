@@ -9,6 +9,8 @@ export default defineConfig({
       { find: '@shared', replacement: at('./src/shared') },
       { find: '@core', replacement: at('./src/core') },
       { find: '@platform', replacement: at('./src/platform') },
+      // 共享 UI kit（ADR 0056）：Showcase 与扩展共用；放数组前部、不写进下面的 `@/` 正则
+      { find: '@ui-kit', replacement: at('./src/ui-kit') },
       /**
        * `@/...` 是 tsconfig 里的仓库根别名（`@/*` → `./*`），WXT 构建时自带。
        *
@@ -25,8 +27,17 @@ export default defineConfig({
       { find: /^@\/(.*)$/, replacement: at('./$1') },
     ],
   },
+  /**
+   * kit 组件是 Preact JSX（`.tsx`）：vitest 2.1.9 自带嵌套 Vite 5，走 esbuild 转译
+   * （不是根 Vite 8 的 oxc）→ 配 `esbuild.jsx = 'automatic'` + `jsxImportSource = 'preact'`，
+   * 编译成 `preact/jsx-runtime`（否则 `.tsx` 测试会报 `React is not defined`）。
+   */
+  esbuild: {
+    jsx: 'automatic',
+    jsxImportSource: 'preact',
+  },
   test: {
-    include: ['tests/**/*.test.ts'],
+    include: ['tests/**/*.test.ts', 'tests/**/*.test.tsx'],
     environment: 'node',
     globals: false,
     // ── fileParallelism：2026-11-10 由 false 改为 true（原为串行）─────────────

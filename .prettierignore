@@ -17,8 +17,30 @@ poc/
 # （它已从 public/ 移到 src/content/，但豁免规则不变）
 src/content/main-world.js
 
+# BewlyCat 照搬源码：逐字保留上游格式（上游无分号、4 空格风格不同），
+# 重排会让"与上游逐行 diff"失去意义；Git 追踪的只有照搬副本。
+src/content/ambilight/upstream/
+
 # 锁文件由 pnpm 生成，格式化会破坏完整性校验
 pnpm-lock.yaml
 
+
+# 共享 UI kit 的组件 CSS 是从 Showcase 原 CSS 逐字节切片来的（ADR 0056 的
+# 「Showcase 视觉不变」机械证据：拼接 == 原文件）。Prettier 会删掉切片末尾的空行
+# → 破坏逐字节等价，所以这里不格式化（改样式时手工保持 2 空格缩进）。
+src/ui-kit/button.css
+src/ui-kit/segmented.css
+src/ui-kit/field.css
+src/ui-kit/selection.css
+src/ui-kit/dialog.css
+src/ui-kit/toast.css
+src/ui-kit/popover.css
+src/ui-kit/menu.css
+src/ui-kit/select.css
+src/ui-kit/tooltip.css
+src/ui-kit/floating.css
+src/ui-kit/glasspop.css
+src/ui-kit/icon.css
+src/ui-kit/feedback.css
 # 构建产物
 *.zip

@@ -22,6 +22,9 @@
     "check:design": "node scripts/check-design-imports.mjs",
     "check:docs": "node scripts/check-docs.mjs",
     "verify": "node scripts/verify.mjs",
+    "showcase:dev": "vite showcase",
+    "showcase:build": "vite build showcase",
+    "showcase:typecheck": "tsc -p showcase/tsconfig.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
     "postinstall": "wxt prepare"

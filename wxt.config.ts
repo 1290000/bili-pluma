@@ -2,10 +2,17 @@ import preact from '@preact/preset-vite';
 import { defineConfig } from 'wxt';
 
 export default defineConfig({
-  // Preact 只用于 popup / login-window，页内角标与面板仍是原生 DOM
+  // Preact 用于 popup / login-window / 首页美化顶栏与浮层（@ui-kit，ADR 0056）；面板与角标仍是原生 DOM
   vite: () => ({
-    plugins: [preact()],
+    plugins: [
+      preact({ prefreshEnabled: false, devToolsEnabled: false, reactAliasesEnabled: false }),
+    ],
   }),
+
+  // 共享 UI kit（ADR 0056）：`@ui-kit/*` → src/ui-kit/*（同时写进 .wxt/tsconfig.json 的 paths）
+  alias: {
+    '@ui-kit': './src/ui-kit',
+  },
 
   /**
    * ## `build:manifestGenerated` 钩子已删除（2026-11-10，ADR 0033 阶段 4）

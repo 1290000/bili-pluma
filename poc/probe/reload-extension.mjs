@@ -80,7 +80,8 @@ const BROWSERS = [
 const argv = process.argv.slice(2);
 const DRY = argv.includes('--dry-run');
 const NO_BUILD = argv.includes('--no-build');
-const OPEN_URL = 'https://www.bilibili.com/video/BV1jt421t7XH';
+// 重载后默认打开 B 站首页（不再打开固定视频页）
+const OPEN_URL = 'https://www.bilibili.com/';
 
 function log(...a) {
   console.log('[reload]', ...a);
@@ -364,7 +365,8 @@ async function verifyViaBsk() {
     '[{"target":"body","field":"exists","equals":true}]',
     // ⚠️ **绝不经过 shell 转义**：`!` 在 bash 里是历史展开、`"` 会被吃掉，
     // 表达式必须不带引号字符和感叹号。见 `runBsk` 的 `shell: false`。
-    'String(window.__PLUMA_MAIN__ === true)',
+    // 首页没有 main-hook（只注入播放页）→ 改看面板宿主 `#pluma-panel-host`（content-panel 全站注入）
+    'String(window.__PLUMA_MAIN__ === true || document.getElementById("pluma-panel-host") !== null)',
   ]);
   const out = (invoke.stdout ?? '').trim().split('\n').pop() ?? '';
   run(['session', 'stop', sid]);
