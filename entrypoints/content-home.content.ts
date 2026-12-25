@@ -38,11 +38,66 @@ import {
 } from '@/src/content/site-clean/clean-options';
 import { applyHomeClean, installCleanObserver } from '@/src/content/site-clean/home-clean';
 import { syncPgcPayTipFor, type PayTipPageKind } from '@/src/content/site-clean/pgc-pay-tip-css';
-import { CLEAN_OPTIONS_CHANGED_KEY, readRawCleanOptions } from '@platform/storage/ui-prefs-store';
+import { createHomeBeautifyController } from '@/src/content/home-beautify/controller';
+import {
+  applyHomeBeautifyChange,
+  readHomeBeautifyState,
+  type HomeBeautifyState,
+} from '@/src/content/home-beautify/settings';
+import {
+  CLEAN_OPTIONS_CHANGED_KEY,
+  HOME_BEAUTIFY_ENABLED_KEY,
+  HOME_BEAUTIFY_SETTINGS_KEY,
+  readRawCleanOptions,
+} from '@platform/storage/ui-prefs-store';
 import { parsePlayPage } from '@shared/utils/video-page';
+// tokens.css 的**原始文本**，注入首页美化 <style> 用。
+// ⚠️ content 子模块只接收文本参数（不 import @design/*）；scopeTokensCss 在 content 内做。
+import tokensCss from '@/src/design/tokens.css?raw';
+// B-lite（ADR 0056）：shadow 内 `--mui-*` 令牌 + kit CSS 子集（icon / base-lite / button）
+import muiTokensCss from '@/src/ui-kit/tokens.css?raw';
+import kitIconCss from '@/src/ui-kit/icon.css?raw';
+import kitBaseLiteCss from '@/src/ui-kit/base-lite.css?raw';
+import kitButtonCss from '@/src/ui-kit/button.css?raw';
 
-/** 本页要做什么（类型由 `pgc-pay-tip-css.ts` 定义，与注入闸门共用一份） */
-type PageKind = PayTipPageKind;
+const kitCss = [kitIconCss, kitBaseLiteCss, kitButtonCss].join('\n');
+
+/**
+ * 读取当前页面的「相对缩放比」（ADR 0058）：用户可能给 www 站设过独立缩放（如 110%），
+ * 顶栏用 1/zoom 反向补偿，使首页 / 搜索结果页在同一窗口下物理尺寸一致。
+ *
+ * 不依赖 background（避免 SW 缓存导致新消息类型不生效）：用 `devicePixelRatio` 与
+ * `chrome.storage.local` 里记录的基准 dpr 比较；基准取见过的**最小** dpr（通常就是 100% 缩放），
+ * 屏幕宽度变化（换显示器 / 改系统缩放）时重置基准。失败一律回落 1。
+ */
+async function readBeautifyZoom(): Promise<number> {
+  try {
+    const dpr = window.devicePixelRatio || 1;
+    const screenW = window.screen?.width ?? 0;
+    const key = 'pluma:beautify-baseline-dpr';
+    const stored = (await chrome.storage.local.get(key))?.[key] as
+      { dpr?: unknown; screenW?: unknown } | undefined;
+    let base =
+      typeof stored?.dpr === 'number' &&
+      Number.isFinite(stored.dpr) &&
+      stored.dpr > 0 &&
+      stored.screenW === screenW
+        ? stored.dpr
+        : 0;
+    if (base === 0 || dpr < base) {
+      base = dpr;
+      await chrome.storage.local.set({ [key]: { dpr: base, screenW } });
+    }
+    const ratio = dpr / base;
+    return Number.isFinite(ratio) && ratio > 0.5 && ratio < 2 ? ratio : 1;
+  } catch {
+    return 1;
+  }
+}
+
+/** 本页要做什么（类型由 `pgc-pay-tip-css.ts` 定义，与注入闸门共用一份；ADR 0058 增 search，ADR 0060 增 space，ADR 0062 增 dynamic，ADR 0063 增 dynamic-detail，ADR 0064 增 history，ADR 0065 增 live） */
+type PageKind =
+  PayTipPageKind | 'search' | 'space' | 'dynamic' | 'dynamic-detail' | 'history' | 'live';
 
 /**
  * 判断当前页属于哪一类。
@@ -61,7 +116,41 @@ function detectPage(url: string): PageKind {
   } catch {
     return 'other';
   }
+  // 搜索结果页（search.bilibili.com 独立子域，ADR 0058）：只做美化，不做广告 / 首页净化
+  if (u.hostname === 'search.bilibili.com') return 'search';
+  // 个人空间页（space.bilibili.com 独立子域，ADR 0060）：只做美化，不做广告 / 首页净化
+  if (u.hostname === 'space.bilibili.com') return 'space';
+  // 直播播放页（live.bilibili.com 独立子域，ADR 0065）：只认「直播间」路径
+  // （`/<数字房间号>` 与 `/blanc/<数字房间号>`）；直播首页 / 分区页 / 活动页 → 'other' 不动作
+  if (u.hostname === 'live.bilibili.com') {
+    const parts = u.pathname.split('/').filter((part) => part !== '');
+    const isRoom =
+      (parts.length === 1 && /^\d+$/.test(parts[0] ?? '')) ||
+      (parts.length === 2 && parts[0] === 'blanc' && /^\d+$/.test(parts[1] ?? ''));
+    return isRoom ? 'live' : 'other';
+  }
+  // 动态首页 / 动态详情页（t.bilibili.com 独立子域，ADR 0062 / 0063）：只做美化，不做广告 / 首页净化
+  if (u.hostname === 't.bilibili.com') {
+    if (u.pathname === '/' || u.pathname === '/index.html') return 'dynamic';
+    // 动态详情页：`t.bilibili.com/<数字 id>`（ADR 0063）
+    if (/^\/\d+\/?$/.test(u.pathname)) return 'dynamic-detail';
+    return 'other';
+  }
   if (u.hostname !== 'www.bilibili.com' && u.hostname !== 'bilibili.com') return 'other';
+
+  // 动态详情页（www.bilibili.com/opus/<id>，ADR 0063）：只做美化，不做广告 / 首页净化
+  if (u.pathname.startsWith('/opus/')) return 'dynamic-detail';
+
+  // 历史记录页（www.bilibili.com/history，ADR 0064；旧地址 /account/history 会重定向到 /history）：
+  // 只做美化，不跑广告清理 / 首页净化
+  if (
+    u.pathname === '/history' ||
+    u.pathname === '/history/' ||
+    u.pathname === '/account/history' ||
+    u.pathname === '/account/history/'
+  ) {
+    return 'history';
+  }
 
   // 首页：根路径或首页分区页 /v/*
   if (u.pathname === '/' || u.pathname === '/index.html' || u.pathname.startsWith('/v/')) {
@@ -89,7 +178,13 @@ export default defineContentScript({
    *
    * 全站注入由 `detectPage()` 在运行时收窄 —— 见文件头的三条硬约束。
    */
-  matches: ['*://www.bilibili.com/*'],
+  matches: [
+    '*://www.bilibili.com/*',
+    '*://search.bilibili.com/*',
+    '*://space.bilibili.com/*',
+    '*://t.bilibili.com/*',
+    '*://live.bilibili.com/*',
+  ],
 
   /**
    * `document_start`：广告卡片随推荐流异步插入，
@@ -137,6 +232,47 @@ export default defineContentScript({
       return;
     }
 
+    /**
+     * ## 搜索结果页（search.bilibili.com，ADR 0058）/ 个人空间页（space.bilibili.com，ADR 0060）/
+     * 动态首页（t.bilibili.com，ADR 0062）/ 动态详情页（t.bilibili.com/<id> 与 www.bilibili.com/opus/<id>，ADR 0063）/
+     * 历史记录页（www.bilibili.com/history，ADR 0064）/ 直播播放页（live.bilibili.com/<id>，ADR 0065）：**只做美化**
+     *
+     * - 不跑广告清理 / 首页净化（那几套是 www 站内的能力；直播页的水印隐藏由独立的 content-live 负责）；
+     * - 复用同一个 `createHomeBeautifyController`（page: 'search' | 'space' | 'dynamic' | 'dynamic-detail' | 'history' | 'live'）→ 同一份
+     *   存储键 / 同一套令牌与视频卡规格；其它页换 Shadow 顶栏，直播页就地改造直播顶栏；
+     * - 与首页一致：默认关、严格 `=== true`、关闭零残留、storage.onChanged 立即生效。
+     */
+    if (
+      kind === 'search' ||
+      kind === 'space' ||
+      kind === 'dynamic' ||
+      kind === 'dynamic-detail' ||
+      kind === 'history' ||
+      kind === 'live'
+    ) {
+      const controller = createHomeBeautifyController({
+        doc: document,
+        page: kind,
+        tokensCss,
+        muiTokensCss,
+        kitCss,
+        zoom: await readBeautifyZoom(),
+        warn: (message) => console.warn(message),
+      });
+      let state = await readHomeBeautifyState();
+      controller.apply(state);
+      ctx.onInvalidated(() => controller.dispose());
+
+      chrome.storage.onChanged.addListener((changes, area) => {
+        if (area !== 'local') return;
+        if (changes[HOME_BEAUTIFY_ENABLED_KEY] || changes[HOME_BEAUTIFY_SETTINGS_KEY]) {
+          state = applyHomeBeautifyChange(state, changes);
+          controller.apply(state);
+        }
+      });
+      return;
+    }
+
     // 样式与 body 类名先就位（早于卡片渲染）
     ensureAdStyle();
     applyAdClean(prefs.options, document);
@@ -167,14 +303,50 @@ export default defineContentScript({
       ctx.onInvalidated(stop);
     }
 
+    /**
+     * 页面美化（首页 ADR 0052 / 视频详情页 ADR 0059）—— 与净化 / 广告互不引用：
+     * 独立 `<style id="pluma-home-beautify-style">` + 独立根属性；同一份存储键 / 令牌 / 顶栏组件，
+     * 只是页面级 CSS 按作用页切换（`page: 'home' | 'video'`）。
+     * ⚠️ 视频页只做视觉样式：不碰 `#bilibili-player` 内部节点（`.bpx-player-*` / `video`），
+     * 不拦截播放 / 弹幕 / 评论树 / IP 属地 / 环境光任何逻辑。
+     */
+    let beautifyController: ReturnType<typeof createHomeBeautifyController> | null = null;
+    let beautifyState: HomeBeautifyState | null = null;
+    if (kind === 'home' || kind === 'video') {
+      beautifyController = createHomeBeautifyController({
+        doc: document,
+        page: kind === 'video' ? 'video' : 'home',
+        tokensCss,
+        muiTokensCss,
+        kitCss,
+        zoom: await readBeautifyZoom(),
+        warn: (message) => console.warn(message),
+      });
+      beautifyState = await readHomeBeautifyState();
+      beautifyController.apply(beautifyState);
+      ctx.onInvalidated(() => beautifyController?.dispose());
+    }
+
     // 设置页改偏好 → 立即生效（与角标开关同一模式，见 02-ui-spec §4.3）
     chrome.storage.onChanged.addListener((changes, area) => {
-      if (area !== 'local' || !changes[CLEAN_OPTIONS_CHANGED_KEY]) return;
-      prefs = normalizeCleanPreferences(changes[CLEAN_OPTIONS_CHANGED_KEY].newValue);
-      applyAdClean(prefs.options, document);
-      // 从调试态切回正常态时，之前漏掉的元素要补标
-      if (!prefs.options.adDebug) markAdElements(document, window);
-      if (kind === 'home') applyHomeClean(prefs, document);
+      if (area !== 'local') return;
+      if (changes[CLEAN_OPTIONS_CHANGED_KEY]) {
+        prefs = normalizeCleanPreferences(changes[CLEAN_OPTIONS_CHANGED_KEY].newValue);
+        applyAdClean(prefs.options, document);
+        // 从调试态切回正常态时，之前漏掉的元素要补标
+        if (!prefs.options.adDebug) markAdElements(document, window);
+        if (kind === 'home') applyHomeClean(prefs, document);
+      }
+      // 美化两个键：折叠状态后立即重放（开 → 更新 style；关 → revoke 零残留）；首页与视频页共用
+      if (
+        (kind === 'home' || kind === 'video') &&
+        beautifyController &&
+        beautifyState &&
+        (changes[HOME_BEAUTIFY_ENABLED_KEY] || changes[HOME_BEAUTIFY_SETTINGS_KEY])
+      ) {
+        beautifyState = applyHomeBeautifyChange(beautifyState, changes);
+        beautifyController.apply(beautifyState);
+      }
     });
 
     void stopHome;
