@@ -122,7 +122,7 @@ ARIA（`panel.ts`）：`nav.tabs[role="tablist"][aria-label="Pluma 面板分区"
 
 | 文件 | 动作 |
 | --- | --- |
-| `tests/unit/content/panel-pin.test.ts` | **删除**，改写为 `panel-float.test.ts`（closed shadow 复现生产形态：默认 dock / 开合 / ESC / 焦点 / 拖拽 / clamp / resize / 重置 / dispose / setUpdateDot / host stage / 无 hover 开合 / 点外部不收起） |
+| 原贴边条测试 `panel-pin`（已删除） | **删除**，改写为 `tests/unit/content/panel-float.test.ts`（closed shadow 复现生产形态：默认 dock / 开合 / ESC / 焦点 / 拖拽 / clamp / resize / 重置 / dispose / setUpdateDot / host stage / 无 hover 开合 / 点外部不收起） |
 | `tests/unit/content/panel-mount.test.ts` | `.strip` → `.capsule`；补 host stage（fixed / 四边 0 / pointer-events / z-index）、默认 dock、data-open / aria-expanded；保留 z-index、空 tokens 抛错、body=null 兜底、幂等、`.close`、`.skeleton` |
 | `tests/unit/content/panel-diag-wiring.test.ts` | `isPinned()` → `isOpen()`；mouseenter 展开改为点 `.capsule`；Tab 循环遍历 `PANEL_TABS` |
 | `tests/unit/content/panel/about-dismiss-wiring.test.ts` | `.strip` → `.capsule`（helper 改名 `mountWithCapsule`）；has-update / aria-label 断言不变 |

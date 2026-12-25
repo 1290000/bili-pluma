@@ -181,7 +181,8 @@ export function OverviewSection(): JSX.Element {
               栏等）在桌面端一律改写为居中 Dialog / 左侧栏 / 舞台内悬浮面板。
             </p>
             <p class="ov-reuse__text">
-              工程容器：Bili Pluma（仓库文本 {'1290000/bili-pluma'}{/* secrets-ok: GitHub 仓库坐标，公开信息 */}）。Showcase
+              工程容器：Bili Pluma（仓库文本{' '}
+              {'1290000/bili-pluma' /* secrets-ok: 公开 GitHub 仓库坐标 */}）。Showcase
               与扩展源码完全解耦，不进入扩展产物目录，也不改 manifest / wxt
               配置；只作为后续首页美化的设计基准。
             </p>
