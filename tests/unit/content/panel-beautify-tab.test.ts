@@ -195,7 +195,7 @@ describe('★★ 渲染：5 个控件 + 固定顺序 + 当前值/单位（无材
     expect(buttons[0]?.type).toBe('button');
   });
 
-  it('滑块：range 的 min/max/step/value、aria-label 与 output 文本（16px / 100%）', () => {
+  it('滑块：range 的 min/max/step/value、aria-label 与 output 文本（18px / 0%）', () => {
     const { box } = renderTab(true);
     const radiusRow = rowFor(box, '卡片圆角');
     const range = radiusRow.querySelector<HTMLInputElement>('.slider-input');
@@ -203,9 +203,9 @@ describe('★★ 渲染：5 个控件 + 固定顺序 + 当前值/单位（无材
     expect(range?.min).toBe('0');
     expect(range?.max).toBe('24');
     expect(range?.step).toBe('1');
-    expect(range?.value).toBe('16');
+    expect(range?.value).toBe('18');
     expect(range?.getAttribute('aria-label')).toBe('卡片圆角');
-    expect(radiusRow.querySelector('.slider-value')?.textContent).toBe('16px');
+    expect(radiusRow.querySelector('.slider-value')?.textContent).toBe('18px');
     expect(radiusRow.querySelector('.row-hint')?.textContent).toBe(
       '圆角 0–24px · 封面 = 卡片 −4px',
     );
@@ -214,9 +214,9 @@ describe('★★ 渲染：5 个控件 + 固定顺序 + 当前值/单位（无材
     const alphaRange = alphaRow.querySelector<HTMLInputElement>('.slider-input');
     expect(alphaRange?.min).toBe('0');
     expect(alphaRange?.max).toBe('100');
-    expect(alphaRange?.value).toBe('100');
+    expect(alphaRange?.value).toBe('0');
     expect(alphaRange?.getAttribute('aria-label')).toBe('背景透明度');
-    expect(alphaRow.querySelector('.slider-value')?.textContent).toBe('100%');
+    expect(alphaRow.querySelector('.slider-value')?.textContent).toBe('0%');
     expect(alphaRow.querySelector('.row-hint')?.textContent).toBe('100 不透出壁纸，越低壁纸越明显');
   });
 
@@ -465,13 +465,13 @@ describe('★★ ARIA 与 roving tabindex（mountPanelBody）', () => {
 });
 
 describe('★★ mountPanelBody：美化 Tab 的乐观写与回滚', () => {
-  it('桩里没有美化 actions → 默认值兜底（关 + 默认设置），case beautify 不抛', () => {
+  it('桩里没有美化 actions → 默认值兜底（开 + 默认设置），case beautify 不抛', () => {
     const c = mountPanelBody(ACTS);
     c.setModel(model());
     expect(() => c.showTab('beautify')).not.toThrow();
-    expect(inputOf(rowFor(c.root, '美化')).checked).toBe(false);
-    expect(rowFor(c.root, '卡片圆角').querySelector('.slider-value')?.textContent).toBe('16px');
-    expect(rowFor(c.root, '背景透明度').querySelector('.slider-value')?.textContent).toBe('100%');
+    expect(inputOf(rowFor(c.root, '美化')).checked).toBe(true);
+    expect(rowFor(c.root, '卡片圆角').querySelector('.slider-value')?.textContent).toBe('18px');
+    expect(rowFor(c.root, '背景透明度').querySelector('.slider-value')?.textContent).toBe('0%');
     c.dispose();
   });
 
@@ -547,15 +547,15 @@ describe('★★ mountPanelBody：美化 Tab 的乐观写与回滚', () => {
 
     expect(setHomeBeautify).toHaveBeenCalledWith({ cardRadius: 20 });
     const after = rowFor(c.root, '卡片圆角').querySelector<HTMLInputElement>('.slider-input');
-    expect(after?.value, '失败后回滚到 16').toBe('16');
-    expect(rowFor(c.root, '卡片圆角').querySelector('.slider-value')?.textContent).toBe('16px');
+    expect(after?.value, '失败后回滚到 18').toBe('18');
+    expect(rowFor(c.root, '卡片圆角').querySelector('.slider-value')?.textContent).toBe('18px');
     expect(c.root.querySelector('.panel-notice')?.textContent).toBe(
       '美化设置没保存成功 —— 稍后再试一次',
     );
     c.dispose();
   });
 
-  it('恢复默认成功：4 参数回默认（16 / 100 / true / true）、总开关保持 true', async () => {
+  it('恢复默认成功：4 参数回默认（18 / 0 / true / true）、总开关保持 true', async () => {
     const resetHomeBeautify = vi.fn(async () => undefined);
     const c = mountPanelBody({
       ...ACTS,
@@ -579,11 +579,11 @@ describe('★★ mountPanelBody：美化 Tab 的乐观写与回滚', () => {
     expect(resetHomeBeautify).toHaveBeenCalledTimes(1);
     expect(inputOf(rowFor(c.root, '美化')).checked, '恢复默认不改总开关').toBe(true);
     expect(rowFor(c.root, '卡片圆角').querySelector<HTMLInputElement>('.slider-input')?.value).toBe(
-      '16',
+      '18',
     );
     expect(
       rowFor(c.root, '背景透明度').querySelector<HTMLInputElement>('.slider-input')?.value,
-    ).toBe('100');
+    ).toBe('0');
     expect(inputOf(rowFor(c.root, '悬浮效果')).checked).toBe(true);
     expect(inputOf(rowFor(c.root, '动效')).checked).toBe(true);
     c.dispose();
@@ -656,27 +656,29 @@ describe('★★ mountPanelBody：美化 Tab 的乐观写与回滚', () => {
  * 所以与 `entry-panel-update-sync.test.ts` 同做法：读源码、剥注释/字符串后断言
  * 「那行代码真的会被执行」。行为侧另有一条：面板镜像拿到 `'true'`（字符串）仍为关。
  *
- * 反向验证：把入口的 `enabled === true` 改成 truthy（`Boolean(enabled)`）→
- * 「ensureHomeBeautifyRead」那条必红。
+ * 反向验证：把批量读/应用里的严格判断改回 truthy（`Boolean(...)`）→ 相关用例必红。
  */
-describe('★★ 入口缓存：enabled 严格 === true（源码断言）', () => {
+describe('★★ 入口缓存：enabled 默认开，仅显式 false 算关（源码断言）', () => {
   const ENTRY = maskCommentsAndStrings(
     readFileSync(resolve(process.cwd(), 'entrypoints/content-panel.content.ts'), 'utf8'),
   );
 
-  it('ensureHomeBeautifyRead：enabled 严格 === true，settings 过 normalize', () => {
-    expect(ENTRY).toContain('homeBeautifyEnabledCache = enabled === true;');
-    expect(ENTRY).toContain('normalizeHomeBeautifySettings(rawSettings)');
+  it('applyBootPrefs：美化开关与设置从批量读结果落到缓存并归一化（ADR 0072）', () => {
+    // 默认开的判据在 `readPanelBootPrefs()` 里（见 panel-boot-prefs.test.ts），
+    // 入口只消费归一化后的布尔值与原始设置（再过一次 normalize）。
+    expect(ENTRY).toContain('homeBeautifyEnabledCache = prefs.homeBeautifyEnabled;');
+    expect(ENTRY).toContain('homeBeautifySettingsCache = normalizeHomeBeautifySettings(');
+    expect(ENTRY).toContain('prefs.rawHomeBeautifySettings');
   });
 
-  it('onChanged：enabled 严格 === true，settings 重新 normalize', () => {
+  it('onChanged：仅显式 false 算关，settings 重新 normalize', () => {
     expect(ENTRY).toContain(
-      'homeBeautifyEnabledCache = homeBeautifyEnabledChange.newValue === true;',
+      'homeBeautifyEnabledCache = homeBeautifyEnabledChange.newValue !== false;',
     );
     expect(ENTRY).toContain('normalizeHomeBeautifySettings(');
   });
 
-  it('面板镜像同样严格 === true：初值为字符串 "true" 仍按关渲染', () => {
+  it('面板镜像同样仅显式 false 算关：脏值 "true" 字符串按默认开渲染', () => {
     const c = mountPanelBody({
       ...ACTS,
       homeBeautifyEnabled: 'true' as unknown as boolean,
@@ -684,7 +686,7 @@ describe('★★ 入口缓存：enabled 严格 === true（源码断言）', () =
     });
     c.setModel(model());
     c.showTab('beautify');
-    expect(inputOf(rowFor(c.root, '美化')).checked, '"true" 字符串不算开').toBe(false);
+    expect(inputOf(rowFor(c.root, '美化')).checked, '非 false 值按默认开').toBe(true);
     c.dispose();
   });
 });

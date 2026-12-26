@@ -347,8 +347,15 @@ describe('★ diag/facts 失败 / 部分失败时的降级（2026-11-09 真机�
         },
         getManifest: () => ({ version: '0.0.0-test', incognito: 'split' }),
       },
-      // 有凭据 + 默认身份 extension ⇒ 本该装上规则
-      storage: { local: { get: async () => ({ 'pluma:vault:blob': 'blob' }) } },
+      // 有凭据 + 显式身份 extension ⇒ 本该装上规则
+      storage: {
+        local: {
+          get: async () => ({
+            'pluma:vault:blob': 'blob',
+            'pluma:streaming-identity': 'extension',
+          }),
+        },
+      },
     });
 
     const rows = await collectFacts({ pageView: null });

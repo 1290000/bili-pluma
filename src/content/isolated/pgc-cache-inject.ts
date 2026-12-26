@@ -445,7 +445,7 @@ export function shouldWritePgcCache(merged: unknown, expectedMs = 0): boolean {
  *
  * @param merged       `mergeVideoInfo()` 的结果
  * @param expectedMs   期望时长，用于判定截断
- * @param identity     当前取流身份；**默认 `extension`** 以保持既有调用方语义
+ * @param identity     当前取流身份；只有 `extension` 才可能写缓存
  * @returns `true` = 完整流且扩展真的在取流 → 可以写缓存；否则 `false`
  */
 export function shouldPersistPgcCache(

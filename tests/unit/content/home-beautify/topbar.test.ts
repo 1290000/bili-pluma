@@ -291,7 +291,7 @@ describe('DOM：logo / 导航 / 搜索 / 入口 / 头像 / 弹层', () => {
     expect(root.querySelector('[data-hover="match"]')?.getAttribute('data-nav')).toBe('esports');
   });
 
-  it('搜索框 placeholder 来自 data；无清除按钮（v3.1 去掉「×」）；提交按钮齐全；图标 18', () => {
+  it('搜索框 placeholder 来自 data；空值时无清除按钮；提交按钮齐全；图标 18', () => {
     const { handle } = mount();
     const root = handle.root;
     const form = root.querySelector<HTMLFormElement>('.pt-search');
@@ -632,16 +632,62 @@ describe('搜索：提交 / 空串 / 清除 / tiny toggle + Esc', () => {
     handle.destroy();
   });
 
-  it('搜索框无「×」清除按钮（v3.1）：.pt-search 内只有输入框与提交按钮', () => {
+  it('搜索框有内容时出现「×」清除按钮（v3.2 恢复），点击清空并保持焦点', async () => {
     const { handle } = mount();
     const root = handle.root;
     const input = root.querySelector<HTMLInputElement>('.pt-search__input');
     const form = root.querySelector<HTMLFormElement>('.pt-search');
     if (!input || !form) throw new Error('缺搜索框');
     expect(input.type).toBe('text');
-    expect(form.querySelectorAll('button')).toHaveLength(1);
+    // 空值不渲染清除按钮
     expect(form.querySelector('.pt-search__clear')).toBeNull();
-    expect(form.querySelector('.pt-search__submit')).not.toBeNull();
+
+    input.value = '猫';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    const clear = form.querySelector<HTMLButtonElement>('.pt-search__clear');
+    expect(clear).not.toBeNull();
+    expect(clear?.getAttribute('type')).toBe('button');
+    expect(clear?.getAttribute('aria-label')).toBe('清除搜索');
+
+    const focusSpy = vi.spyOn(input, 'focus');
+    clear?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await tick();
+    expect(input.value).toBe('');
+    expect(form.querySelector('.pt-search__clear')).toBeNull();
+    expect(focusSpy).toHaveBeenCalled();
+    handle.destroy();
+  });
+
+  it('原站提交出口可用时只走原站（写历史 + 新标签页），不再 navigate 当前页', async () => {
+    // 造一个最小原站搜索表单：submitOriginalSearch 会点 .nav-search-btn 让 B站 自己处理
+    const orig = document.createElement('form');
+    orig.id = 'nav-searchform';
+    const origInput = document.createElement('input');
+    origInput.className = 'nav-search-input';
+    const origBtn = document.createElement('button');
+    origBtn.type = 'button';
+    origBtn.className = 'nav-search-btn';
+    const origClicked = vi.fn();
+    origBtn.addEventListener('click', origClicked);
+    orig.append(origInput, origBtn);
+    document.body.appendChild(orig);
+    try {
+      const { handle, navigate } = mount();
+      const root = handle.root;
+      const form = root.querySelector<HTMLFormElement>('.pt-search');
+      const input = root.querySelector<HTMLInputElement>('.pt-search__input');
+      if (!form || !input) throw new Error('缺搜索框');
+      input.value = '猫';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await tick();
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      expect(origClicked).toHaveBeenCalledTimes(1);
+      expect(navigate).not.toHaveBeenCalled();
+      handle.destroy();
+    } finally {
+      orig.remove();
+    }
   });
 
   it('tiny 搜索 toggle：data-open / aria-expanded；Esc 收起并把焦点还给 toggle', async () => {
@@ -708,7 +754,7 @@ describe('setState / setData / destroy / hover 冒烟', () => {
     ).toBe('false');
   });
 
-  it('hover：pointerenter 250ms 后才派发原站事件；就绪后打开 .pt-hoverpop；destroy 后无 .pt-* 残留', async () => {
+  it('hover：pointerenter 立即预取原站事件（不立即展示）；intent delay 后打开 .pt-hoverpop；destroy 后无 .pt-* 残留', async () => {
     setupHoverFixture();
     const { handle } = mount();
     const root = handle.root;
@@ -722,9 +768,10 @@ describe('setState / setData / destroy / hover 冒烟', () => {
     });
 
     trigger.dispatchEvent(new Event('pointerenter'));
-    await sleep(120);
-    expect(dispatched, '250ms 前不得向原站派发 hover 事件').toBe(0);
-    expect(pop.hidden).toBe(true);
+    await sleep(40);
+    // 预取与 intent delay 并行：原站事件立即派发，但浮层不在 delay 内闪出
+    expect(dispatched, '进入即预取原站 hover 事件').toBe(1);
+    expect(pop.hidden, 'intent delay 内不展示浮层').toBe(true);
 
     await waitFor(() => pop.hidden === false);
     expect(dispatched).toBe(1);
@@ -892,8 +939,12 @@ describe('B-lite T02 视觉对齐：--mui-* 令牌映射（TOPBAR_CSS）', () =>
     expect(submit).toContain('flex: 0 0 32px;');
     expect(submit).toContain('width: 32px;');
     expect(submit).toContain('height: 32px;');
-    // v3.1：清除按钮（×）已删除
-    expect(TOPBAR_CSS).not.toContain('.pt-search__clear');
+    // v3.2：有内容时显示「×」清除按钮（24px 圆形透明钮，hover 软底）
+    const clear = topbarBlock('.pt-search__clear');
+    expect(clear).toContain('flex: 0 0 24px;');
+    expect(clear).toContain('width: 24px;');
+    expect(clear).toContain('height: 24px;');
+    expect(clear).toContain('border-radius: var(--mui-radius-full);');
   });
 
   it('搜索响应式：1115 → 180/160/340；955 → 160/160/280 + 36 高 13px；780 不压 220；tiny min-width 0', () => {
@@ -1080,6 +1131,23 @@ describe('B-lite T02 视觉对齐：--mui-* 令牌映射（TOPBAR_CSS）', () =>
     expect(topbarBlock('.pt-hp-fav__author')).toContain('font-size: 12px;');
     expect(topbarBlock('.pt-hp-fav')).toContain('padding: 8px;');
     expect(topbarBlock('.pt-hp-favvideos')).toContain('max-height: 420px;');
+  });
+
+  it('ADR 0074：收藏夹切换过渡态与防跳高（min-height 420 / loading 进度条 + 置灰 / 条目淡入）', () => {
+    expect(TOPBAR_CSS).toContain(
+      '.pt-hp-favlayout:not(.pt-hp-favlayout--single) .pt-hp-favvideos {\n  min-height: 420px;\n}',
+    );
+    const loading = topbarBlock('.pt-hp-favvideos--loading');
+    expect(loading).toContain('pointer-events: none;');
+    expect(loading).toContain(
+      'background-image: linear-gradient(90deg, transparent, var(--mui-color-primary), transparent);',
+    );
+    expect(loading).toContain('animation: pt-hp-indeterminate');
+    expect(topbarBlock('.pt-hp-favvideos--loading > *')).toContain('opacity: 0.42;');
+    expect(topbarBlock('.pt-hp-historylist--loading .pt-hp-history')).toContain('opacity: 0.42;');
+    expect(topbarBlock('.pt-hp-fav')).toContain('animation: pt-hp-item-in');
+    expect(TOPBAR_CSS).toContain('@keyframes pt-hp-indeterminate');
+    expect(TOPBAR_CSS).toContain('@keyframes pt-hp-item-in');
   });
 
   it('顶栏自适应几何保留：.pt-nav 无 1120 上限 / 高 52·48·44；.pt-shell gutter 16/24/32/40/48/64/8', () => {
@@ -1331,6 +1399,39 @@ describe('v3.1：弹层锚定 / 滚动暂停 blur / 视觉细节', () => {
     avatar.dispatchEvent(avatarClick);
     expect(avatarClick.defaultPrevented).toBe(true);
     expect(navigate).toHaveBeenCalledWith('//space.bilibili.com/411257962'); // secrets-ok: public page snapshot fixture, not a credential
+    handle.destroy();
+  });
+});
+
+describe('ADR 0076：搜索框预填与 setData 不清空输入', () => {
+  it('initialSearch 预填搜索框；setData（header 数据补读）不清空已预填 / 正在输入的内容', async () => {
+    const handle = createTopbar({
+      doc: document,
+      tokensCss: TOKENS_CSS,
+      muiTokensCss: MUI_TOKENS_CSS,
+      kitCss: '',
+      data: makeData(),
+      navigate: vi.fn(),
+      initialSearch: '极客湾Geekerwan',
+    });
+    const input = handle.root.querySelector<HTMLInputElement>('.pt-search__input');
+    expect(input?.value).toBe('极客湾Geekerwan');
+
+    // header 数据异步补读（setData）不应把搜索框内容清空（旧实现清空 searchQuery）
+    handle.setData(makeData({ searchPlaceholder: '新占位' }));
+    await tick();
+    expect(handle.root.querySelector<HTMLInputElement>('.pt-search__input')?.value).toBe(
+      '极客湾Geekerwan',
+    );
+
+    // 用户正在输入时 setData 同样不清空
+    const input2 = handle.root.querySelector<HTMLInputElement>('.pt-search__input')!;
+    input2.value = 'win';
+    input2.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    handle.setData(makeData({ searchPlaceholder: '再换占位' }));
+    await tick();
+    expect(handle.root.querySelector<HTMLInputElement>('.pt-search__input')?.value).toBe('win');
     handle.destroy();
   });
 });

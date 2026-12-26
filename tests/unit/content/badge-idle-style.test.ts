@@ -99,3 +99,55 @@ describe('★★ 未接管态的中性圆点', () => {
     expect(SOURCE).toContain(`classList.toggle('idle', content.idle)`);
   });
 });
+
+describe('ADR 0075：角标按 Showcase / MIUIX OS4 重设计', () => {
+  const css = (): string => stripCssComments(badgeCss());
+
+  function ruleBody(selector: string): string {
+    const text = css();
+    const start = text.indexOf(selector);
+    expect(start, `找不到规则 ${selector}`).toBeGreaterThan(-1);
+    const open = text.indexOf('{', start);
+    const close = text.indexOf('}', open);
+    expect(open).toBeGreaterThan(start);
+    expect(close).toBeGreaterThan(open);
+    return text.slice(open + 1, close);
+  }
+
+  it('主胶囊：柔光玻璃底 + 前后缀模糊 + 28px 高全圆角 + 令牌边/影', () => {
+    const body = ruleBody('.badge {');
+    expect(body).toContain('min-height: 28px;');
+    expect(body).toContain('border-radius: var(--pluma-radius-pill');
+    expect(body).toContain('background: var(--pluma-home-glass-topbar-bg);');
+    expect(body).toContain('-webkit-backdrop-filter: blur(16px) saturate(160%);');
+    expect(body).toContain('backdrop-filter: blur(16px) saturate(160%);');
+    expect(body).toContain(
+      'box-shadow: var(--pluma-elevation-stroke), var(--pluma-home-glass-topbar-shadow);',
+    );
+    expect(body).toContain('font-weight: var(--pluma-font-weight-strong');
+  });
+
+  it('chips 改软强调色小胶囊；展开态改 16px 圆角详情卡；圆点带光环', () => {
+    const chip = ruleBody('.chip {');
+    expect(chip).toContain('background: var(--pluma-home-accent-soft);');
+    expect(chip).toContain('color: var(--pluma-home-accent-soft-text);');
+    expect(chip).toContain('border-radius: var(--pluma-radius-pill');
+    expect(ruleBody('.badge.expanded {')).toContain('border-radius: var(--pluma-radius-float');
+    expect(ruleBody('.dot {')).toContain('box-shadow: 0 0 0 3px color-mix(');
+    expect(ruleBody('.detail {')).toContain('border-top: 0.5px solid var(--pluma-line);');
+  });
+
+  it('柔光玻璃回退：减少透明 / 不支持 backdrop-filter → 实色页表面且关闭模糊', () => {
+    const text = css();
+    expect(text).toContain('@media (prefers-reduced-transparency: reduce)');
+    expect(text).toContain('@supports not ((backdrop-filter: blur(1px))');
+    expect(text).toContain('-webkit-backdrop-filter: none;');
+    expect(text).toContain('backdrop-filter: none;');
+  });
+
+  it('BADGE_CSS 里不写死十六进制 / rgb 颜色字面量', () => {
+    const text = css();
+    expect(text).not.toMatch(/#[0-9a-fA-F]{3,8}/);
+    expect(text).not.toMatch(/rgba?\(/);
+  });
+});

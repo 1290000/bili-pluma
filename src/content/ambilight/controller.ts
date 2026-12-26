@@ -160,7 +160,7 @@ export class AmbilightController {
   /** 读存储初值 + 注册发现监听 + 首次同步 */
   async init(): Promise<void> {
     const [enabled, diffusion] = await Promise.all([
-      readAmbilightEnabled().catch(() => false),
+      readAmbilightEnabled().catch(() => true),
       readAmbilightDiffusion().catch(() => AMBILIGHT_DIFFUSION_DEFAULT),
     ]);
     if (this.destroyed) return;

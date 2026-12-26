@@ -171,6 +171,8 @@ export type HoverPanelModel =
       tabs: string[];
       items: HoverHistoryItem[];
       activeTab?: number | undefined;
+      /** 切换 tab 后等原站异步内容期间的过渡态（高亮已切、旧条目置灰） */
+      loading?: boolean | undefined;
     }
   | {
       kind: 'favPanel';
@@ -178,6 +180,8 @@ export type HoverPanelModel =
       items: HoverFavItem[];
       allHref?: string | undefined;
       allText?: string | undefined;
+      /** 切换收藏夹后等原站异步内容期间的过渡态（高亮已切、旧条目置灰 / 有缓存则直接展示） */
+      loading?: boolean | undefined;
     }
   | {
       kind: 'vipPanel';

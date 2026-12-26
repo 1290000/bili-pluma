@@ -317,11 +317,11 @@ describe('根变量：cardRadius / bgAlpha / motion / card-bg', () => {
     expect(rules).not.toContain('--pluma-home-channel-radius');
   });
 
-  it('bgAlpha → --pluma-home-bg-alpha（数字），默认 100', () => {
+  it('bgAlpha → --pluma-home-bg-alpha（数字），默认 0', () => {
     expect(buildRules({ bgAlpha: 0 })).toContain('--pluma-home-bg-alpha: 0;');
     expect(buildRules({ bgAlpha: 55 })).toContain('--pluma-home-bg-alpha: 55;');
     expect(buildRules({ bgAlpha: 100 })).toContain('--pluma-home-bg-alpha: 100;');
-    expect(buildRules()).toContain('--pluma-home-bg-alpha: 100;');
+    expect(buildRules()).toContain('--pluma-home-bg-alpha: 0;');
   });
 
   it('网格几何根变量：--pluma-home-gutter 默认 16 / --pluma-home-cols 默认 2', () => {
@@ -358,7 +358,7 @@ describe('隐藏原顶栏 / 频道栏 + clear + 壁纸两层', () => {
     const appBlock = blockOf(rules, `${SCOPE} #app`);
     expect(appBlock).toContain('padding-top: 76px;');
     expect(appBlock).toContain(
-      'background: color-mix(in srgb, var(--pluma-home-page-surface) calc(var(--pluma-home-bg-alpha, 100) * 1%), transparent);',
+      'background: color-mix(in srgb, var(--pluma-home-page-surface) calc(var(--pluma-home-bg-alpha, 0) * 1%), transparent);',
     );
   });
 
@@ -1186,14 +1186,14 @@ describe('组合与再归一化', () => {
       ),
     );
     expect(rules).toContain('--pluma-home-card-radius: 24px;');
-    expect(rules).toContain('--pluma-home-bg-alpha: 100;');
+    expect(rules).toContain('--pluma-home-bg-alpha: 0;');
     expect(rules).not.toContain('cardMaterial');
   });
 
   it('tokensCss 为空串也能生成（不抛）', () => {
     const css = buildHomeBeautifyCss(settings(), { tokensCss: '' });
     expect(css).toContain(`${SCOPE} {`);
-    expect(css).toContain('--pluma-home-card-radius: 16px;');
+    expect(css).toContain('--pluma-home-card-radius: 18px;');
   });
 });
 

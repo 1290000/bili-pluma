@@ -25,6 +25,27 @@ import type { TopbarState } from './types';
 
 export type { TopbarPopoverId, TopbarState } from './types';
 
+/**
+ * Shadow 内基础样式（`--mui-*` 令牌 + kit 子集）的模块级缓存（ADR 0072）：
+ * `scopeKitTokensForShadow()` 与 `stripCssComments()` 都要对整份令牌 / kit 文本跑正则，
+ * 美化开关来回切换会重建顶栏，同一份输入不重复处理。
+ */
+let shadowBaseCache: { mui: string; kit: string; css: string } | null = null;
+function buildShadowBaseCss(muiTokensCss: string, kitCss: string): string {
+  if (
+    shadowBaseCache !== null &&
+    shadowBaseCache.mui === muiTokensCss &&
+    shadowBaseCache.kit === kitCss
+  ) {
+    return shadowBaseCache.css;
+  }
+  const css = [scopeKitTokensForShadow(muiTokensCss), stripCssComments(kitCss)]
+    .filter((part) => part.trim() !== '')
+    .join('\n');
+  shadowBaseCache = { mui: muiTokensCss, kit: kitCss, css };
+  return css;
+}
+
 export interface TopbarOptions {
   /** 目标文档（content script 传 `document`；单测可传 jsdom 文档） */
   doc?: Document | undefined;
@@ -56,6 +77,8 @@ export interface TopbarHandle {
   root: ShadowRoot;
   setState(state: TopbarState): void;
   setData(data: TopbarData): void;
+  /** 缩放比异步对齐（启动镜像先给同步初值，真实基准读完后如有差异再修正） */
+  setZoom(zoom: number): void;
   destroy(): void;
 }
 
@@ -92,24 +115,26 @@ export function createTopbar(options: TopbarOptions): TopbarHandle {
   host.style.zIndex = '2147483646';
   // 页面缩放反向补偿（ADR 0058）：zoom 110% 的站点上，顶栏 1 CSS px 会被放大 1.1 倍 →
   // 宿主 zoom = 1/1.1 让顶栏回到 100% 缩放下的物理尺寸，与其它页面保持一致
-  const pageZoom =
+  let pageZoom =
     typeof options.zoom === 'number' && Number.isFinite(options.zoom) && options.zoom > 0
       ? options.zoom
       : 1;
-  if (Math.abs(pageZoom - 1) > 0.001) {
-    host.style.setProperty('zoom', String(1 / pageZoom));
+  function applyZoom(zoom: number): void {
+    pageZoom = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+    if (Math.abs(pageZoom - 1) > 0.001) {
+      host.style.setProperty('zoom', String(1 / pageZoom));
+    } else {
+      host.style.removeProperty('zoom');
+    }
   }
+  applyZoom(pageZoom);
   host.dataset.motion = 'on';
   host.dataset.hoverFx = 'on';
 
   const root = host.attachShadow({ mode: 'closed' });
 
   const styleEl = doc.createElement('style');
-  styleEl.textContent = [
-    scopeKitTokensForShadow(muiTokensCss),
-    stripCssComments(kitCss),
-    TOPBAR_CSS,
-  ]
+  styleEl.textContent = [buildShadowBaseCss(muiTokensCss, kitCss), TOPBAR_CSS]
     .filter((part) => part.trim() !== '')
     .join('\n');
   root.appendChild(styleEl);
@@ -162,6 +187,13 @@ export function createTopbar(options: TopbarOptions): TopbarHandle {
   paint();
 
   function setState(state: TopbarState): void {
+    if (
+      !destroyed &&
+      currentState.motion === state.motion &&
+      currentState.hoverFx === state.hoverFx
+    ) {
+      return;
+    }
     currentState = { motion: state.motion, hoverFx: state.hoverFx };
     host.dataset.motion = state.motion ? 'on' : 'off';
     host.dataset.hoverFx = state.hoverFx ? 'on' : 'off';
@@ -169,9 +201,14 @@ export function createTopbar(options: TopbarOptions): TopbarHandle {
   }
 
   function setData(data: TopbarData): void {
-    if (destroyed) return;
+    if (destroyed || data === currentData) return;
     currentData = data;
     paint();
+  }
+
+  function setZoom(zoom: number): void {
+    if (destroyed) return;
+    applyZoom(zoom);
   }
 
   function destroy(): void {
@@ -187,5 +224,5 @@ export function createTopbar(options: TopbarOptions): TopbarHandle {
     host.remove();
   }
 
-  return { host, root, setState, setData, destroy };
+  return { host, root, setState, setData, setZoom, destroy };
 }

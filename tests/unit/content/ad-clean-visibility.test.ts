@@ -376,3 +376,89 @@ describe('容器超时标记的写入点：15 秒兜底真的落标记', () => {
     expect(onGiveUp).not.toHaveBeenCalled();
   });
 });
+
+describe('增量扫描（ADR 0071）：只扫新增子树', () => {
+  it('传入 roots 只标记新增子树里的候选，不触碰其它已存在节点', () => {
+    installJudgementCss('.ad-report{--pluma-ad-card:1}');
+    document.body.innerHTML = '<div class="ad-report" id="old"></div><div id="box"></div>';
+    const box = document.getElementById('box');
+    if (!box) throw new Error('box');
+    box.innerHTML = '<div class="ad-report" id="new"></div>';
+
+    const changed = markAdElements(document, window, [box]);
+    expect(changed).toBe(1);
+    expect(document.getElementById('new')?.getAttribute(AD_MARK_ATTR)).toBe('1');
+    // 旧节点不在本次 roots 里 → 未被触碰（全量扫描才处理）
+    expect(document.getElementById('old')?.getAttribute(AD_MARK_ATTR)).toBeNull();
+  });
+
+  it('observer 增量路径：动态插入的广告在 rAF / 定时后被打上标记', async () => {
+    installJudgementCss('.ad-report{--pluma-ad-card:1}');
+    document.body.innerHTML = '<div id="box"></div>';
+    const observer = installAdObserver(document);
+    document
+      .getElementById('box')
+      ?.insertAdjacentHTML('beforeend', '<div class="ad-report" id="late"></div>');
+    await new Promise((r) => setTimeout(r, 60));
+    expect(document.getElementById('late')?.getAttribute(AD_MARK_ATTR)).toBe('1');
+    observer.stop();
+  });
+
+  it('ADR 0072：先读完全部判据再写标记（不读写交错触发多次样式重算）', () => {
+    installJudgementCss('.ad-report{--pluma-ad-card:1}');
+    document.body.innerHTML =
+      '<div class="ad-report" id="a1"></div><div class="ad-report" id="a2"></div>';
+    const events: string[] = [];
+    const rawGet = window.getComputedStyle.bind(window);
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((el: Element) => {
+      events.push('read');
+      return rawGet(el);
+    });
+    for (const id of ['a1', 'a2']) {
+      const el = document.getElementById(id);
+      if (!el) throw new Error(id);
+      const rawSet = el.setAttribute.bind(el);
+      vi.spyOn(el, 'setAttribute').mockImplementation((name: string, value: string) => {
+        events.push('write');
+        rawSet(name, value);
+      });
+    }
+
+    const changed = markAdElements(document, window);
+    expect(changed).toBe(2);
+    const lastRead = events.lastIndexOf('read');
+    const firstWrite = events.indexOf('write');
+    expect(firstWrite).toBeGreaterThan(-1);
+    expect(lastRead).toBeLessThan(firstWrite);
+    vi.restoreAllMocks();
+  });
+
+  it('ADR 0072：增量扫描跳过自家 UI 节点与已被父根包含的重复子节点', () => {
+    installJudgementCss('.ad-report{--pluma-ad-card:1}');
+    document.body.innerHTML =
+      '<div id="pluma-home-topbar-host"><div class="ad-report" id="own"></div></div>' +
+      '<div id="parent"><div class="ad-report" id="nested"></div></div>';
+    const own = document.getElementById('pluma-home-topbar-host');
+    const parent = document.getElementById('parent');
+    const nested = document.getElementById('nested');
+    if (!own || !parent || !nested) throw new Error('fixture');
+
+    const changed = markAdElements(document, window, [own, parent, nested]);
+    expect(changed).toBe(1);
+    expect(document.getElementById('own')?.hasAttribute(AD_MARK_ATTR)).toBe(false);
+    expect(nested.getAttribute(AD_MARK_ATTR)).toBe('1');
+  });
+
+  it('ADR 0072：initialScan:false 跳过安装时的整页全扫（入口已先 applyAdClean）', async () => {
+    installJudgementCss('.ad-report{--pluma-ad-card:1}');
+    document.body.innerHTML = '<div class="ad-report" id="existing"></div>';
+    const observer = installAdObserver(document, undefined, { initialScan: false });
+    expect(document.getElementById('existing')?.hasAttribute(AD_MARK_ATTR)).toBe(false);
+
+    // 之后新增的广告仍由观察器增量标记
+    document.body.insertAdjacentHTML('beforeend', '<div class="ad-report" id="fresh"></div>');
+    await new Promise((r) => setTimeout(r, 60));
+    expect(document.getElementById('fresh')?.getAttribute(AD_MARK_ATTR)).toBe('1');
+    observer.stop();
+  });
+});

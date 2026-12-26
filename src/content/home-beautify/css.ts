@@ -232,7 +232,7 @@ function buildHideRules(): string {
  */
 export function buildPageRules(): string {
   const pageSurface =
-    'color-mix(in srgb, var(--pluma-home-page-surface) calc(var(--pluma-home-bg-alpha, 100) * 1%), transparent)';
+    'color-mix(in srgb, var(--pluma-home-page-surface) calc(var(--pluma-home-bg-alpha, 0) * 1%), transparent)';
   return [
     `${SCOPE} body {`,
     `  background-image: none;`,

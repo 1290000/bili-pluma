@@ -185,25 +185,27 @@ function textOf(root: HTMLElement): string {
 }
 
 /**
- * 触发一次 `refreshModel()`：点净化 Tab 里的第一个开关。
+ * 触发一次 `refreshModel()`：点画质 Tab 里的总开关「使用取流账号播放」。
  *
- * ⚠️ 为什么用净化开关而不是总开关：总开关走 `chrome.runtime.sendMessage`，
- * 而净化开关走"读—改—写 storage"，两者最终**都**落到 `refreshModel()`。
- * 用后者可以少 mock 一层，且不影响被测的东西（`refreshModel` 的入参）。
+ * ⚠️ ADR 0073 起净化开关不再 `await refreshModel()`（乐观更新 + 直接用刚写下的偏好应用，
+ * 不再等非播放页 2s 的 page-summary 桥超时）；总开关成功后在播放页后台异步
+ * `refreshModel({ reuseLoading: true })`，因此改用它触发重取。
  */
 async function triggerRefresh(controller: {
   root: HTMLElement;
-  showTab: (t: 'clean') => void;
+  showTab: (t: 'quality') => void;
 }): Promise<void> {
-  // 先给净化开关准备好"存储里的初始值"
-  mocks.store.current['pluma:clean-options'] = {
-    options: { adBlock: true, homeCategories: true, topBanner: true },
-    hideCategories: [],
-  };
-  controller.showTab('clean');
+  controller.showTab('quality');
 
-  const input = controller.root.querySelector('input[type="checkbox"]') as HTMLInputElement;
-  expect(input, '净化 Tab 必须有开关').not.toBeNull();
+  let input: HTMLInputElement | null = null;
+  for (const row of controller.root.querySelectorAll('.row')) {
+    if (row.querySelector('.row-label')?.firstElementChild?.textContent === '使用取流账号播放') {
+      input = row.querySelector('input[type="checkbox"]');
+      break;
+    }
+  }
+  expect(input, '画质 Tab 必须有总开关').not.toBeNull();
+  if (!input) return;
   input.checked = !input.checked;
   input.dispatchEvent(new Event('change', { bubbles: true }));
 
@@ -343,19 +345,16 @@ describe('★★ `page` 身份重取后画质 Tab 必须说实话', () => {
         currentStreamingIdentity: () => 'page' as const,
       }) as never,
     );
-    controller.setModel(emptyModel());
+    // 让总开关在 extension 镜像下也可点（有凭据）；被测的是 refreshModel 传当前身份
+    const initial = extensionIdentityModel();
+    controller.setModel({
+      ...initial,
+      account: { ...initial.account, hasCredential: true },
+    });
     controller.showTab('quality');
 
     await triggerRefresh(controller as never);
 
-    /**
-     * 断言送进 `loadPanelModel` 的身份参数是当前值。
-     *
-     * ⚠️ 这不是"复述实现"：这里断的是**数据契约**——
-     * `loadPanelModel` 的 `streamingIdentity` 是唯一真相源，`'page'` 与
-     * `undefined` 在它内部走两条不同的判据分支（透传 / 缺省 `'extension'`）。
-     * 上一条用例已经在**界面**层面断言了 `'page'` 的正确结论。
-     */
     const lastCall = mocks.loadPanelModel.mock.calls.at(-1)?.[0] as {
       streamingIdentity?: unknown;
     };
@@ -373,7 +372,7 @@ describe('★ 身份未知时不编造结论', () => {
     mocks.loadPanelModel.mockResolvedValue(emptyModel());
 
     const controller = mountPanelBody(acts({ currentStreamingIdentity: () => undefined }) as never);
-    controller.setModel(emptyModel());
+    controller.setModel(extensionIdentityModel());
     controller.showTab('quality');
 
     await triggerRefresh(controller as never);

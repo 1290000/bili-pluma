@@ -3,7 +3,7 @@
  *
  * - 几何保留 v3 放大版（40 高 / 14px / 160–420 / 图标 18 / 提交按钮 32×32）；
  * - 颜色走 `--mui-mat-tint-*` + 焦点环 `--mui-color-primary`；
- * - 无「×」清除按钮（v3.1）；`type="text"` 不触发原生 cancel；
+ * - 有内容时显示「×」清除按钮（v3.2 恢复，对齐未美化前 B站 行为；`type="text"` 不触发原生 cancel）；
  * - `<form role="search">`：submit 由 `TopbarApp` 处理；`onInput` / `onFocus` / `onKeyDown` 交给 TopbarApp
  *   驱动联想面板（`SearchPanel` 作为 children 绝对定位在 form 下方）；
  * - tiny 档：表单 `data-open` 由 `open` 驱动，`.pt-search-toggle` 切 `open`。
@@ -19,6 +19,7 @@ export interface SearchBarProps {
   toggleRef: { current: HTMLButtonElement | null };
   onToggle(): void;
   onInput(value: string): void;
+  onClear(): void;
   onFocus(): void;
   onKeyDown(ev: JSX.TargetedKeyboardEvent<HTMLInputElement>): void;
   onSubmit(ev: Event): void;
@@ -49,6 +50,18 @@ export function SearchBar(props: SearchBarProps): JSX.Element {
           onFocus={props.onFocus}
           onKeyDown={props.onKeyDown}
         />
+        {props.value !== '' ? (
+          <button
+            class="pt-search__clear"
+            type="button"
+            aria-label="清除搜索"
+            // 点清除不抢输入框焦点（与 B站 原版一致）
+            onMouseDown={(ev) => ev.preventDefault()}
+            onClick={props.onClear}
+          >
+            <Icon name="close" size={14} />
+          </button>
+        ) : null}
         <button class="pt-search__submit" type="submit" aria-label="搜索">
           <Icon name="search" size={18} />
         </button>

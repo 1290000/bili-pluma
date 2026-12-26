@@ -272,4 +272,91 @@ describe('search-proxy：同步 / 解析 / 动作', () => {
     document.body.innerHTML = '';
     expect(submitOriginalSearch(document, 'abc')).toBe(false);
   });
+
+  it('搜索结果页：只点 .search-input-el 同容器的 .search-button，绝不点隐藏 mini header 的旧按钮（ADR 0076）', () => {
+    document.body.innerHTML =
+      '<form id="nav-searchform">' +
+      '<input class="nav-search-input" value="沃玛" />' +
+      '<div class="nav-search-btn"></div>' +
+      '</form>' +
+      '<div class="search-input-wrap">' +
+      '<input class="search-input-el" value="沃玛" />' +
+      '<div class="search-button"></div>' +
+      '</div>';
+    const staleInput = document.querySelector<HTMLInputElement>('.nav-search-input')!;
+    const staleBtn = document.querySelector<HTMLElement>('.nav-search-btn')!;
+    const pageInput = document.querySelector<HTMLInputElement>('.search-input-el')!;
+    const pageBtn = document.querySelector<HTMLElement>('.search-button')!;
+    const onStale = vi.fn();
+    const onPage = vi.fn();
+    staleBtn.addEventListener('click', onStale);
+    pageBtn.addEventListener('click', onPage);
+
+    expect(submitOriginalSearch(document, '极客湾Geekerwan')).toBe(true);
+    expect(pageInput.value).toBe('极客湾Geekerwan');
+    expect(onPage).toHaveBeenCalledTimes(1);
+    // 旧按钮连的是另一个 input（值还是上一轮搜索词）→ 不能被点到
+    expect(onStale).not.toHaveBeenCalled();
+    expect(staleInput.value).toBe('沃玛');
+  });
+
+  it('搜索结果页：页面输入框容器内无提交按钮且不在 form 里 → 返回 false（不退回全局旧按钮）', () => {
+    document.body.innerHTML =
+      '<form id="nav-searchform">' +
+      '<input class="nav-search-input" value="沃玛" />' +
+      '<div class="nav-search-btn"></div>' +
+      '</form>' +
+      '<div class="search-input-wrap"><input class="search-input-el" /></div>';
+    const onStale = vi.fn();
+    document.querySelector<HTMLElement>('.nav-search-btn')!.addEventListener('click', onStale);
+    expect(submitOriginalSearch(document, '极客湾Geekerwan')).toBe(false);
+    expect(onStale).not.toHaveBeenCalled();
+  });
+});
+
+describe('ADR 0073：联想新鲜度（旧高亮不配新输入）', () => {
+  it('旧结果文本含新词但高亮仍是旧 query（wi → win）→ 必须等 B站 把高亮换成 win', async () => {
+    const { input, setSuggestions } = setupDom();
+    // 上一轮 wi 的结果：winter/windows 文本都包含 win，旧判据会误判为新鲜
+    setSuggestions([
+      { text: 'winter', hl: 'wi' },
+      { text: 'Windows', hl: 'Wi' },
+    ]);
+    input.addEventListener('input', () => {
+      if (input.value === 'win') {
+        setTimeout(
+          () =>
+            setSuggestions([
+              { text: 'Windows', hl: 'Win' },
+              { text: 'winter喵', hl: 'win' },
+            ]),
+          80,
+        );
+      }
+    });
+    const data = await requestSearchPanel(document, 'win', { timeoutMs: 800 });
+    expect(data).toEqual({
+      kind: 'suggestions',
+      items: [
+        { text: 'Windows', highlight: 'Win' },
+        { text: 'winter喵', highlight: 'win' },
+      ],
+    });
+  });
+
+  it('多词查询忽略空白（win 11 → B站 高亮 win11）也算新鲜', async () => {
+    const { setSuggestions } = setupDom();
+    setSuggestions([
+      { text: 'win11专业版激活', hl: 'win11' },
+      { text: 'win11更新', hl: 'win11' },
+    ]);
+    const data = await requestSearchPanel(document, 'win 11', { timeoutMs: 200 });
+    expect(data?.kind).toBe('suggestions');
+  });
+
+  it('超时仍只有旧高亮 → 返回 null（不显示错配的旧结果）', async () => {
+    const { setSuggestions } = setupDom();
+    setSuggestions([{ text: 'winter', hl: 'wi' }]);
+    expect(await requestSearchPanel(document, 'win', { timeoutMs: 80 })).toBeNull();
+  });
 });

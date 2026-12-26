@@ -309,12 +309,23 @@ describe('buildPopupSnapshot：缺消息时的降级', () => {
     expect(s?.configured).toBe(true);
   });
 
-  it('没凭据也没 account → 未配置', () => {
+  it('没凭据也没 account + 默认身份 page → 已配置（浏览器账号可用）', () => {
     const s = buildPopupSnapshot({
       proxy: { enabled: false, hasCredential: false, ruleCount: 0 },
       account: null,
       buckets: [],
       pageKind: 'other',
+    });
+    expect(s?.configured).toBe(true);
+  });
+
+  it('没凭据也没 account + 显式 extension → 未配置', () => {
+    const s = buildPopupSnapshot({
+      proxy: { enabled: false, hasCredential: false, ruleCount: 0 },
+      account: null,
+      buckets: [],
+      pageKind: 'other',
+      streamingIdentity: 'extension',
     });
     expect(s?.configured).toBe(false);
   });

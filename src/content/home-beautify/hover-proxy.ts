@@ -18,18 +18,17 @@ import {
   isEmptyHoverModel,
   isHoverModelReady,
   type HoverAction,
+  type HoverFavItem,
   type HoverKey,
   type HoverPanelModel,
 } from './hover-model';
 
-/** hover 停留多久才触发原站逻辑（ms） */
-export const HOVER_OPEN_DELAY = 250;
+/** hover 停留多久才触发浮层展示（ms；ADR 0076：250 → 120，原站请求已在 enter 时并行预取） */
+export const HOVER_OPEN_DELAY = 120;
 /** 离开触发 / 浮层后多久关闭（ms） */
 export const HOVER_CLOSE_DELAY = 150;
 /** 等 `.v-popover` 就绪的上限（ms；P6：2500 → 4000，原站异步占位态冷启动更稳） */
 export const HOVER_WAIT_MS = 4000;
-/** 轮询间隔（ms） */
-const HOVER_POLL_MS = 20;
 /** generic 兜底（extract 失败时）至少要有 2 条链接才算就绪（1 条「动态」这类壳不算） */
 const GENERIC_READY_MIN = 2;
 
@@ -74,10 +73,46 @@ const pending = new Map<HoverKey, Promise<Element | null>>();
 const avatarStable = new WeakMap<Element, { sig: string; since: number }>();
 const AVATAR_STABLE_MS = 350;
 
+/**
+ * 收藏夹内容缓存（ADR 0074）：按收藏夹名缓存最近一次加载到的视频列表。
+ *
+ * 来回切换收藏夹时（B站 自己的原站浮层每次切换仍要等接口 150–350ms），先用缓存内容
+ * **立刻**切换，再在后台复用原站逻辑刷新；刷新回来内容相同则不重绘。
+ * 上限 24 个（LRU），`resetHoverCache()` 一并清空。
+ */
+const favFolderCache = new Map<string, HoverFavItem[]>();
+const FAV_FOLDER_CACHE_MAX = 24;
+
+/** 读某收藏夹的缓存视频列表；未缓存 → `null`（空收藏夹缓存为 `[]`，用 `has` 区分） */
+export function readFavFolderCache(folderName: string): readonly HoverFavItem[] | null {
+  const hit = favFolderCache.get(folderName);
+  if (!hit) return null;
+  // LRU：命中后挪到末尾
+  favFolderCache.delete(folderName);
+  favFolderCache.set(folderName, hit);
+  return hit;
+}
+
+/** 写某收藏夹的缓存视频列表（浅拷贝条目；超过上限淘汰最久未用） */
+export function writeFavFolderCache(folderName: string, items: readonly HoverFavItem[]): void {
+  if (!folderName) return;
+  favFolderCache.delete(folderName);
+  favFolderCache.set(
+    folderName,
+    items.map((item) => ({ ...item })),
+  );
+  while (favFolderCache.size > FAV_FOLDER_CACHE_MAX) {
+    const oldest = favFolderCache.keys().next().value;
+    if (oldest === undefined) break;
+    favFolderCache.delete(oldest);
+  }
+}
+
 /** 清空缓存（测试 / revoke 时用；不派发任何事件） */
 export function resetHoverCache(): void {
   cache.clear();
   pending.clear();
+  favFolderCache.clear();
 }
 
 /**
@@ -85,13 +120,20 @@ export function resetHoverCache(): void {
  * 头像统计（关注 / 粉丝 / 动态）由 B站 多个异步接口回填，首次渲染后仍可能继续变化，
  * 浮层打开期间由 `useHoverIntent` 定时调用本函数同步最新数字。
  */
-export function readHoverModel(doc: Document, key: HoverKey): HoverPanelModel | null {
+/** 解析某入口当前的隐藏 `.v-popover`（已缓存且仍在文档内优先；否则按原站 wrapper 现查） */
+export function resolveHoverVpop(doc: Document, key: HoverKey): Element | null {
   try {
     const cached = cache.get(key);
-    const vpop =
-      (cached && cached.isConnected ? cached : null) ??
-      resolveOriginalWrapper(doc, key)?.querySelector('.v-popover') ??
-      null;
+    if (cached && cached.isConnected) return cached;
+    return resolveOriginalWrapper(doc, key)?.querySelector('.v-popover') ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function readHoverModel(doc: Document, key: HoverKey): HoverPanelModel | null {
+  try {
+    const vpop = resolveHoverVpop(doc, key);
     if (!vpop) return null;
     normalizeVpopProtocols(vpop);
     const extracted = extractHoverPanel(key, vpop);
@@ -270,21 +312,95 @@ export function triggerHover(
 
   const task = new Promise<Element | null>((resolve) => {
     const started = Date.now();
-    const poll = (): void => {
+    let settled = false;
+    let observer: MutationObserver | null = null;
+    let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
+    let pollTimer: ReturnType<typeof setTimeout> | null = null;
+    let checkTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastCheck = 0;
+
+    const cleanup = (): void => {
+      if (observer) {
+        observer.disconnect();
+        observer = null;
+      }
+      if (timeoutTimer !== null) {
+        clearTimeout(timeoutTimer);
+        timeoutTimer = null;
+      }
+      if (pollTimer !== null) {
+        clearTimeout(pollTimer);
+        pollTimer = null;
+      }
+      if (checkTimer !== null) {
+        clearTimeout(checkTimer);
+        checkTimer = null;
+      }
+    };
+    const finish = (value: Element | null): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(value);
+    };
+    const check = (): void => {
+      checkTimer = null;
+      lastCheck = Date.now();
+      if (settled) return;
       const ready = findReadyVpop(wrapper, key);
       if (ready) {
         cache.set(key, ready);
-        resolve(ready);
+        finish(ready);
         return;
       }
       if (Date.now() - started >= timeoutMs) {
-        // 部分内容（未达阈值）→ 返回节点渲染部分、不缓存、不 warn；完全无内容 → null
-        resolve(findPartialVpop(wrapper, key));
+        finish(findPartialVpop(wrapper, key));
+      }
+    };
+    const scheduleCheck = (): void => {
+      if (settled || checkTimer !== null) return;
+      // 合并同一帧内的连续 DOM 变更（B站 渲染往往一次插多个节点）
+      checkTimer = setTimeout(check, Math.max(0, 16 - (Date.now() - lastCheck)));
+    };
+
+    /**
+     * ADR 0073：不再每 20ms 轮询 + 整份 `extractHoverPanel` —— 首次 hover 时 B站 异步接口
+     * 往往要 300–800ms，旧实现期间每秒 50 次重提取（在隐藏 vpop 上跑大量 querySelector），
+     * 既抢主线程又拖慢原站渲染。现在用 MutationObserver 在内容变化时才检查，另保留
+     * 120ms 低频兜底轮询与精确超时定时器。
+     */
+    if (typeof MutationObserver !== 'undefined') {
+      observer = new MutationObserver(() => scheduleCheck());
+      try {
+        observer.observe(wrapper, {
+          childList: true,
+          subtree: true,
+          characterData: true,
+          attributes: true,
+          attributeFilter: ['src', 'data-src', 'style', 'class'],
+        });
+      } catch {
+        observer = null;
+      }
+    }
+    const poll = (): void => {
+      if (settled) return;
+      if (checkTimer === null) check();
+      if (!settled) pollTimer = setTimeout(poll, 120);
+    };
+    timeoutTimer = setTimeout(() => {
+      if (settled) return;
+      const ready = findReadyVpop(wrapper, key);
+      if (ready) {
+        cache.set(key, ready);
+        finish(ready);
         return;
       }
-      setTimeout(poll, HOVER_POLL_MS);
-    };
-    poll();
+      finish(findPartialVpop(wrapper, key));
+    }, timeoutMs);
+    pollTimer = setTimeout(poll, 120);
+    lastCheck = Date.now() - 100;
+    scheduleCheck();
   }).finally(() => {
     pending.delete(key);
   });
@@ -293,15 +409,212 @@ export function triggerHover(
   return task;
 }
 
+/**
+ * 空闲预取悬停浮层（ADR 0076）：页面 `load` 后空闲时按顺序触发各入口的原站 hover 逻辑，
+ * 让隐藏 `.v-popover` 的数据在用户**首次悬停前**就绪并进 `cache` ——
+ * 否则首次悬停要等原站异步接口（300–800ms）+ intent delay，体感很慢。
+ *
+ * - 只在 `requestIdleCallback` 可用时启用（真实浏览器；jsdom 测试环境直接跳过，避免干扰用例）；
+ * - 等 `load` 后再空闲启动：B站 顶栏各入口是分批挂载 / 绑事件的，太早派发会打空；
+ * - 每个入口独立预取（**不占用 `pending`**），超时未就绪按 `PREWARM_RETRY_MS` 重试
+ *   （最多 `PREWARM_MAX_ATTEMPTS` 次）—— 覆盖「入口还没挂好 handler」的时段；
+ * - 顺序：先顶栏常驻入口（动态 / 收藏 / 历史 / 消息 / 头像 / 投稿 / 大会员），再导航悬停项；
+ * - 每步间隔 `PREWARM_GAP_MS`，错开请求；后台标签页（`visibilityState === 'hidden'`）跳过；
+ * - 返回取消函数（顶栏销毁时清定时器 / 摘 load 监听 / 取消空闲回调）。
+ */
+export const HOVER_PREWARM_KEYS: readonly HoverKey[] = [
+  'dynamic',
+  'fav',
+  'history',
+  'msg',
+  'avatar',
+  'upload',
+  'vip',
+  'game',
+  'manga',
+  'match',
+];
+/** 预取相邻入口间隔（ms） */
+const PREWARM_GAP_MS = 140;
+/** 单次预取未就绪时的重试间隔（ms） */
+const PREWARM_RETRY_MS = 1000;
+/** 单次预取等待就绪的上限（ms） */
+const PREWARM_ATTEMPT_TIMEOUT_MS = 1800;
+/** 每个入口最多尝试次数（首次 + 2 次重试） */
+const PREWARM_MAX_ATTEMPTS = 3;
+
+/**
+ * 预取单个入口（不写 `pending`、不阻塞用户悬停）：
+ * 派发原站 hover → 观察隐藏 vpop 直到模型就绪（或超时）；就绪则写入 `cache`。
+ * 若期间用户真的悬停，正常 `triggerHover` 照常运行（可能再派发一次），两边都能收敛。
+ */
+function prewarmHoverKey(doc: Document, key: HoverKey, timeoutMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const cached = cache.get(key);
+    if (cached && cached.isConnected) {
+      resolve(true);
+      return;
+    }
+    const wrapper = resolveOriginalWrapper(doc, key);
+    if (!wrapper) {
+      resolve(false);
+      return;
+    }
+    const immediate = findReadyVpop(wrapper, key);
+    if (immediate) {
+      cache.set(key, immediate);
+      resolve(true);
+      return;
+    }
+    dispatchHover(wrapper, key);
+    const rendered = wrapper.querySelector('.v-popover');
+    if (rendered) normalizeVpopProtocols(rendered);
+
+    let done = false;
+    let observer: MutationObserver | null = null;
+    let pollTimer: ReturnType<typeof setTimeout> | null = null;
+    let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
+    const finish = (ok: boolean): void => {
+      if (done) return;
+      done = true;
+      if (observer) {
+        observer.disconnect();
+        observer = null;
+      }
+      if (pollTimer !== null) {
+        clearTimeout(pollTimer);
+        pollTimer = null;
+      }
+      if (deadlineTimer !== null) {
+        clearTimeout(deadlineTimer);
+        deadlineTimer = null;
+      }
+      resolve(ok);
+    };
+    const check = (): void => {
+      if (done) return;
+      const ready = findReadyVpop(wrapper, key);
+      if (ready) {
+        cache.set(key, ready);
+        finish(true);
+        return;
+      }
+      if (pollTimer === null) {
+        pollTimer = setTimeout(() => {
+          pollTimer = null;
+          check();
+        }, 150);
+      }
+    };
+    if (typeof MutationObserver !== 'undefined') {
+      observer = new MutationObserver(() => check());
+      try {
+        observer.observe(wrapper, {
+          childList: true,
+          subtree: true,
+          characterData: true,
+          attributes: true,
+          attributeFilter: ['src', 'data-src', 'style', 'class'],
+        });
+      } catch {
+        observer = null;
+      }
+    }
+    deadlineTimer = setTimeout(() => finish(false), timeoutMs);
+    check();
+  });
+}
+
+export function scheduleHoverPrewarm(doc: Document): () => void {
+  const win = doc.defaultView ?? (typeof window !== 'undefined' ? window : null);
+  if (!win || typeof win.requestIdleCallback !== 'function') return () => undefined;
+  let stopped = false;
+  let idleId: number | null = null;
+  const timers = new Set<ReturnType<typeof setTimeout>>();
+  const attempts = new Map<HoverKey, number>();
+  const later = (fn: () => void, ms: number): void => {
+    const timer = setTimeout(() => {
+      timers.delete(timer);
+      if (!stopped) fn();
+    }, ms);
+    timers.add(timer);
+  };
+  const prewarmOne = (key: HoverKey): void => {
+    if (stopped) return;
+    const cached = cache.get(key);
+    if (cached && cached.isConnected) return;
+    if (doc.visibilityState === 'hidden') return;
+    if (!resolveOriginalWrapper(doc, key)) return;
+    const attempt = (attempts.get(key) ?? 0) + 1;
+    attempts.set(key, attempt);
+    void prewarmHoverKey(doc, key, PREWARM_ATTEMPT_TIMEOUT_MS).then((ok) => {
+      if (ok || stopped || attempt >= PREWARM_MAX_ATTEMPTS) return;
+      later(() => prewarmOne(key), PREWARM_RETRY_MS);
+    });
+  };
+  const runQueue = (index: number): void => {
+    if (stopped || index >= HOVER_PREWARM_KEYS.length) return;
+    prewarmOne(HOVER_PREWARM_KEYS[index]!);
+    later(() => runQueue(index + 1), PREWARM_GAP_MS);
+  };
+  const startIdle = (): void => {
+    if (stopped) return;
+    idleId = win.requestIdleCallback(
+      () => {
+        idleId = null;
+        if (!stopped) runQueue(0);
+      },
+      { timeout: 2000 },
+    );
+  };
+  const onLoad = (): void => {
+    startIdle();
+  };
+  if (doc.readyState === 'complete') startIdle();
+  else win.addEventListener('load', onLoad, { once: true });
+  return () => {
+    stopped = true;
+    if (idleId !== null) {
+      try {
+        win.cancelIdleCallback?.(idleId);
+      } catch {
+        // 忽略
+      }
+      idleId = null;
+    }
+    win.removeEventListener('load', onLoad);
+    for (const timer of timers) clearTimeout(timer);
+    timers.clear();
+  };
+}
+
 /** 原站动作等待上限（ms；切换 tab / 文件夹后等内容刷新，B站 收藏夹切换是异步接口） */
 const ACTION_WAIT_MS = 2500;
 /** 订阅 / 头像操作等无明确内容变化的动作：固定等一小段让原站处理完 */
 const ACTION_SETTLE_MS = 450;
 /** 切换后内容为空（空收藏夹 / 空 tab）时，连续空这么久才认为确实为空 */
-const ACTION_EMPTY_STABLE_MS = 400;
+const ACTION_EMPTY_STABLE_MS = 160;
+/** 内容签名变化后的稳定复核间隔（ms）：一帧足以让同一批 DOM 更新落定（原 30ms） */
+const ACTION_STABLE_MS = 16;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** 收藏夹 tab 列表（不含「全部收藏夹」）；与 `extractFav` / `actionTarget` 同一组选择器 */
+function favFolderEls(vpop: Element): HTMLElement[] {
+  const nav = vpop.querySelector('.favorite-panel-popover__nav') ?? vpop;
+  return Array.from(nav.querySelectorAll<HTMLElement>('.tab-item:not(.tab-item--all)'));
+}
+
+/** 收藏夹名（与 `extractFav` 同一口径：标题元素文本 → title 属性 → 整个 tab 文本） */
+function favFolderName(el: Element): string {
+  const titleEl = el.querySelector('.tab-item__title');
+  return (
+    (titleEl?.textContent ?? '').replace(/\s+/g, ' ').trim() ||
+    (titleEl?.getAttribute('title') ?? '').trim() ||
+    (el.textContent ?? '').replace(/\s+/g, ' ').trim()
+  );
 }
 
 /**
@@ -375,7 +688,12 @@ function expectedFavDataMod(folderName: string): string | null {
   return 'top_right_bar_window_custom_collection';
 }
 
-/** 切换类动作是否已生效（高亮已切 + 内容确实换成新列表 + 归属正确 + 连续两次签名一致 / 稳定为空） */
+/**
+ * 切换类动作是否已生效（高亮已切 + 内容确实换成新列表 + 归属正确 + 连续两次签名一致 / 稳定为空）。
+ *
+ * ADR 0074：不再每次变化都跑整份 `extractHoverPanel`（含全部文件夹 + 最多 24 张卡片的字段提取），
+ * 改成与提取器同源的轻量 DOM 探针（active class / 卡片数 / 首卡 data-mod / 标题签名）。
+ */
 function actionSettled(
   key: HoverKey,
   vpop: Element,
@@ -384,33 +702,42 @@ function actionSettled(
   state: ActionWaitState,
 ): boolean {
   try {
-    const extracted = extractHoverPanel(key, vpop);
-    if (!extracted) return false;
-    let activeOk = false;
     let itemCount = 0;
     if (action.type === 'historyTab') {
-      activeOk = extracted.kind === 'historyList' && extracted.activeTab === action.index;
-      if (extracted.kind === 'historyList') itemCount = extracted.items.length;
+      const tabs = vpop.querySelectorAll<HTMLElement>('.header-tabs-panel__item');
+      if (!tabs[action.index]?.classList.contains('header-tabs-panel__item--active')) {
+        state.emptySince = 0;
+        state.lastSig = '';
+        return false;
+      }
+      const cards = vpop.querySelectorAll('a.header-history-card');
+      itemCount =
+        cards.length > 0
+          ? cards.length
+          : Array.from(vpop.querySelectorAll('a[href]')).filter(
+              (a) => a.querySelector('[class*="header-history"]') !== null,
+            ).length;
     } else if (action.type === 'favFolder') {
-      activeOk = extracted.kind === 'favPanel' && extracted.folders[action.index]?.active === true;
-      if (extracted.kind === 'favPanel') {
-        itemCount = extracted.items.length;
+      const activeEl = favFolderEls(vpop)[action.index];
+      if (!activeEl?.classList.contains('tab-item--active')) {
+        state.emptySince = 0;
+        state.lastSig = '';
+        return false;
+      }
+      const cards = vpop.querySelectorAll('a.header-fav-card');
+      itemCount = cards.length;
+      if (itemCount > 0) {
         // ⚠️ B站 收藏夹接口可能乱序返回（点稍后再看后再点别的文件夹，旧请求后到把内容覆盖成别的文件夹）→
         // 用卡片 `data-mod` 校验归属：view_later / default_collection / custom_collection
-        const folderName = extracted.folders[action.index]?.name ?? '';
-        const expected = expectedFavDataMod(folderName);
-        const card = vpop.querySelector('a.header-fav-card');
-        const mod = card?.getAttribute('data-mod') ?? '';
+        const expected = expectedFavDataMod(favFolderName(activeEl));
+        const mod = cards[0]?.getAttribute('data-mod') ?? '';
         if (expected && mod && mod !== expected) {
           state.emptySince = 0;
           state.lastSig = '';
           return false;
         }
       }
-    }
-    if (!activeOk) {
-      state.emptySince = 0;
-      state.lastSig = '';
+    } else {
       return false;
     }
     // ⚠️ 关键：B站 点文件夹后「高亮」立即切换、视频列表是异步拉取的 → 必须等内容签名变化
@@ -428,7 +755,7 @@ function actionSettled(
       return Date.now() - state.emptySince >= ACTION_EMPTY_STABLE_MS;
     }
     state.emptySince = 0;
-    // 连续两次轮询签名一致才算稳定（防止异步列表分两批渲染时拿到半截内容）
+    // 连续两次检查签名一致才算稳定（防止异步列表分两批渲染时拿到半截内容）
     const stable = sig === state.lastSig;
     state.lastSig = sig;
     return stable;
@@ -438,18 +765,134 @@ function actionSettled(
 }
 
 /**
+ * 等待切换类动作生效（ADR 0073 / 0074）：MutationObserver 驱动 + 一帧稳定复核 + 120ms 兜底轮询。
+ *
+ * 旧实现 `while (sleep(60)) actionSettled()`：每 60ms 整份 `extractHoverPanel`，且必须再等
+ * 一个 60ms 周期确认签名稳定 —— 收藏夹切换本来要等 B站 异步接口（~350ms），旧实现再叠加
+ * 最多 120ms 轮询/稳定延迟与数十次重复提取。现在 B站 DOM 一变就立刻检查（0ms 合并），
+ * 内容变化后一帧（16ms）复核稳定即返回；支持 `AbortSignal`：用户连续点击时旧等待立刻收尾。
+ */
+function waitForActionSettled(
+  key: HoverKey,
+  vpop: Element,
+  action: HoverAction,
+  beforeSig: string,
+  timeoutMs: number,
+  signal?: AbortSignal | undefined,
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve(false);
+      return;
+    }
+    const started = Date.now();
+    const state: ActionWaitState = { emptySince: 0, lastSig: beforeSig };
+    let done = false;
+    let observer: MutationObserver | null = null;
+    let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
+    let pollTimer: ReturnType<typeof setTimeout> | null = null;
+    let checkTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const onAbort = (): void => finish(false);
+    const cleanup = (): void => {
+      if (observer) {
+        observer.disconnect();
+        observer = null;
+      }
+      if (timeoutTimer !== null) {
+        clearTimeout(timeoutTimer);
+        timeoutTimer = null;
+      }
+      if (pollTimer !== null) {
+        clearTimeout(pollTimer);
+        pollTimer = null;
+      }
+      if (checkTimer !== null) {
+        clearTimeout(checkTimer);
+        checkTimer = null;
+      }
+      signal?.removeEventListener('abort', onAbort);
+    };
+    const finish = (settled: boolean): void => {
+      if (done) return;
+      done = true;
+      cleanup();
+      resolve(settled);
+    };
+    const check = (): void => {
+      checkTimer = null;
+      if (done) return;
+      const prevSig = state.lastSig;
+      if (actionSettled(key, vpop, action, beforeSig, state)) {
+        finish(true);
+        return;
+      }
+      if (Date.now() - started >= timeoutMs) {
+        finish(false);
+        return;
+      }
+      // 内容签名刚变化 → 一帧后复核一次稳定性（不必等兜底轮询）
+      if (state.lastSig !== prevSig && checkTimer === null) {
+        checkTimer = setTimeout(() => {
+          checkTimer = null;
+          check();
+        }, ACTION_STABLE_MS);
+      }
+    };
+    const scheduleCheck = (delay = 0): void => {
+      if (done || checkTimer !== null) return;
+      checkTimer = setTimeout(() => {
+        checkTimer = null;
+        check();
+      }, delay);
+    };
+
+    if (typeof MutationObserver !== 'undefined') {
+      observer = new MutationObserver(() => scheduleCheck(0));
+      try {
+        observer.observe(vpop, {
+          childList: true,
+          subtree: true,
+          characterData: true,
+          attributes: true,
+          attributeFilter: ['class', 'data-mod', 'href'],
+        });
+      } catch {
+        observer = null;
+      }
+    }
+    signal?.addEventListener('abort', onAbort, { once: true });
+    timeoutTimer = setTimeout(() => finish(false), timeoutMs);
+    const poll = (): void => {
+      if (done) return;
+      if (checkTimer === null) check();
+      if (!done) pollTimer = setTimeout(poll, 120);
+    };
+    pollTimer = setTimeout(poll, 120);
+    scheduleCheck(0);
+  });
+}
+
+/**
  * 在**隐藏的原站 `.v-popover`** 上执行一个动作（派发 click，复用 B站 自己的处理逻辑）：
- * - `historyTab` / `favFolder`：点击后轮询直到高亮切换 **且视频内容签名变化 + 归属正确 + 稳定**（上限 2500ms）
- *   → 调用方重新 extract；
+ * - `historyTab` / `favFolder`：点击后等 MutationObserver 直到高亮切换 **且视频内容签名变化
+ *   + 归属正确 + 稳定**（上限 2500ms）→ 调用方重新 extract；点当前已激活的 tab 直接返回；
  * - `matchSubscribe` / `avatarAction`：点击后固定等 450ms 让原站处理完 → 调用方重新 extract。
- * 找不到 vpop / 目标节点 → 返回 null（调用方保持旧模型，不报错）。
+ * 找不到 vpop / 目标节点 / 已被 `signal` 取消 → 返回 null（调用方保持旧模型，不报错）。
+ * `onSettled(settled)` 在等待结束时回调：`false` = 超时或被取消（调用方据此避免写错缓存）。
  */
 export async function triggerHoverAction(
   doc: Document,
   key: HoverKey,
   action: HoverAction,
+  opts: {
+    signal?: AbortSignal | undefined;
+    onSettled?: ((settled: boolean) => void) | undefined;
+  } = {},
 ): Promise<Element | null> {
   try {
+    const signal = opts.signal;
+    if (signal?.aborted) return null;
     const wrapper = resolveOriginalWrapper(doc, key);
     const cached = cache.get(key);
     const vpop =
@@ -459,18 +902,26 @@ export async function triggerHoverAction(
     if (!vpop) return null;
     const target = actionTarget(vpop, action);
     if (!target) return null;
+    if (action.type === 'historyTab' || action.type === 'favFolder') {
+      const activeCls =
+        action.type === 'favFolder' ? 'tab-item--active' : 'header-tabs-panel__item--active';
+      // 已激活的 tab：无需再点（否则要空等 2.5s 内容签名变化）
+      if (target.classList.contains(activeCls)) return vpop;
+    }
     const beforeSig = contentSignature(vpop);
     target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    if (signal?.aborted) return null;
+    let settled = true;
     if (action.type === 'historyTab' || action.type === 'favFolder') {
-      const started = Date.now();
-      const state: ActionWaitState = { emptySince: 0, lastSig: beforeSig };
-      while (Date.now() - started < ACTION_WAIT_MS) {
-        await sleep(60);
-        if (actionSettled(key, vpop, action, beforeSig, state)) break;
-      }
+      settled = await waitForActionSettled(key, vpop, action, beforeSig, ACTION_WAIT_MS, signal);
     } else {
       await sleep(ACTION_SETTLE_MS);
     }
+    if (signal?.aborted) {
+      opts.onSettled?.(false);
+      return null;
+    }
+    opts.onSettled?.(settled);
     const latest = wrapper?.querySelector('.v-popover') ?? null;
     return latest ?? vpop;
   } catch {

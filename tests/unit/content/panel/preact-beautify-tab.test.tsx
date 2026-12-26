@@ -158,7 +158,7 @@ describe('mountPreactTab / unmountPreactTab', () => {
     const radius = rowFor(container, '卡片圆角');
     expect(radius.className).toBe('row slider-row');
     expect(radius.querySelector('.slider-box .slider-input')?.getAttribute('type')).toBe('range');
-    expect(radius.querySelector('.slider-value')?.textContent).toBe('16px');
+    expect(radius.querySelector('.slider-value')?.textContent).toBe('18px');
 
     const master = rowFor(container, '美化');
     expect(master.querySelector('.switch .knob')).not.toBeNull();

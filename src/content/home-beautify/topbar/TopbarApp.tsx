@@ -27,6 +27,7 @@ import {
   type SearchPanelAction,
   type SearchPanelData,
 } from '../search-proxy';
+import { scheduleHoverPrewarm } from '../hover-proxy';
 import {
   FALLBACK_TOPBAR_DATA,
   NAV_VISIBLE,
@@ -164,16 +165,26 @@ export function TopbarApp(props: TopbarAppProps): JSX.Element {
     if (q === '') return;
     setSearchQuery(q);
     closeSearchPanel();
-    // 先走原站提交出口（写搜索历史 + 原站跳转），再以 navigate 兜底（jsdom / 原站缺省）
-    submitOriginalSearch(doc, q);
-    navigate(`https://search.bilibili.com/all?keyword=${encodeURIComponent(q)}`);
+    // 先走原站提交出口（写搜索历史 + 由 B站 自己在新标签页打开搜索结果）；
+    // 只有原站出口不可用（jsdom / 原站结构缺失）时才用当前页跳转兜底（ADR 0073）——
+    // 旧实现无论原站是否处理都再 navigate 一次，导致当前页 + 新标签页都变成搜索结果页。
+    const handled = submitOriginalSearch(doc, q);
+    if (!handled) navigate(`https://search.bilibili.com/all?keyword=${encodeURIComponent(q)}`);
   }
 
   function handleSearchInput(value: string): void {
     setSearchQuery(value);
     if (openPopover !== null) closePopover(false);
     hover.close();
-    requestPanel(value, 140);
+    // 防抖 100ms（原 140ms）：B站 自己的 suggest 接口通常 100–300ms，缩短等待让联想更快跟上输入
+    requestPanel(value, 100);
+  }
+
+  /** 清除搜索框（有内容时显示的「×」，v3.2 恢复；对齐 B站 原版：清空 + 关闭联想 + 保持焦点） */
+  function handleSearchClear(): void {
+    setSearchQuery('');
+    closeSearchPanel();
+    focusEl(searchInputRef.current);
   }
 
   function handleSearchFocus(): void {
@@ -182,7 +193,7 @@ export function TopbarApp(props: TopbarAppProps): JSX.Element {
 
   function handleSearchKeyDown(ev: JSX.TargetedKeyboardEvent<HTMLInputElement>): void {
     if (!searchPanelOpen) return;
-    const items = flattenSearchPanel(searchPanel);
+    const items = flattenSearchPanel(searchPanel, searchQuery);
     if (items.length === 0) return;
     if (ev.key === 'ArrowDown') {
       ev.preventDefault();
@@ -358,7 +369,7 @@ export function TopbarApp(props: TopbarAppProps): JSX.Element {
     };
   }, []);
 
-  // 卸载：清搜索联想防抖计时器并让迟到结果失效
+  // 挂载：清搜索联想防抖计时器并让迟到结果失效
   useEffect(() => {
     return () => {
       searchSeqRef.current += 1;
@@ -368,6 +379,10 @@ export function TopbarApp(props: TopbarAppProps): JSX.Element {
       }
     };
   }, []);
+
+  // 空闲预取悬停浮层（ADR 0076）：页面空闲后依次触发隐藏原站入口的 hover，
+  // 让动态 / 收藏 / 历史等浮层数据在首次悬停前就绪（否则首次要等原站接口 300–800ms）。
+  useEffect(() => scheduleHoverPrewarm(doc), [doc]);
 
   // 面板桥（ADR 0061）：`documentElement` 上的 ready / open / update 属性 → 按钮显隐 / 激活态 / 小圆点
   useEffect(() => {
@@ -418,7 +433,8 @@ export function TopbarApp(props: TopbarAppProps): JSX.Element {
     lastDataRef.current = data;
     closePopover(false);
     setSearchOpen(false);
-    setSearchQuery('');
+    // ⚠️ 不清空 searchQuery（ADR 0076）：搜索结果页预填的关键词 / 用户正在输入的内容
+    // 会被 header 数据异步补读（startDataWait → setData）触发本 effect 清空。
     closeSearchPanel();
     setSearchPanel(null);
     setChannelsExpanded(false);
@@ -451,6 +467,7 @@ export function TopbarApp(props: TopbarAppProps): JSX.Element {
           toggleRef={searchToggleRef}
           onToggle={toggleSearch}
           onInput={handleSearchInput}
+          onClear={handleSearchClear}
           onFocus={handleSearchFocus}
           onKeyDown={handleSearchKeyDown}
           onSubmit={handleSearchSubmit}
@@ -458,6 +475,7 @@ export function TopbarApp(props: TopbarAppProps): JSX.Element {
           <SearchPanel
             data={searchPanel}
             open={searchPanelOpen}
+            query={searchQuery}
             activeIndex={searchActive}
             onSelect={searchNavigate}
             onHoverIndex={(index) => setSearchActive(index)}

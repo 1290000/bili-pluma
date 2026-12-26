@@ -2,7 +2,7 @@
  * 首页美化的 content 侧状态读取与 `storage.onChanged` 折叠（纯函数）。
  *
  * 状态形状 `{ enabled, settings }`：
- * - `enabled` 严格 `=== true`（fail-closed，与存储层同语义）；
+ * - `enabled` 仅显式 `false` 才算关（用户 2026-12-26 调整：美化默认开）；
  * - `settings` 一律过 `normalizeHomeBeautifySettings()`（唯一归一化在 shared/types）。
  */
 
@@ -13,8 +13,7 @@ import {
 import {
   HOME_BEAUTIFY_ENABLED_KEY,
   HOME_BEAUTIFY_SETTINGS_KEY,
-  readHomeBeautifyEnabled,
-  readRawHomeBeautifySettings,
+  readRawHomeBeautifyPair,
 } from '@platform/storage/ui-prefs-store';
 
 /** 首页美化的完整状态（总开关 + 5 个视觉参数） */
@@ -29,19 +28,19 @@ export interface HomeBeautifyStorageChanges {
 }
 
 /**
- * 读一次完整状态：总开关（严格 `=== true`）+ 原始设置（归一化）。
+ * 读一次完整状态：总开关（仅显式 `false` 算关）+ 原始设置（归一化）。
  *
- * 两个读都自带 `.catch`，这里再兜一层：读取失败时回落
- * `{ enabled: false, settings: 默认值 }`，绝不抛错、绝不误开。
+ * 两个键**一次 `storage.get` 取回**（ADR 0072；`readRawHomeBeautifyPair` 内部已 catch），
+ * 读取失败时回落 `{ enabled: true, settings: 默认值 }`（默认开，不因瞬时读失败误关）。
  */
 export async function readHomeBeautifyState(): Promise<HomeBeautifyState> {
-  const [enabled, rawSettings] = await Promise.all([
-    readHomeBeautifyEnabled().catch(() => false),
-    readRawHomeBeautifySettings().catch(() => undefined),
-  ]);
+  const raw = await readRawHomeBeautifyPair().catch(() => ({
+    enabled: undefined,
+    settings: undefined,
+  }));
   return {
-    enabled: enabled === true,
-    settings: normalizeHomeBeautifySettings(rawSettings),
+    enabled: raw.enabled !== false,
+    settings: normalizeHomeBeautifySettings(raw.settings),
   };
 }
 
@@ -49,7 +48,7 @@ export async function readHomeBeautifyState(): Promise<HomeBeautifyState> {
  * 把一次 `storage.onChanged` 的 `changes` 折进当前状态（纯函数，不改入参）。
  *
  * - 只认两个美化键；都不在 `changes` 里 → 原样返回 `prev`；
- * - `enabled` 严格 `=== true`（键被删除 / 非布尔都算关）；
+ * - `enabled` 仅显式 `false` 算关（键被删除 / 非布尔都按默认开）；
  * - `settings` 重新 `normalizeHomeBeautifySettings`（键被删除 → 全默认）。
  */
 export function applyHomeBeautifyChange(
@@ -59,7 +58,7 @@ export function applyHomeBeautifyChange(
   const enabledChange = changes[HOME_BEAUTIFY_ENABLED_KEY];
   const settingsChange = changes[HOME_BEAUTIFY_SETTINGS_KEY];
   if (!enabledChange && !settingsChange) return prev;
-  const enabled = enabledChange ? enabledChange.newValue === true : prev.enabled;
+  const enabled = enabledChange ? enabledChange.newValue !== false : prev.enabled;
   const settings = settingsChange
     ? normalizeHomeBeautifySettings(settingsChange.newValue)
     : prev.settings;

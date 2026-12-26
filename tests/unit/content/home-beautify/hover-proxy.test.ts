@@ -24,15 +24,19 @@ import {
   DISPATCH_SELECTORS,
   HOVER_CLOSE_DELAY,
   HOVER_OPEN_DELAY,
+  HOVER_PREWARM_KEYS,
   HOVER_WAIT_MS,
   ORIG_HOVER_WRAPPERS,
   normalizeVpopProtocols,
+  readFavFolderCache,
   readHoverModel,
   requestMoreDynamic,
   resetHoverCache,
   resolveOriginalWrapper,
+  scheduleHoverPrewarm,
   triggerHover,
   triggerHoverAction,
+  writeFavFolderCache,
 } from '../../../../src/content/home-beautify/hover-proxy';
 
 const GAME_VPOP_HTML = [
@@ -65,8 +69,8 @@ afterEach(() => {
 });
 
 describe('常量与选择器', () => {
-  it('延迟常量：开 250 / 关 150 / 等待 4000', () => {
-    expect(HOVER_OPEN_DELAY).toBe(250);
+  it('延迟常量：开 120 / 关 150 / 等待 4000', () => {
+    expect(HOVER_OPEN_DELAY).toBe(120);
     expect(HOVER_CLOSE_DELAY).toBe(150);
     expect(HOVER_WAIT_MS).toBe(4000);
   });
@@ -865,5 +869,163 @@ describe('动态浮层下滑加载更多 + 头像数字稳定等待', () => {
     const second = readHoverModel(document, 'avatar');
     if (second?.kind !== 'accountPanel') throw new Error('kind');
     expect(second.stats.find((s) => s.label === '关注')?.value).toBe('100');
+  });
+});
+
+describe('ADR 0074：收藏夹切换提速（缓存 / 已激活直返 / 可取消）', () => {
+  function favWrapper(): { vp: HTMLElement; folders: HTMLElement[] } {
+    const wrap = document.createElement('div');
+    wrap.className = 'v-popover-wrap favorite-entry';
+    const vp = document.createElement('div');
+    vp.className = 'v-popover';
+    vp.innerHTML = [
+      '<div class="favorite-panel-popover"><div class="favorite-panel-popover__nav">',
+      '<div class="tab-item tab-item--active"><span class="tab-item__title">默认收藏夹</span></div>',
+      '<div class="tab-item"><span class="tab-item__title">歌</span></div>',
+      '</div><div class="favorite-panel-popover__content"><div class="content-scroll">',
+      '<a class="header-fav-card" data-mod="top_right_bar_window_default_collection" href="//www.bilibili.com/video/BV1old/"><div class="header-fav-card__info--title">旧视频</div></a>',
+      '</div></div></div>',
+    ].join('');
+    wrap.appendChild(vp);
+    document.body.appendChild(wrap);
+    return { vp, folders: Array.from(vp.querySelectorAll<HTMLElement>('.tab-item')) };
+  }
+
+  it('收藏夹内容缓存：读写、空列表区分、LRU 上限 24、resetHoverCache 清空', () => {
+    writeFavFolderCache('歌', [{ title: 'A', href: 'https://www.bilibili.com/video/BV1a/' }]);
+    expect(readFavFolderCache('歌')?.[0]?.title).toBe('A');
+    expect(readFavFolderCache('未访问')).toBeNull();
+    writeFavFolderCache('空收藏夹', []);
+    expect(readFavFolderCache('空收藏夹')).toEqual([]);
+    for (let i = 0; i < 30; i++) {
+      writeFavFolderCache(`f${i}`, [
+        { title: `T${i}`, href: `https://www.bilibili.com/video/BV1x${i}/` },
+      ]);
+    }
+    expect(readFavFolderCache('歌')).toBeNull();
+    expect(readFavFolderCache('f29')?.[0]?.title).toBe('T29');
+    expect(readFavFolderCache('f5')).toBeNull();
+    resetHoverCache();
+    expect(readFavFolderCache('f29')).toBeNull();
+  });
+
+  it('点当前已激活的收藏夹：不派发 click、不等待（旧实现会空等 2.5s 内容签名变化）', async () => {
+    const { vp, folders } = favWrapper();
+    let clicked = 0;
+    folders[0]?.addEventListener('click', () => {
+      clicked += 1;
+    });
+    const started = Date.now();
+    const latest = await triggerHoverAction(document, 'fav', { type: 'favFolder', index: 0 });
+    expect(latest).toBe(vp);
+    expect(clicked).toBe(0);
+    expect(Date.now() - started).toBeLessThan(80);
+  });
+
+  it('AbortSignal：连续点击时取消旧等待，立刻返回 null 并回调 onSettled(false)', async () => {
+    const { vp, folders } = favWrapper();
+    folders[1]?.addEventListener('click', () => {
+      folders[0]?.classList.remove('tab-item--active');
+      folders[1]?.classList.add('tab-item--active');
+      setTimeout(() => {
+        const scroll = vp.querySelector('.content-scroll');
+        if (scroll) {
+          scroll.innerHTML =
+            '<a class="header-fav-card" data-mod="top_right_bar_window_custom_collection" href="//www.bilibili.com/video/BV1new/"><div class="header-fav-card__info--title">新视频</div></a>';
+        }
+      }, 400);
+    });
+    const controller = new AbortController();
+    const settled: boolean[] = [];
+    const started = Date.now();
+    const pending = triggerHoverAction(
+      document,
+      'fav',
+      { type: 'favFolder', index: 1 },
+      { signal: controller.signal, onSettled: (v) => settled.push(v) },
+    );
+    setTimeout(() => controller.abort(), 30);
+    const latest = await pending;
+    expect(latest).toBeNull();
+    expect(settled).toEqual([false]);
+    expect(Date.now() - started).toBeLessThan(220);
+  });
+});
+
+describe('ADR 0076：悬停浮层空闲预取（首次悬停提速）', () => {
+  it('空闲回调后按顺序预取：动态隐藏 vpop 在首次悬停前就绪并进缓存，首次悬停不再派发 mouseenter', async () => {
+    const wrap = makeLazyWrapper('dynamic-entry');
+    let enters = 0;
+    wrap.addEventListener('mouseenter', () => {
+      enters += 1;
+    });
+    const win = window as unknown as Record<string, unknown>;
+    const origRic = win.requestIdleCallback;
+    const origCancel = win.cancelIdleCallback;
+    win.requestIdleCallback = (cb: () => void) => {
+      cb();
+      return 1;
+    };
+    win.cancelIdleCallback = () => undefined;
+    try {
+      const stop = scheduleHoverPrewarm(document);
+      await new Promise((r) => setTimeout(r, 40));
+      expect(enters).toBe(1);
+      expect(readHoverModel(document, 'dynamic')).not.toBeNull();
+      // 用户首次悬停：直接命中缓存，不再等接口 / 不再派发
+      const vpop = await triggerHover(document, 'dynamic', { timeoutMs: 200 });
+      expect(vpop).not.toBeNull();
+      expect(enters).toBe(1);
+      stop();
+    } finally {
+      win.requestIdleCallback = origRic;
+      win.cancelIdleCallback = origCancel;
+    }
+  });
+
+  it('取消后不再继续预取后续入口', async () => {
+    const dynamic = makeLazyWrapper('dynamic-entry');
+    const fav = makeLazyWrapper('favorite-entry');
+    let favEnters = 0;
+    fav.addEventListener('mouseenter', () => {
+      favEnters += 1;
+    });
+    const win = window as unknown as Record<string, unknown>;
+    const origRic = win.requestIdleCallback;
+    const origCancel = win.cancelIdleCallback;
+    const holder: { cb: (() => void) | null } = { cb: null };
+    win.requestIdleCallback = (cb: () => void) => {
+      holder.cb = cb;
+      return 1;
+    };
+    win.cancelIdleCallback = () => undefined;
+    try {
+      const stop = scheduleHoverPrewarm(document);
+      expect(holder.cb).not.toBeNull();
+      stop();
+      holder.cb?.();
+      await new Promise((r) => setTimeout(r, 40));
+      expect(dynamic.querySelector('.v-popover')).toBeNull();
+      expect(favEnters).toBe(0);
+    } finally {
+      win.requestIdleCallback = origRic;
+      win.cancelIdleCallback = origCancel;
+    }
+  });
+
+  it('预取顺序：动态 / 收藏 / 历史 / 消息 / 头像优先，覆盖全部 10 个入口', () => {
+    expect(HOVER_PREWARM_KEYS.slice(0, 5)).toEqual(['dynamic', 'fav', 'history', 'msg', 'avatar']);
+    expect([...HOVER_PREWARM_KEYS].sort()).toEqual(Object.keys(ORIG_HOVER_WRAPPERS).sort());
+  });
+
+  it('无 requestIdleCallback 环境（jsdom 默认）→ 不预取、返回可调用取消函数', () => {
+    const wrap = makeLazyWrapper('dynamic-entry');
+    let enters = 0;
+    wrap.addEventListener('mouseenter', () => {
+      enters += 1;
+    });
+    const stop = scheduleHoverPrewarm(document);
+    stop();
+    expect(enters).toBe(0);
   });
 });

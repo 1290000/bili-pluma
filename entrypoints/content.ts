@@ -408,7 +408,7 @@ let pcdnFilterKnown = false;
  * 默认 `true`；只有显式关过才不画。读到之前先按 `true` 处理 ——
  * 反正角标本来就要等 `page/activate` 回来才出现，这几毫秒看不出来。
  */
-let badgeEnabled = true;
+let badgeEnabled = false;
 
 /**
  * PGC 完整流缓存是否已经尝试下发过（ADR 0020）。
@@ -2660,8 +2660,8 @@ function report(): void {
       /**
        * 候选过滤开关（ADR 0038）：**每次页面加载读一次**，随 `cfg` 下发。
        *
-       * 默认 `false`（`readPcdnFilterEnabled()` 是 `=== true` 语义），
-       * 所以"没配过 / 存储被清 / 读失败"三种情况都是不过滤 —— 保守方向正确。
+       * 默认 `true`（`readPcdnFilterEnabled()` 是 `!== false` 语义；用户 2026-12-26 调整），
+       * 显式存 `false` 才不过滤。
        */
       pcdnFilterKnown = await readPcdnFilterEnabled();
       /**
@@ -3610,7 +3610,7 @@ export default defineContentScript({
      *
      * 脚本 `document_start` 就注入，读 storage 是异步的。在读到之前**必须先有一个确定
      * 的初值**，否则主世界的观察器可能拿不到属性、或读到上一次会话的残留 ——
-     * 默认关（`'0'`，fail-closed）保证"读到之前什么都不显示"。
+     * 先置 `'0'` 保持保守，异步读到真实值（默认开，除非用户显式关）后立即切换。
      */
     document.documentElement.setAttribute('data-pluma-comment-ip', '0');
     void readCommentIpEnabled()
@@ -3632,8 +3632,8 @@ export default defineContentScript({
      *
      * ## 先同步置 '0' 再异步读
      *
-     * `document_start` 注入、读 storage 是异步的。读到之前必须有确定初值 ——
-     * 默认关（fail-closed）保证"读到之前不改评论区排版"。
+     * `document_start` 注入、读 storage 是异步的。读到之前先置 `'0'` 保持保守，
+     * 异步读到真实值（默认开，除非用户显式关）后立即切换。
      */
     document.documentElement.setAttribute('data-pluma-comment-tree', '0');
     void readCommentTreeEnabled()
@@ -3734,7 +3734,7 @@ export default defineContentScript({
        */
       const filterChange = changes[PCDN_FILTER_ENABLED_KEY];
       if (filterChange && proxyEnabledKnown !== null) {
-        const nextOn = filterChange.newValue === true;
+        const nextOn = filterChange.newValue !== false;
         if (nextOn !== pcdnFilterKnown) {
           pcdnFilterKnown = nextOn;
           /**
@@ -3807,7 +3807,7 @@ export default defineContentScript({
       if (commentIpChange) {
         document.documentElement.setAttribute(
           'data-pluma-comment-ip',
-          commentIpChange.newValue === true ? '1' : '0',
+          commentIpChange.newValue !== false ? '1' : '0',
         );
       }
 
@@ -3822,7 +3822,7 @@ export default defineContentScript({
       if (commentTreeChange) {
         document.documentElement.setAttribute(
           'data-pluma-comment-tree',
-          commentTreeChange.newValue === true ? '1' : '0',
+          commentTreeChange.newValue !== false ? '1' : '0',
         );
       }
 
@@ -3835,7 +3835,7 @@ export default defineContentScript({
 
       const change = changes[BADGE_ENABLED_KEY];
       if (!change) return;
-      badgeEnabled = change.newValue !== false;
+      badgeEnabled = change.newValue === true;
       paintBadge();
     });
     listenMainWorld();

@@ -8,8 +8,8 @@
 /** 扩散算法二选一，与上游 `AmbilightDiffusionMode` 取值域一致 */
 export type AmbilightDiffusion = 'gaussian' | 'poisson';
 
-/** 默认算法（对齐上游 `ambilightDiffusion: 'gaussian'`） */
-export const AMBILIGHT_DIFFUSION_DEFAULT: AmbilightDiffusion = 'gaussian';
+/** 默认算法（用户 2026-12-26 指定：默认泊松扩散） */
+export const AMBILIGHT_DIFFUSION_DEFAULT: AmbilightDiffusion = 'poisson';
 
 /** 存储白名单；非法字符串一律收敛到默认值 */
 export const AMBILIGHT_DIFFUSIONS: readonly AmbilightDiffusion[] = ['gaussian', 'poisson'];

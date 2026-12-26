@@ -7,10 +7,13 @@
  * 决定要不要渲染）。放在 `platform/storage/` 是因为它是"落盘 + 跨环境共享"，
  * 和 `stats-store` / `health-store` 同一性质。
  *
- * ## 默认值必须是"开"
+ * ## 默认值口径（用户 2026-12-26 统一调整）
  *
- * 只有**显式存过 `false`** 才算关。用 `=== false` 而不是 `!value`，
- * 否则第一次安装（键不存在）会把角标当成关掉的 —— 用户会以为功能坏了。
+ * - **默认开**（只有显式存过 `false` 才算关，`!== false`）：面板入口、屏蔽 PCDN 线路、
+ *   评论 IP 属地、树状楼中楼、视频环境光、首页美化；
+ * - **默认关**（只有显式存过 `true` 才算开，`=== true`）：使用取流账号播放、首页推荐流、
+ *   页内角标；净化选项（删除广告等）与分类默认值在 `clean-options.ts` 单一真相源；
+ * - 脏值 / 键不存在按各自默认值处理，不把非布尔 truthy 误当开关。
  */
 
 import {
@@ -28,12 +31,12 @@ const BADGE_KEY = 'pluma:badge-enabled';
 /** 供 content script 监听 `storage.onChanged` 时比对键名 */
 export const BADGE_ENABLED_KEY = BADGE_KEY;
 
-/** 角标是否显示。默认 `true`（见文件头注释） */
+/** 角标是否显示。默认 `false`（用户 2026-12-26 调整：页内角标默认关，`=== true` 才算开） */
 export async function readBadgeEnabled(): Promise<boolean> {
   const bag = await chrome.storage.local
     .get(BADGE_KEY)
     .catch(() => ({}) as Record<string, unknown>);
-  return bag[BADGE_KEY] !== false;
+  return bag[BADGE_KEY] === true;
 }
 
 export async function writeBadgeEnabled(enabled: boolean): Promise<void> {
@@ -143,14 +146,13 @@ export async function writeFeedAccountEnabled(enabled: boolean): Promise<void> {
  *
  * ## 为什么放在本文件（它其实不是"界面偏好"）
  *
- * 形态与 `FEED_ACCOUNT_ENABLED_KEY` 完全相同：布尔、**默认 `false`**、
- * content 侧读 + 设置页写、content 侧监听变化。为它单开一个 store 文件只是
+ * 形态与 `FEED_ACCOUNT_ENABLED_KEY` 相同（布尔、独立键、content 侧读 + 监听），
+ * 但默认值不同：本开关**默认 `true`**（用户 2026-12-26 调整：屏蔽 PCDN 线路默认开，`!== false` 语义）。
+ * 为它单开一个 store 文件只是
  * 把同一套五行代码换个地方放。⚠️ 但它改的是**取流行为**（会改写响应体的
  * `dash[].base_url` / `backup_url`），不是"页面长什么样" —— 所以：
  *
- * - **默认必须是 `false`**（`=== true` 语义），fail-closed。这是新增能力，
- *   用户不主动打开就保持原样；打开后改的是服务端下发的候选，属于"只减不增"
- *   的减法（ADR 0038）。
+ * - 默认开但**可显式关闭**：`false` 时完全不改响应体（`core/cdn/filter.ts` 判据）。
  * - 它的判据在 `core/cdn/filter.ts`，**不在本文件**：这里只存"用户想不想开"。
  *
  * ## 为什么要能被 `storage.onChanged` 热更新
@@ -164,12 +166,12 @@ const PCDN_FILTER_KEY = 'pluma:pcdn-filter-enabled';
 /** 供 content script 监听 `storage.onChanged` 时比对键名 */
 export const PCDN_FILTER_ENABLED_KEY = PCDN_FILTER_KEY;
 
-/** 是否把 PCDN 候选换成官方镜像。默认 `false`（新增能力，用户不打开就不改行为） */
+/** 是否把 PCDN 候选换成官方镜像。默认 `true`（用户 2026-12-26 调整：默认开，`!== false` 语义） */
 export async function readPcdnFilterEnabled(): Promise<boolean> {
   const bag = await chrome.storage.local
     .get(PCDN_FILTER_KEY)
     .catch(() => ({}) as Record<string, unknown>);
-  return bag[PCDN_FILTER_KEY] === true;
+  return bag[PCDN_FILTER_KEY] !== false;
 }
 
 export async function writePcdnFilterEnabled(enabled: boolean): Promise<void> {
@@ -179,28 +181,22 @@ export async function writePcdnFilterEnabled(enabled: boolean): Promise<void> {
 /**
  * 评论 IP 属地显示开关（2026-12-04，ADR 0049）。
  *
- * ## 默认关、fail-closed
+ * ## 默认开（用户 2026-12-26 调整默认设置）
  *
- * 这是**新增的显示类功能**，与「首页推荐流」「屏蔽 PCDN」同一纪律：
- * 用户不主动打开就保持原样（不显示任何属地）。语义是 `=== true`，
- * 拿不到数据（键不存在 / 读取失败）一律按关处理 ——
- * **宁可什么都不显示，也不要凭空显示一个"未知"或错的属地**。
- *
- * 它与角标 / 面板入口那种"默认开"的开关不同：那些是**状态回显 / 操作入口**，
- * 第一次装若被当成关的会让用户以为功能坏了；而本功能是**新增的展示**，
- * 默认开会让每条评论突然多一截文字，属于改变既有观感，所以默认关。
+ * `!== false` 语义：键不存在 / 读取失败按默认开处理，显式 `false` 才关闭。
+ * 拿不到评论数据时仍静默不显示，不编造属地。
  */
 const COMMENT_IP_KEY = 'pluma:comment-ip-enabled';
 
 /** 供 content script 监听 `storage.onChanged` 时比对键名 */
 export const COMMENT_IP_ENABLED_KEY = COMMENT_IP_KEY;
 
-/** 是否在每条评论旁显示 IP 属地。默认 `false`（新增显示功能，用户不打开就不显示） */
+/** 是否在每条评论旁显示 IP 属地。默认 `true`（用户 2026-12-26 调整：默认开） */
 export async function readCommentIpEnabled(): Promise<boolean> {
   const bag = await chrome.storage.local
     .get(COMMENT_IP_KEY)
     .catch(() => ({}) as Record<string, unknown>);
-  return bag[COMMENT_IP_KEY] === true;
+  return bag[COMMENT_IP_KEY] !== false;
 }
 
 export async function writeCommentIpEnabled(enabled: boolean): Promise<void> {
@@ -216,22 +212,22 @@ export async function writeCommentIpEnabled(enabled: boolean): Promise<void> {
  * IP 属地问「每条评论旁显示什么文本」，树状楼中楼问「楼中楼的父子层级怎么排」。
  * 用户完全可能只开其中一个 —— 所以**各用一个键、各一个镜像属性、各一个 registry**。
  *
- * ## 默认关、fail-closed（与 IP 属地同纪律）
+ * ## 默认开（用户 2026-12-26 调整默认设置）
  *
- * 新增展示功能，默认开会让用户评论区突然多出缩进 / 连线，属于改变既有观感，
- * 所以默认关（`=== true` 语义）；读数失败一律按关处理。
+ * 与 IP 属地同为默认开、`!== false` 语义；两者仍各用一个键、各一个镜像属性、
+ * 各一个 registry，互不派生。
  */
 const COMMENT_TREE_KEY = 'pluma:comment-tree-enabled';
 
 /** 供 content script 监听 `storage.onChanged` 时比对键名 */
 export const COMMENT_TREE_ENABLED_KEY = COMMENT_TREE_KEY;
 
-/** 是否启用树状楼中楼。默认 `false`（新增显示功能，用户不打开就不改排版） */
+/** 是否启用树状楼中楼。默认 `true`（用户 2026-12-26 调整：默认开） */
 export async function readCommentTreeEnabled(): Promise<boolean> {
   const bag = await chrome.storage.local
     .get(COMMENT_TREE_KEY)
     .catch(() => ({}) as Record<string, unknown>);
-  return bag[COMMENT_TREE_KEY] === true;
+  return bag[COMMENT_TREE_KEY] !== false;
 }
 
 export async function writeCommentTreeEnabled(enabled: boolean): Promise<void> {
@@ -285,13 +281,16 @@ export async function readRawCleanOptions(): Promise<unknown> {
  * 所以现在拆成两个函数，**写哪半就调哪个**，不要合成一个。
  */
 
-/** 只写布尔选项（保留已有的 hideCategories） */
-export async function writeCleanOptionFlags(options: Record<string, boolean>): Promise<void> {
+/** 只写布尔选项（保留已有的 hideCategories；未传且存储里没有时保留空数组） */
+export async function writeCleanOptionFlags(
+  options: Record<string, boolean>,
+  hideCategories?: string[],
+): Promise<void> {
   const bag = await chrome.storage.local
     .get(CLEAN_OPTIONS_KEY)
     .catch(() => ({}) as Record<string, unknown>);
   const raw = bag[CLEAN_OPTIONS_KEY] as Record<string, unknown> | undefined;
-  const prevCats = Array.isArray(raw?.hideCategories) ? raw.hideCategories : [];
+  const prevCats = hideCategories ?? (Array.isArray(raw?.hideCategories) ? raw.hideCategories : []);
   await chrome.storage.local.set({
     [CLEAN_OPTIONS_KEY]: { options, hideCategories: prevCats },
   });
@@ -347,20 +346,19 @@ export async function writeCleanPreferences(prefs: {
 /**
  * 视频环境光总开关（BewlyCat 移植）。
  *
- * 新增展示类能力，默认关、fail-closed：`=== true` 才算开，
- * 键不存在 / 读取失败一律按关处理（与 IP 属地、树状楼中楼同纪律）。
+ * 用户 2026-12-26 调整默认设置：默认开（`!== false`），显式 `false` 才关闭。
  */
 const AMBILIGHT_ENABLED_KEY_RAW = 'pluma:ambilight-enabled';
 
 /** 供 content / panel 监听 `storage.onChanged` 时比对键名 */
 export const AMBILIGHT_ENABLED_KEY = AMBILIGHT_ENABLED_KEY_RAW;
 
-/** 环境光总开关。默认 `false` */
+/** 环境光总开关。默认 `true`（用户 2026-12-26 调整：默认开） */
 export async function readAmbilightEnabled(): Promise<boolean> {
   const bag = await chrome.storage.local
     .get(AMBILIGHT_ENABLED_KEY_RAW)
     .catch(() => ({}) as Record<string, unknown>);
-  return bag[AMBILIGHT_ENABLED_KEY_RAW] === true;
+  return bag[AMBILIGHT_ENABLED_KEY_RAW] !== false;
 }
 
 export async function writeAmbilightEnabled(enabled: boolean): Promise<void> {
@@ -368,48 +366,48 @@ export async function writeAmbilightEnabled(enabled: boolean): Promise<void> {
 }
 
 /**
- * 环境光扩散算法。默认 `'gaussian'`，字符串白名单收敛：
- * 存储被外部写成任何非法值（含大小写变体）都回落默认值，绝不把脏值喂给引擎。
+ * 环境光扩散算法。默认 `'poisson'`（用户 2026-12-26 调整：默认泊松扩散），
+ * 字符串白名单收敛：存储被外部写成任何非法值（含大小写变体）都回落默认值，绝不把脏值喂给引擎。
  */
 const AMBILIGHT_DIFFUSION_KEY_RAW = 'pluma:ambilight-diffusion';
 
 /** 供 content / panel 监听 `storage.onChanged` 时比对键名 */
 export const AMBILIGHT_DIFFUSION_KEY = AMBILIGHT_DIFFUSION_KEY_RAW;
 
-/** 环境光算法。默认 `'gaussian'` */
+/** 环境光算法。默认 `'poisson'` */
 export async function readAmbilightDiffusion(): Promise<AmbilightDiffusion> {
   const bag = await chrome.storage.local
     .get(AMBILIGHT_DIFFUSION_KEY_RAW)
     .catch(() => ({}) as Record<string, unknown>);
-  const raw = bag[AMBILIGHT_DIFFUSION_KEY_RAW];
+  return normalizeAmbilightDiffusionValue(bag[AMBILIGHT_DIFFUSION_KEY_RAW]);
+}
+
+function normalizeAmbilightDiffusionValue(raw: unknown): AmbilightDiffusion {
   return AMBILIGHT_DIFFUSIONS.find((candidate) => candidate === raw) ?? AMBILIGHT_DIFFUSION_DEFAULT;
 }
 
 export async function writeAmbilightDiffusion(diffusion: AmbilightDiffusion): Promise<void> {
-  const normalized =
-    AMBILIGHT_DIFFUSIONS.find((candidate) => candidate === diffusion) ??
-    AMBILIGHT_DIFFUSION_DEFAULT;
-  await chrome.storage.local.set({ [AMBILIGHT_DIFFUSION_KEY_RAW]: normalized });
+  await chrome.storage.local.set({
+    [AMBILIGHT_DIFFUSION_KEY_RAW]: normalizeAmbilightDiffusionValue(diffusion),
+  });
 }
 
 /**
  * 首页美化总开关（2026-12-22，ADR 0052）。
  *
- * 新增展示类能力，默认关、fail-closed：`=== true` 才算开；
- * 键不存在 / 读取失败 / 非布尔（`1`、`'true'`、`{}`）一律按关处理
- * （与 IP 属地、树状楼中楼、环境光同纪律）。
+ * 用户 2026-12-26 调整默认设置：默认开（`!== false`），显式 `false` 才关闭。
  */
 const HOME_BEAUTIFY_ENABLED_KEY_RAW = 'pluma:home-beautify-enabled';
 
 /** 供 content / panel 监听 `storage.onChanged` 时比对键名 */
 export const HOME_BEAUTIFY_ENABLED_KEY = HOME_BEAUTIFY_ENABLED_KEY_RAW;
 
-/** 首页美化总开关。默认 `false` */
+/** 首页美化总开关。默认 `true`（用户 2026-12-26 调整：默认开） */
 export async function readHomeBeautifyEnabled(): Promise<boolean> {
   const bag = await chrome.storage.local
     .get(HOME_BEAUTIFY_ENABLED_KEY_RAW)
     .catch(() => ({}) as Record<string, unknown>);
-  return bag[HOME_BEAUTIFY_ENABLED_KEY_RAW] === true;
+  return bag[HOME_BEAUTIFY_ENABLED_KEY_RAW] !== false;
 }
 
 export async function writeHomeBeautifyEnabled(enabled: boolean): Promise<void> {
@@ -467,7 +465,10 @@ export async function readPanelFloatPos(): Promise<{ right: number; top: number 
   const bag = await chrome.storage.local
     .get(PANEL_FLOAT_POS_KEY_RAW)
     .catch(() => ({}) as Record<string, unknown>);
-  const raw = bag[PANEL_FLOAT_POS_KEY_RAW];
+  return normalizePanelFloatPosValue(bag[PANEL_FLOAT_POS_KEY_RAW]);
+}
+
+function normalizePanelFloatPosValue(raw: unknown): { right: number; top: number } | null {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const record = raw as Record<string, unknown>;
   const right = record.right;
@@ -482,4 +483,81 @@ export async function writePanelFloatPos(pos: { right: number; top: number }): P
   await chrome.storage.local.set({
     [PANEL_FLOAT_POS_KEY_RAW]: { right: Math.round(pos.right), top: Math.round(pos.top) },
   });
+}
+
+/**
+ * 首页美化状态**成对读取**（ADR 0072）：总开关 + 原始设置一次 `storage.get` 取回。
+ *
+ * 原先 `readHomeBeautifyEnabled()` + `readRawHomeBeautifySettings()` 是两次独立 IPC；
+ * 内容脚本在 `document_start` 就要对齐真实状态，少一次往返就少一段首屏前等待。
+ * 读失败按空对象处理 → `{ enabled: undefined, settings: undefined }`（消费方回落关闭 + 默认）。
+ */
+export async function readRawHomeBeautifyPair(): Promise<{
+  enabled: unknown;
+  settings: unknown;
+}> {
+  const bag = await chrome.storage.local
+    .get([HOME_BEAUTIFY_ENABLED_KEY_RAW, HOME_BEAUTIFY_SETTINGS_KEY_RAW])
+    .catch(() => ({}) as Record<string, unknown>);
+  return {
+    enabled: bag[HOME_BEAUTIFY_ENABLED_KEY_RAW],
+    settings: bag[HOME_BEAUTIFY_SETTINGS_KEY_RAW],
+  };
+}
+
+/** 面板入口启动期需要的全部存储偏好（一次 `storage.get` 取齐，ADR 0072） */
+export interface PanelBootPrefs {
+  /** 悬浮入口是否显示（`!== false`，默认开） */
+  panelEntryEnabled: boolean;
+  /** 首页推荐流开关（`=== true`，默认关） */
+  feedAccountEnabled: boolean;
+  /** 评论 IP 属地开关（`!== false`，默认开） */
+  commentIpEnabled: boolean;
+  /** 树状楼中楼开关（`!== false`，默认开） */
+  commentTreeEnabled: boolean;
+  /** 环境光总开关（`!== false`，默认开） */
+  ambilightEnabled: boolean;
+  /** 环境光算法（白名单收敛，默认 `'poisson'`） */
+  ambilightDiffusion: AmbilightDiffusion;
+  /** 首页美化总开关（`!== false`，默认开） */
+  homeBeautifyEnabled: boolean;
+  /** 首页美化设置原始值（未归一化，消费方过一次 `normalizeHomeBeautifySettings`） */
+  rawHomeBeautifySettings: unknown;
+  /** 悬浮控件位置；缺失 / 非法 → `null`（默认 dock） */
+  panelFloatPos: { right: number; top: number } | null;
+}
+
+/**
+ * 面板入口启动期的 9 项偏好**一次 `storage.get` 取齐**（ADR 0072）。
+ *
+ * 旧实现是 9 个独立 `read*()` 并行发起（ADR 0068）—— 虽然并行，但仍是 9 次
+ * `chrome.storage.local.get` IPC 往返（每个标签页每次加载都跑）。这里合并成一次
+ * 批量读，各字段的默认值 / 收敛口径与对应单项 `read*()` 完全一致
+ * （读失败时 `get` 被 catch 成空对象，得到与单项读取相同的兜底值）。
+ */
+export async function readPanelBootPrefs(): Promise<PanelBootPrefs> {
+  const bag = await chrome.storage.local
+    .get([
+      PANEL_ENTRY_KEY,
+      FEED_ACCOUNT_KEY,
+      COMMENT_IP_KEY,
+      COMMENT_TREE_KEY,
+      AMBILIGHT_ENABLED_KEY_RAW,
+      AMBILIGHT_DIFFUSION_KEY_RAW,
+      HOME_BEAUTIFY_ENABLED_KEY_RAW,
+      HOME_BEAUTIFY_SETTINGS_KEY_RAW,
+      PANEL_FLOAT_POS_KEY_RAW,
+    ])
+    .catch(() => ({}) as Record<string, unknown>);
+  return {
+    panelEntryEnabled: bag[PANEL_ENTRY_KEY] !== false,
+    feedAccountEnabled: bag[FEED_ACCOUNT_KEY] === true,
+    commentIpEnabled: bag[COMMENT_IP_KEY] !== false,
+    commentTreeEnabled: bag[COMMENT_TREE_KEY] !== false,
+    ambilightEnabled: bag[AMBILIGHT_ENABLED_KEY_RAW] !== false,
+    ambilightDiffusion: normalizeAmbilightDiffusionValue(bag[AMBILIGHT_DIFFUSION_KEY_RAW]),
+    homeBeautifyEnabled: bag[HOME_BEAUTIFY_ENABLED_KEY_RAW] !== false,
+    rawHomeBeautifySettings: bag[HOME_BEAUTIFY_SETTINGS_KEY_RAW],
+    panelFloatPos: normalizePanelFloatPosValue(bag[PANEL_FLOAT_POS_KEY_RAW]),
+  };
 }

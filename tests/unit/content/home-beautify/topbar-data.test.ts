@@ -198,6 +198,24 @@ describe('readTopbarData：从原 header DOM 读取', () => {
     // 头像候选不是 favlist 链接
     expect(data.avatar.href).toBe('//space.bilibili.com/411257962'); // secrets-ok: public page snapshot fixture, not a credential
   });
+
+  it('悬停浮层（.v-popover）里的同名链接 / 头像链接不顶掉入口与头像 href（ADR 0076）', () => {
+    document.body.innerHTML = [
+      '<div class="right-entry">',
+      '<div class="v-popover">',
+      '<a href="//space.bilibili.com/999/dynamic">动态</a>',
+      '<a href="//space.bilibili.com/999"><img src="//i0.hdslb.com/popover-face.jpg"></a>',
+      '</div>',
+      '<a class="header-entry-avatar" href="//space.bilibili.com/123"><img src="//i0.hdslb.com/face.jpg"></a>',
+      '<a href="//t.bilibili.com/">动态</a>',
+      '<a href="//space.bilibili.com/123/favlist">收藏</a>',
+      '</div>',
+    ].join('');
+    const data = readTopbarData(document);
+    expect(data.entries.dynamic).toBe('//t.bilibili.com/');
+    expect(data.avatar.href).toBe('//space.bilibili.com/123');
+    expect(data.avatar.src).toBe('//i0.hdslb.com/face.jpg');
+  });
 });
 
 describe('readTopbarData：缺失时全部兜底', () => {
@@ -371,5 +389,20 @@ describe('档位常量：resolveNavTier / NAV_VISIBLE', () => {
     for (const tier of ['wide', 'compact', 'narrow', 'tiny'] as const) {
       expect(NAV_VISIBLE[tier]).not.toContain('live');
     }
+  });
+});
+
+describe('默认可见性（ADR 0071）：按计算样式判定，header 被隐藏也能区分分区', () => {
+  it('祖先 display:none 时，子分区按自身 display 区分可见 / 隐藏（不再退回全兜底）', () => {
+    document.body.innerHTML =
+      '<div class="bili-header" style="display:none">' +
+      '<div class="channel-items__left">' +
+      '<a class="channel-link" href="//www.bilibili.com/anime/">番剧</a>' +
+      '<a class="channel-link" href="//www.bilibili.com/c/car" style="display:none">汽车</a>' +
+      '</div></div>';
+
+    const data = readTopbarData(document);
+    expect(data.channels.map((c) => c.text)).toEqual(['番剧']);
+    expect(data.channelsMore.map((c) => c.text)).toEqual(['汽车']);
   });
 });

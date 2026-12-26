@@ -42,12 +42,12 @@
 export type StreamingIdentity = 'extension' | 'page';
 
 /**
- * 默认值：`extension`。
+ * 默认值：`page`（浏览器当前登录态）。
  *
- * 理由：已配置过取流账号的用户，其意图就是"用扩展托管那个"。
- * 若默认 `page`，老用户升级后会**静默失去高画质**——那是不可接受的回归。
+ * 用户 2026-12-26 调整默认设置：「使用取流账号播放」默认关 ——
+ * 新装 / 未选择过身份的用户先用浏览器账号取流，需要扩展账号权益时再由用户主动打开。
  */
-export const DEFAULT_STREAMING_IDENTITY: StreamingIdentity = 'extension';
+export const DEFAULT_STREAMING_IDENTITY: StreamingIdentity = 'page';
 
 /**
  * 把任意存储值收敛成合法值。
@@ -59,7 +59,7 @@ export const DEFAULT_STREAMING_IDENTITY: StreamingIdentity = 'extension';
  * 而不必为了测它去模拟 `chrome.storage`。
  */
 export function normalizeStreamingIdentity(raw: unknown): StreamingIdentity {
-  return raw === 'page' ? 'page' : DEFAULT_STREAMING_IDENTITY;
+  return raw === 'extension' ? 'extension' : DEFAULT_STREAMING_IDENTITY;
 }
 
 /** 是否需要 DNR 换 Cookie。`page` 模式不需要 —— 页面本来就是那个身份 */

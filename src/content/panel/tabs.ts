@@ -709,7 +709,7 @@ export function displayTab(
     /**
      * ── 评论 IP 属地开关（2026-12-04，ADR 0049）──
      *
-     * 默认关的**新增显示功能**。`checked` 只反映用户选择；`onToggle` 由编排层
+     * 默认开的显示功能（用户 2026-12-26 调整）。`checked` 只反映用户选择；`onToggle` 由编排层
      * 负责乐观更新 + 写 `storage.local`（`pluma:comment-ip-enabled`），
      * 不涉及 DNR / 网络，写完由 content 侧镜像成 DOM 属性即可生效。
      */
@@ -718,7 +718,7 @@ export function displayTab(
     /**
      * ── 树状楼中楼开关（2026-12-17）──
      *
-     * 默认关的新增显示功能。`checked` 只反映用户选择；`onToggle` 由编排层负责
+     * 默认开的显示功能（用户 2026-12-26 调整）。`checked` 只反映用户选择；`onToggle` 由编排层负责
      * 乐观更新 + 写 `storage.local`（`pluma:comment-tree-enabled`），
      * 写完由 content 侧镜像成 DOM 属性即可生效，不涉及 DNR / 网络改写。
      *
@@ -801,7 +801,7 @@ export function displayTab(
     switchRow({
       label: '视频环境光',
       hint: '影院预设 · 高斯柔化 / 泊松扩散 · 30fps 固定',
-      checked: actions.ambilightEnabled === true,
+      checked: actions.ambilightEnabled !== false,
       disabled: actions.ambilightDisabled === true,
       onToggle: actions.toggleAmbilight,
     }),
@@ -815,7 +815,7 @@ export function displayTab(
         { value: 'poisson', label: '泊松扩散' },
       ],
       value: actions.ambilightDiffusion,
-      disabled: actions.ambilightDisabled === true || actions.ambilightEnabled !== true,
+      disabled: actions.ambilightDisabled === true || actions.ambilightEnabled === false,
       onSelect: (value) => actions.setAmbilightDiffusion(value as AmbilightDiffusion),
     }),
   );
@@ -919,7 +919,7 @@ export function displayTab(
     switchRow({
       label: '评论 IP 属地',
       hint: '在每条评论旁显示IP属地(仅登录后可见)',
-      checked: actions.commentIpEnabled === true,
+      checked: actions.commentIpEnabled !== false,
       onToggle: actions.toggleCommentIp,
     }),
   );
@@ -936,7 +936,7 @@ export function displayTab(
     switchRow({
       label: '树状楼中楼',
       hint: '按父子关系缩进楼中楼并可折叠分支(仅登录后显示完整层级)',
-      checked: actions.commentTreeEnabled === true,
+      checked: actions.commentTreeEnabled !== false,
       onToggle: actions.toggleCommentTree ?? (() => undefined),
     }),
   );
@@ -1012,7 +1012,7 @@ export function homeCleanPane(
     }),
   );
 
-  box.appendChild(el('p', 'pane-note', '按分类隐藏首页的专题推荐位。默认全不隐藏。'));
+  box.appendChild(el('p', 'pane-note', '按分类隐藏首页的专题推荐位。'));
 
   const cats = prefs?.hideCategories ?? [];
   for (const cat of OBSERVED_CATEGORIES) {

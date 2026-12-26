@@ -52,6 +52,36 @@ function normText(raw: string | null | undefined): string {
   return (raw ?? '').replace(/\s+/g, ' ').trim();
 }
 
+/** 查询 / 高亮比较用的归一化键（忽略大小写与空白；B站 对「win 11」高亮为「win11」） */
+function queryKey(raw: string): string {
+  return raw.replace(/\s+/g, '').toLowerCase();
+}
+
+/**
+ * 联想结果是否**确实对应当前 query**（ADR 0073）。
+ *
+ * 旧判据 `item.text.includes(query)` 在连续输入时会把上一轮旧结果误判为新鲜：
+ * 输入 `wi` 后追加 `n` → 旧结果里的 `winter / windows` 文本都包含 `win`，于是立刻返回
+ * 旧面板（高亮仍是 `wi`）→ 联想框滞后于输入框。
+ * B站 对当前 query 的联想会把 `.suggest_high_light` 更新为完整 query（忽略空白 / 大小写），
+ * 因此这里以「高亮归一化后等于当前 query」作为新鲜判据；没有高亮节点的改版才退回文本包含。
+ */
+function suggestionsMatchQuery(
+  data: Extract<SearchPanelData, { kind: 'suggestions' }>,
+  trimmed: string,
+): boolean {
+  const key = queryKey(trimmed);
+  if (key === '') return false;
+  const highlights = data.items
+    .map((item) => queryKey(item.highlight))
+    .filter((highlight) => highlight !== '');
+  if (highlights.some((highlight) => highlight === key)) return true;
+  if (highlights.length === 0) {
+    return data.items.some((item) => queryKey(item.text).includes(key));
+  }
+  return false;
+}
+
 /**
  * 原站搜索框：
  * - 搜索结果页（ADR 0058）：`.search-input-el`（页面搜索框的 input；优先！搜索页的 mini header 里
@@ -164,9 +194,9 @@ export function readOriginalSearchPanel(doc: Document): SearchPanelData | null {
 
 /**
  * 请求某个 query 的搜索面板数据（先同步隐藏 input，再轮询等 B站 自己的结果到位）：
- * - 非空 query：等到 `.suggestions` 里出现包含该 query 的条目（避免读到上一次输入的旧结果）或超时；
+ * - 非空 query：等到 `.suggestions` 的高亮已切换为当前 query（避免读到上一轮旧结果 / 旧高亮）；
  * - 空 query：等到历史 / 热搜出现（聚焦态默认面板）。
- * 超时仍无内容 → 返回最后一次读到的数据（可能为 null）。
+ * 超时仍无匹配内容 → 返回 null（不把旧 query 的结果配给新输入）。
  */
 export async function requestSearchPanel(
   doc: Document,
@@ -175,7 +205,6 @@ export async function requestSearchPanel(
 ): Promise<SearchPanelData | null> {
   const value = query;
   const trimmed = value.trim();
-  const lower = trimmed.toLowerCase();
   const focused = syncOriginalSearchInput(doc, value, { focus: true });
   if (!focused) return null;
   const timeoutMs =
@@ -192,13 +221,9 @@ export async function requestSearchPanel(
     if (data) last = data;
     if (data) {
       if (data.kind === 'suggestions') {
-        // 空 query 时不应显示联想；非空 query 时要确认不是上一轮的旧结果
+        // 空 query 时不应显示联想；非空 query 时必须确认高亮已是当前 query（不是上一轮旧结果）
         if (trimmed !== '') {
-          const fresh =
-            lower === '' ||
-            data.items.some((item) => item.text.toLowerCase().includes(lower)) ||
-            data.items.some((item) => item.highlight.toLowerCase() === lower);
-          if (fresh) return data;
+          if (suggestionsMatchQuery(data, trimmed)) return data;
         } else {
           // 空 query 却读到 suggestions：B站 还没切回历史/热搜 → 继续等
         }
@@ -211,13 +236,24 @@ export async function requestSearchPanel(
     }
     await sleep(SEARCH_POLL_MS);
   }
-  return last;
+  if (!last) return null;
+  if (trimmed === '') return last.kind === 'default' ? last : null;
+  // 超时仍只有旧 query 的联想（高亮不匹配）→ 宁可不显示，也不把旧高亮配给新输入
+  return last.kind === 'suggestions' && suggestionsMatchQuery(last, trimmed) ? last : null;
 }
 
 /**
- * 提交搜索：复用原站隐藏搜索的提交按钮（首页 `#nav-searchform .nav-search-btn`，
- * 搜索页表单内 `.search-button` 等），让 B站 自己把关键词写入搜索历史并处理跳转。
+ * 提交搜索：复用原站**同一个搜索框所在容器**里的提交按钮（首页 `#nav-searchform .nav-search-btn`，
+ * 搜索页 `.search-input-wrap .search-button` 等），让 B站 自己把关键词写入搜索历史并处理跳转。
  * 直接 `location.assign` 会绕过原站提交 handler，导致历史不新增（实测）。
+ *
+ * ## ⚠️ 不能全局兜底到 `#nav-searchform .nav-search-btn`（ADR 0076）
+ *
+ * 搜索结果页有两个搜索框：页面搜索框 `.search-input-el`（旁边是 `.search-button`，不在 `<form>` 里）
+ * 与 mini header 的隐藏 `#nav-searchform .nav-search-input`。旧实现只找 `input.closest('form')`，
+ * 对 `.search-input-el` 得到 `null`，于是兜底点了 `#nav-searchform .nav-search-btn` ——
+ * 那个按钮提交的是**另一个 input** 的值（空 / 占位热搜 / 上一轮搜索词），结果选了联想词
+ * 「极客湾Geekerwan」却跳去「沃玛」的搜索结果页。现在只在输入框所属容器内找按钮。
  * 返回是否找到原站提交出口；调用方仍可 `navigate` 兜底。
  */
 export function submitOriginalSearch(doc: Document, query: string): boolean {
@@ -233,10 +269,14 @@ export function submitOriginalSearch(doc: Document, query: string): boolean {
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(new Event('focus', { bubbles: true }));
     const form = input.closest('form');
+    const container =
+      form ??
+      input.closest('.search-input-wrap, .search-input, .search-input-container') ??
+      input.parentElement;
+    const btnSelector = '.search-button, .nav-search-btn, [class*="search-btn"], [type="submit"]';
     const btn =
-      form?.querySelector<HTMLElement>(
-        '.nav-search-btn, .search-button, [class*="search-btn"], [type="submit"]',
-      ) ?? doc.querySelector<HTMLElement>('#nav-searchform .nav-search-btn');
+      container?.querySelector<HTMLElement>(btnSelector) ??
+      form?.querySelector<HTMLElement>(btnSelector);
     if (btn) {
       btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
       return true;

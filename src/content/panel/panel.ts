@@ -28,6 +28,7 @@
 import {
   normalizeCleanPreferences,
   type CleanOptionKey,
+  type CleanPreferences,
 } from '@/src/content/site-clean/clean-options';
 import { applyAdClean, inspectAdClean } from '@/src/content/site-clean/ads';
 import { applyHomeClean } from '@/src/content/site-clean/home-clean';
@@ -293,7 +294,7 @@ export interface PanelActions {
    *
    * `loadPanelModel()` 的 `streamingIdentity` 三态语义里，`undefined` 与
    * `'extension'` **不等价**：
-   *   - `undefined` → `panel-data.ts` 的 `streamingIdentity ?? 'extension'`
+   *   - `undefined` → `panel-data.ts` 用默认身份（`DEFAULT_STREAMING_IDENTITY`，现为 `page`）
    *     会用 `'extension'` 算 `configured`，同时**不透传**给 `describePopup()`
    *   - `'extension'` → 同上算 `configured`，但**会透传**，画质 Tab 说真话
    *
@@ -814,8 +815,7 @@ export function mountPanelBody(actions: PanelActions): PanelController {
   /** 角标开关写入：不需要面板做别的，`content.ts` 监听 `onChanged` 自己重画 */
   const writeBadge = async (next: boolean): Promise<void> => {
     const prev = badgeEnabled;
-    badgeEnabled = next; // 乐观更新：开关要跟手（开关类控件必须 300ms 内有反应）
-    render();
+    badgeEnabled = next; // 乐观更新：开关外观由原生 checkbox + CSS 过渡即时反馈，不整块重画（ADR 0073）
     try {
       await writeBadgeEnabled(next);
     } catch {
@@ -862,10 +862,8 @@ export function mountPanelBody(actions: PanelActions): PanelController {
   const writePcdnFilter = async (next: boolean): Promise<void> => {
     const prev = pcdnFilterEnabled;
     pcdnFilterEnabled = next;
-    render();
     try {
       await writePcdnFilterEnabled(next);
-      render();
     } catch {
       pcdnFilterEnabled = prev;
       render();
@@ -940,7 +938,6 @@ export function mountPanelBody(actions: PanelActions): PanelController {
   const toggleFeedAccount = async (next: boolean): Promise<void> => {
     const prev = feedAccountEnabled;
     feedAccountEnabled = next;
-    render();
     try {
       await actions.toggleFeedAccount(next);
     } catch {
@@ -974,12 +971,11 @@ export function mountPanelBody(actions: PanelActions): PanelController {
    * 实现方（`content-panel.content.ts`）的闭包会返回 `writeCommentIpEnabled()` 的 Promise，
    * 于是运行时这里 `await` 的其实是那个 Promise，写入失败时回滚能正常触发（比 feedAccount 更严）。
    */
-  let commentIpEnabled = actions.commentIpEnabled ?? false;
+  let commentIpEnabled = actions.commentIpEnabled ?? true;
 
   const toggleCommentIp = async (next: boolean): Promise<void> => {
     const prev = commentIpEnabled;
     commentIpEnabled = next;
-    render();
     try {
       await actions.toggleCommentIp?.(next);
     } catch {
@@ -995,12 +991,11 @@ export function mountPanelBody(actions: PanelActions): PanelController {
    * 与 `commentIpEnabled` **同构、互不影响**：各自乐观更新、各自回滚。
    * 开关类控件必须跟手 —— "点了没反应"是最糟的反馈。
    */
-  let commentTreeEnabled = actions.commentTreeEnabled ?? false;
+  let commentTreeEnabled = actions.commentTreeEnabled ?? true;
 
   const toggleCommentTree = async (next: boolean): Promise<void> => {
     const prev = commentTreeEnabled;
     commentTreeEnabled = next;
-    render();
     try {
       await actions.toggleCommentTree?.(next);
     } catch {
@@ -1016,14 +1011,21 @@ export function mountPanelBody(actions: PanelActions): PanelController {
    * 两个控件都先本地翻转再写存储，失败回滚并走既有 `showNotice()`。
    * 算法切换不会改总开关，关掉总开关也不会丢算法选择。
    */
-  let ambilightEnabled = actions.ambilightEnabled ?? false;
+  let ambilightEnabled = actions.ambilightEnabled ?? true;
   let ambilightDiffusion: AmbilightDiffusion =
     actions.ambilightDiffusion ?? AMBILIGHT_DIFFUSION_DEFAULT;
 
   const toggleAmbilight = async (next: boolean): Promise<void> => {
     const prev = ambilightEnabled;
     ambilightEnabled = next;
-    render();
+    // 就地更新扩散算法单选的禁用 / 置灰态（不整块重画，保留开关的平滑过渡；ADR 0073）
+    const radioRow = root.querySelector<HTMLElement>('.radio-row');
+    if (radioRow) {
+      radioRow.classList.toggle('dim', next !== true);
+      for (const input of radioRow.querySelectorAll<HTMLInputElement>('input[type="radio"]')) {
+        input.disabled = next !== true;
+      }
+    }
     try {
       await actions.toggleAmbilight?.(next);
     } catch {
@@ -1036,7 +1038,6 @@ export function mountPanelBody(actions: PanelActions): PanelController {
   const setAmbilightDiffusion = async (next: AmbilightDiffusion): Promise<void> => {
     const prev = ambilightDiffusion;
     ambilightDiffusion = next;
-    render();
     try {
       await actions.setAmbilightDiffusion?.(next);
     } catch {
@@ -1057,7 +1058,7 @@ export function mountPanelBody(actions: PanelActions): PanelController {
    * ⚠️ `resetHomeBeautify()` 只重置 4 个参数（`{ ...HOME_BEAUTIFY_DEFAULTS }`），
    * **不动 `homeBeautifyEnabled`** —— 关掉开关不等于丢参数，反过来恢复默认也不等于关开关。
    */
-  let homeBeautifyEnabled = actions.homeBeautifyEnabled === true;
+  let homeBeautifyEnabled = actions.homeBeautifyEnabled !== false;
   let homeBeautifySettings: HomeBeautifySettings = normalizeHomeBeautifySettings(
     actions.homeBeautifySettings ?? HOME_BEAUTIFY_DEFAULTS,
   );
@@ -1251,74 +1252,73 @@ export function mountPanelBody(actions: PanelActions): PanelController {
    */
 
   /**
-   * 净化开关写入。
+   * 净化开关写入（ADR 0073：乐观更新 + 不再等 `refreshModel()`）。
    *
-   * ## ⚠️ 刻意**没有**乐观更新（2026-11-12，task-5）
+   * 旧实现无乐观更新，且写完 `await refreshModel()` —— 而 `refreshModel()` 里的
+   * `loadPanelModel()` 在非播放页会等 `page-summary` 桥 **2 秒超时**、播放页还可能等
+   * `loading-snapshot` 桥 2 秒：于是开关视觉与功能都要几秒后才变（用户实测「点了几秒才开」）。
    *
-   * 这是读—改—写：先 `readRawCleanOptions()` 拿**最新的整块**偏好，
-   * 改一个键，再整块写回。理由在下面那段注释里（别的标签页可能刚改过）。
-   *
-   * 正因为它先把真实值读回来，**乐观更新反而会撒谎**：
-   * 如果读失败、我们却先把开关翻过去，用户会看到一个 storage 里**不存在**的状态。
-   * 所以本轮**只加失败可见，不加乐观**（Lead 明确要求）。
-   *
-   * ## 旧实现为什么是"点了没反应"（静默点 3）
-   *
-   * 旧写法里 `await readRawCleanOptions()` / `writeCleanOptionFlags()` 抛错时，
-   * 异常一路冒泡到 `render()` 之外 —— 于是：
-   *   - `refreshModel()` **不会跑** → 开关**视觉不动**
-   *   - 面板上**一个字都没有**
-   *
-   * 用户看到的就是"点了一下，什么也没发生"。
+   * 现在：
+   * - 先按当前模型乐观翻转（模型对象更新，开关视觉由原生 checkbox + CSS 过渡即时反馈；
+   *   总开关 `adEnabled` 还会影响广告子项的置灰/禁用，需要重画一次）；
+   * - 写前仍**重新读** storage（读—改—写纪律不变，防覆盖别处刚改的键）；
+   * - 写完用**刚写下的**偏好直接 `applyCleanNow(nextClean)`（不再多读一次 storage、不重取模型）；
+   * - 失败回滚模型 + 重画 + 提示；成功且真实值（别处并发改动）与乐观值不同才重画对齐。
    */
   const writeOption = async (key: CleanOptionKey, next: boolean): Promise<void> => {
-    /**
-     * ## 必须**重新读**，不能复用 `model.clean`
-     *
-     * `model` 是上一次取数的快照。用户可能刚在别的标签页的设置页里改过，
-     * 也可能这中间 `storage.onChanged` 又触发了一次。
-     * 用旧快照做"改一个键"，写回去的就是**过期数据** —— 那是"读—改—写"的经典错误。
-     */
+    const prevClean = model?.clean ?? null;
+    const optimistic: CleanPreferences | null = prevClean
+      ? { ...prevClean, options: patchCleanOption(prevClean.options, key, next) }
+      : null;
+    if (optimistic) {
+      model = model ? { ...model, clean: optimistic } : model;
+      if (key === 'adEnabled') render();
+    }
     try {
       const fresh = normalizeCleanPreferences(await readRawCleanOptions());
       const updated = patchCleanOption(fresh.options, key, next);
 
-      await writeCleanOptionFlags(updated);
-      applyCleanNow();
-      await refreshModel();
+      await writeCleanOptionFlags(updated, fresh.hideCategories);
+      const nextClean: CleanPreferences = {
+        options: updated,
+        hideCategories: fresh.hideCategories,
+      };
+      if (model) model = { ...model, clean: nextClean };
+      applyCleanNow(nextClean);
+      if (!optimistic || JSON.stringify(optimistic) !== JSON.stringify(nextClean)) render();
     } catch {
-      /**
-       * 失败：开关**拉回模型里的值**（模型没变，所以就是原值），
-       * 再把原因说给用户听。
-       *
-       * ## 为什么必须 `render()`
-       *
-       * 净化开关**没有乐观更新**，但用户点的那一下已经把 checkbox 翻过去了
-       * （那是浏览器对 checkbox 的默认行为）。不重画的话，界面就停在
-       * **一个 storage 里并不存在的值**上 —— 正是"不加乐观更新"要防的事。
-       *
-       * ⚠️ 成功路径不用在这里 `render()`：`refreshModel()` 会重取并重画。
-       */
+      if (prevClean && model) model = { ...model, clean: prevClean };
       render();
       showNotice('净化设置没保存成功 —— 稍后再点一次', false);
     }
   };
 
   /**
-   * 分类切换：同样是读—改—写，但写的是另一半（`hideCategories`）。
-   *
-   * 失败处理与 `writeOption` 完全同理（见上面那段注释）。
+   * 分类切换：读—改—写（`hideCategories` 那一半），乐观更新与失败回滚同 `writeOption`。
+   * 分类子页的 checkbox 原生翻转 + CSS 过渡即时反馈，不必整块重画。
    */
   const writeCategory = async (cat: string, next: boolean): Promise<void> => {
+    const prevClean = model?.clean ?? null;
+    const optimistic: CleanPreferences | null = prevClean
+      ? { ...prevClean, hideCategories: toggleHideCategory(prevClean.hideCategories, cat, next) }
+      : null;
+    if (optimistic) {
+      model = model ? { ...model, clean: optimistic } : model;
+    }
     try {
       const fresh = normalizeCleanPreferences(await readRawCleanOptions());
       const cats = toggleHideCategory(fresh.hideCategories, cat, next);
 
       await writeCleanHideCategories(cats);
-      applyCleanNow();
-      await refreshModel();
+      const nextClean: CleanPreferences = {
+        options: fresh.options,
+        hideCategories: cats,
+      };
+      if (model) model = { ...model, clean: nextClean };
+      applyCleanNow(nextClean);
+      if (!optimistic || JSON.stringify(optimistic) !== JSON.stringify(nextClean)) render();
     } catch {
-      // 同理：分类开关也要拉回模型里的值（见 `writeOption` 的注释）
+      if (prevClean && model) model = { ...model, clean: prevClean };
       render();
       showNotice('净化分类设置没保存成功 —— 稍后再点一次', false);
     }
@@ -1327,43 +1327,41 @@ export function mountPanelBody(actions: PanelActions): PanelController {
   /**
    * 总开关：走 background 消息（与 popup 同一条通道，不新增消息类型）。
    *
-   * ## 🔴 这是扩展最核心的开关，旧实现失败时**一个字都没有**（2026-11-12，task-5）
+   * ## 乐观更新 + 不阻塞等待全量重取（ADR 0073）
    *
-   * 旧写法 `await sendMessage(...).catch(() => null)` 之后直接 `refreshModel()`：
+   * 旧实现先等 `proxy/set` 应答、再 `await refreshModel()`：`refreshModel()` 在非播放页要等
+   * `page-summary` 桥 2 秒超时，播放页还可能等加载快照 2 秒 → 开关几秒后才动。
    *
-   * | 失败方式 | 用户看到 |
-   * | --- | --- |
-   * | 消息抛错（SW 挂了 / 上下文失效） | `.catch(() => null)` 吞掉 → 开关**视觉不动**，无文字 |
-   * | 应答是失败 type | 完全没检查 → 同上 |
-   *
-   * 两种都表现为「点了没反应」——而这是用户最常拨的那个开关。
-   *
-   * ## ⚠️ 不加乐观更新（刻意）
-   *
-   * 总开关的状态来自 `proxy/status`（background 是唯一真相源），`refreshModel()`
-   * 读回真实值才算数。先乐观翻转再失败回滚，会出现「开关闪一下又弹回去」——
-   * 那比"点了没反应"更容易让用户以为点坏了。
-   *
-   * 所以这里只做两件事：**检查应答类型** + **失败时说清**。
-   * 成功路径保持原样（`refreshModel` 读回真实值重画）。
+   * 现在先乐观更新模型里的 `proxyEnabled`（开关本体由原生 checkbox + CSS 过渡即时反馈，
+   * 不整块重画以免打断动画），再发 `proxy/set`：
+   * - 失败（无应答 / 应答 type 不对）→ 回滚模型 + 重画 + 提示；
+   * - 成功：非播放页没有画质/解锁文案依赖，无需重取；播放页在后台异步 `refreshModel({ reuseLoading: true })`
+   *   更新画质胶囊 / 解锁卡（复用已有加载快照，不再等 2 秒桥），不阻塞开关响应。
    */
   const toggleProxy = async (next: boolean): Promise<void> => {
+    const prev = model;
+    if (model) {
+      model = {
+        ...model,
+        quality: { ...model.quality, proxyEnabled: next },
+        account: { ...model.account, proxyEnabled: next },
+      };
+    }
     const res = (await chrome.runtime
       .sendMessage({ type: 'proxy/set', enabled: next })
       .catch(() => null)) as { type?: string } | null;
 
-    /**
-     * 失败判据：没有应答，或应答 type 不是 `proxy/set:ok`。
-     *
-     * ⚠️ 不编原因 —— 面板拿不到"是 SW 没醒还是权限问题"。
-     * 但必须让用户知道**这次没生效**，并且有一个真能做的动作。
-     */
     if (res?.type !== 'proxy/set:ok') {
+      if (prev) {
+        model = prev;
+        render();
+      }
       showNotice('总开关没切换成功 —— 稍后再点一次，或刷新页面试试', false);
+      return;
     }
-
-    // 无论成败都重取：成功要读回真实值；失败要确认开关停在真实状态
-    await refreshModel();
+    if (model?.pageKind === 'play') {
+      void refreshModel({ reuseLoading: true });
+    }
   };
 
   /**
@@ -1376,17 +1374,20 @@ export function mountPanelBody(actions: PanelActions): PanelController {
    * 只调 storage 事件是不够的：`content-home.content.ts` 的监听器虽然存在，
    * 但面板与它**是两个 content script 实例**，事件传播依赖浏览器时序；
    * 而"我刚点的开关没有立刻生效"是用户最不能接受的失败。
+   * 直接接收刚写下的偏好（ADR 0073），不再二次读 storage —— 少一次异步等待，应用的就是本次值。
    */
-  const applyCleanNow = (): void => {
-    void readRawCleanOptions()
-      .then((raw) => {
-        const prefs = normalizeCleanPreferences(raw);
-        applyAdClean(prefs.options, document);
-        applyHomeClean(prefs, document);
-      })
-      .catch(() => {
-        /* 应用失败不阻塞 UI 更新：偏好已经写进 storage，刷新后仍会生效 */
-      });
+  const applyCleanNow = (prefs: CleanPreferences): void => {
+    // 两项独立兜底：广告清理出错不应连带跳过首页净化（反之亦然）
+    try {
+      applyAdClean(prefs.options, document);
+    } catch {
+      /* 应用失败不阻塞 UI 更新：偏好已经写进 storage，刷新后仍会生效 */
+    }
+    try {
+      applyHomeClean(prefs, document);
+    } catch {
+      /* 同上 */
+    }
   };
 
   /**
@@ -1395,7 +1396,7 @@ export function mountPanelBody(actions: PanelActions): PanelController {
    * ## ⚠️ 必须透传**当前**取流身份（2026-11-12，task-3 修 B-1/B-2/B-3）
    *
    * 旧实现**不传** `streamingIdentity`，于是：
-   *   - `panel-data.ts` 的 `streamingIdentity ?? 'extension'` 拿 `'extension'` 算
+   *   - `panel-data.ts` 的 `streamingIdentity ?? DEFAULT_STREAMING_IDENTITY` 拿默认身份算
    *     `configured` → `page` 身份（`hasCredential === false`）被判成「未配置」
    *   - `panel-data.ts` 的透传条件 `streamingIdentity !== undefined` 为假 →
    *     `describePopup()` 里 `if (snap.streamingIdentity === 'page')` 永不触发 →
@@ -1408,7 +1409,7 @@ export function mountPanelBody(actions: PanelActions): PanelController {
    * 读 `streamingIdentityCache`），**不许在这里写死 `'extension'` / `'page'`** ——
    * 那只是把"缺省"换成一个看起来更具体的错值。
    */
-  const refreshModel = async (): Promise<void> => {
+  const refreshModel = async (opts: { reuseLoading?: boolean } = {}): Promise<void> => {
     /**
      * `currentStreamingIdentity()` 可能返回 `undefined`（还没读到），
      * 而 `loadPanelModel()` 在 `exactOptionalPropertyTypes` 下**不接受**
@@ -1440,6 +1441,7 @@ export function mountPanelBody(actions: PanelActions): PanelController {
         source: 'none',
       },
       ...(identity !== undefined ? { streamingIdentity: identity } : {}),
+      ...(opts.reuseLoading && model?.loading !== undefined ? { loading: model.loading } : {}),
     });
     model = next;
     render();
@@ -2449,7 +2451,11 @@ export function mountPanelBody(actions: PanelActions): PanelController {
        * 不为美化单开例外。
        */
       case 'beautify':
-        replaceChildren(content, [beautifyRoot]);
+        // 已挂载且根还在 content 里 → 不 replaceChildren（避免整块 DOM 移动 / 面板重绘），
+        // 直接让 Preact 原地 diff 更新 props（ADR 0073）
+        if (!beautifyMounted || content.firstElementChild !== beautifyRoot) {
+          replaceChildren(content, [beautifyRoot]);
+        }
         mountPreactTab(
           beautifyRoot,
           h(BeautifyTab, {
@@ -2689,6 +2695,16 @@ export function mountPanelBody(actions: PanelActions): PanelController {
     setUpdateSink(sink) {
       updateSink = sink;
       sink(updateAvailable());
+      /**
+       * 接上更新提示通道时**主动读一次**更新状态（ADR 0077）。
+       *
+       * 判据原本只挂在 `render()` 里：面板挂载时会 render 一次，正常路径够用；
+       * 但一旦挂载期那次 `render()` 因未来重构延后 / 被跳过，或首次读取撞上 SW
+       * 尚未就绪而失败，顶栏 Pluma 按钮与悬浮胶囊的更新圆点就再也不会亮 ——
+       * 通知通道不能依赖"别的逻辑顺手调过 render"。`ensureUpdateRead` 自带三条早退，
+       * 重复调用不会多发消息；读完后 `.finally(render())` 会再次经过上面这行 sink。
+       */
+      ensureUpdateRead();
     },
     setModel(next) {
       model = next;

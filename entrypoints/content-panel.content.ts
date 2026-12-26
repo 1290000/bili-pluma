@@ -103,15 +103,7 @@ import {
   HOME_BEAUTIFY_ENABLED_KEY,
   HOME_BEAUTIFY_SETTINGS_KEY,
   PANEL_ENTRY_ENABLED_KEY,
-  readAmbilightDiffusion,
-  readAmbilightEnabled,
-  readCommentIpEnabled,
-  readCommentTreeEnabled,
-  readFeedAccountEnabled,
-  readHomeBeautifyEnabled,
-  readPanelEntryEnabled,
-  readPanelFloatPos,
-  readRawHomeBeautifySettings,
+  readPanelBootPrefs,
   writeAmbilightDiffusion,
   writeAmbilightEnabled,
   writeCommentIpEnabled,
@@ -768,38 +760,38 @@ export default defineContentScript({
     /**
      * ── 评论 IP 属地开关的缓存（2026-12-04，ADR 0049）──
      *
-     * 与 `feedAccountCache` 同一形状：默认 `false`（新增显示功能，用户不打开就不显示），
-     * 读失败也按 `false` 处理（**宁可显示成关，也不要在没确认时画成开**）。
+     * 与 `feedAccountCache` 同一形状：默认 `true`（用户 2026-12-26 调整：评论 IP 属地默认开），
+     * 显式 `false` 才关闭。
      *
      * 与另外两个缓存（`streamingIdentityCache` / `feedAccountCache`）**互相独立**，
      * 各自读写、各自不派生。
      */
-    let commentIpCache = false;
+    let commentIpCache = true;
 
     /**
      * ── 树状楼中楼开关的缓存（2026-12-17）──
      *
-     * 与 `commentIpCache` 同形状、同纪律：默认 `false`，读失败也按 `false`。
+     * 与 `commentIpCache` 同形状、同纪律：默认 `true`（用户 2026-12-26 调整：树状楼中楼默认开）。
      * 两个缓存**互相独立**，绝不派生（B5 隔离）。
      */
-    let commentTreeCache = false;
+    let commentTreeCache = true;
 
     /**
      * ── 视频环境光的两个缓存（2026-12，BewlyCat 移植）──
      *
-     * 与 IP 属地 / 树状楼中楼同形状：默认 `false` / `'gaussian'`，读失败回落默认；
-     * 两者互相独立，算法选择不随总开关清除。
+     * 与 IP 属地 / 树状楼中楼同形状：默认 `true` / `'poisson'`（用户 2026-12-26 调整），
+     * 显式 `false` 才关闭；两者互相独立，算法选择不随总开关清除。
      */
-    let ambilightEnabledCache = false;
+    let ambilightEnabledCache = true;
     let ambilightDiffusionCache: AmbilightDiffusion = AMBILIGHT_DIFFUSION_DEFAULT;
 
     /**
      * ── 首页美化（2026-12-22，ADR 0052）──
      *
-     * 总开关默认 `false`（严格 `=== true`）；设置缓存始终是归一化后的形状
+     * 总开关默认 `true`（用户 2026-12-26 调整，仅显式 `false` 算关）；设置缓存始终是归一化后的形状
      * （唯一归一化在 `@shared/types/home-beautify`）。
      */
-    let homeBeautifyEnabledCache = false;
+    let homeBeautifyEnabledCache = true;
     let homeBeautifySettingsCache: HomeBeautifySettings = { ...HOME_BEAUTIFY_DEFAULTS };
 
     /**
@@ -845,6 +837,7 @@ export default defineContentScript({
      *   取数抛错时返回 `null`（open-cycler 会当作普通失败，不排重试）。
      */
     const loadOnce = async (): Promise<LoadResult | null> => {
+      modelRequested = true;
       if (!controller) return null;
       try {
         /**
@@ -937,6 +930,53 @@ export default defineContentScript({
     });
 
     /**
+     * 面板数据**空闲预热**（ADR 0072）。
+     *
+     * 旧实现在挂载完成时立刻 `void loadOnce()`：每开一个 B站 页面（哪怕用户从不打开面板）
+     * 都会马上发 4 条 background 消息（`panel-data` 的 `fetchPanelReplies` / 加载快照）
+     * 并读存储 / 取页面状态，与首屏加载抢主线程、还唤醒 Service Worker。
+     *
+     * 现在改成「浏览器空闲时再预热」：`requestIdleCallback`（2.5s 超时兜底）后才发起；
+     * 后台标签页（`visibilityState === 'hidden'`）直接跳过 —— 用户不会在后台看面板，
+     * 也避免为隐藏标签页唤醒 SW。用户提前打开面板时走 `cycler.open()` 立即取数，
+     * `modelRequested` 置真后空闲回调不再重复请求。面板被卸载 / 开关关闭时取消。
+     */
+    let modelRequested = false;
+    let prewarmHandle:
+      { kind: 'idle'; id: number } | { kind: 'timeout'; id: ReturnType<typeof setTimeout> } | null =
+      null;
+    const cancelPrewarm = (): void => {
+      if (prewarmHandle === null) return;
+      if (prewarmHandle.kind === 'idle') {
+        if (typeof window.cancelIdleCallback === 'function') {
+          window.cancelIdleCallback(prewarmHandle.id);
+        }
+      } else {
+        clearTimeout(prewarmHandle.id);
+      }
+      prewarmHandle = null;
+    };
+    const schedulePrewarm = (): void => {
+      if (prewarmHandle !== null || modelRequested) return;
+      const run = (): void => {
+        prewarmHandle = null;
+        if (!enabled || controller === null) return;
+        if (modelRequested || cycler.isInFlight()) return;
+        // 后台标签页不预热：用户看不见面板，也不需要为此唤醒 SW
+        if (document.visibilityState === 'hidden') return;
+        cycler.open();
+      };
+      if (typeof window.requestIdleCallback === 'function') {
+        prewarmHandle = {
+          kind: 'idle',
+          id: window.requestIdleCallback(run, { timeout: 2500 }),
+        };
+        return;
+      }
+      prewarmHandle = { kind: 'timeout', id: setTimeout(run, 1200) };
+    };
+
+    /**
      * 读取流身份并缓存。
      *
      * ## ⚠️ 只缓存**成功**的结果（2026-11-11 修正）
@@ -969,67 +1009,27 @@ export default defineContentScript({
     };
 
     /**
-     * 读首页推荐流开关的初值（挂载前调一次）。
+     * 面板入口启动期的存储偏好**一次批量读**（ADR 0072）。
      *
-     * ⚠️ **读失败按 `false` 处理**，不保持"未读"三态 ——
-     * 理由与身份不同：身份读失败要显示「未知」（因为那是用户选的、有明确值），
-     * 而本开关读失败时**画成"开"会让用户以为功能在生效**，
-     * 画成"关"最多是"没生效"，方向更安全。
-     */
-    const ensureFeedAccountRead = async (): Promise<void> => {
-      feedAccountCache = await readFeedAccountEnabled().catch(() => false);
-    };
-
-    /**
-     * 读评论 IP 属地开关的初值（挂载前调一次）。
+     * 原先 9 项各自 `read*()`（ADR 0068 把它们并行成 `Promise.all`，仍是 9 次 IPC）；
+     * 现在由 `readPanelBootPrefs()` 合并成一次 `chrome.storage.local.get([...])`，
+     * 各字段的默认值 / 收敛口径与单项读取一致（读失败时 `get` 被 catch 成空对象）。
+     * 取流身份不在这里：它走 `streaming/status` 消息（background 是唯一真相源），
+     * 与这次存储批量读并行发起（`ensureStreamingIdentityRead()`）。
      *
-     * 读失败按 `false` 处理 —— 与 `ensureFeedAccountRead` 同一条纪律：
-     * 画成"开"会让用户以为这条功能在生效，画成"关"最多是"没显示"。
-     */
-    const ensureCommentIpRead = async (): Promise<void> => {
-      commentIpCache = await readCommentIpEnabled().catch(() => false);
-    };
-
-    /** 读树状楼中楼开关的初值（挂载前调一次）。读失败按 `false`。 */
-    const ensureCommentTreeRead = async (): Promise<void> => {
-      commentTreeCache = await readCommentTreeEnabled().catch(() => false);
-    };
-
-    /** 读环境光总开关初值（挂载前调一次）。读失败按 `false`（fail-closed）。 */
-    const ensureAmbilightEnabledRead = async (): Promise<void> => {
-      ambilightEnabledCache = await readAmbilightEnabled().catch(() => false);
-    };
-
-    /** 读环境光算法初值（挂载前调一次）。读失败回落 `'gaussian'`。 */
-    const ensureAmbilightDiffusionRead = async (): Promise<void> => {
-      ambilightDiffusionCache = await readAmbilightDiffusion().catch(
-        () => AMBILIGHT_DIFFUSION_DEFAULT,
-      );
-    };
-
-    /**
-     * 读首页美化初值（挂载前调一次）。
-     *
-     * - `enabled` 严格 `=== true`（读失败按关，fail-closed）；
-     * - `settings` 读**原始值**后过一次 `normalizeHomeBeautifySettings()`
-     *   （唯一归一化在 shared/types；存储层只存取）。
-     */
-    const ensureHomeBeautifyRead = async (): Promise<void> => {
-      const [enabled, rawSettings] = await Promise.all([
-        readHomeBeautifyEnabled().catch(() => false),
-        readRawHomeBeautifySettings().catch(() => undefined),
-      ]);
-      homeBeautifyEnabledCache = enabled === true;
-      homeBeautifySettingsCache = normalizeHomeBeautifySettings(rawSettings);
-    };
-
-    /**
-     * 读悬浮控件位置（挂载前调一次）。读失败 / 非法形状 → `null`（默认 dock）。
      * v3.1 迁移：旧默认 dock `{16,132}` 视为未自定义 → 回 `null` 走新默认 `{32,74}`
      * （原「换一换」按钮位置）；用户自己拖过的其它坐标保持不动。
      */
-    const ensurePanelFloatPosRead = async (): Promise<void> => {
-      const stored = await readPanelFloatPos().catch(() => null);
+    const applyBootPrefs = (prefs: Awaited<ReturnType<typeof readPanelBootPrefs>>): void => {
+      enabled = prefs.panelEntryEnabled;
+      feedAccountCache = prefs.feedAccountEnabled;
+      commentIpCache = prefs.commentIpEnabled;
+      commentTreeCache = prefs.commentTreeEnabled;
+      ambilightEnabledCache = prefs.ambilightEnabled;
+      ambilightDiffusionCache = prefs.ambilightDiffusion;
+      homeBeautifyEnabledCache = prefs.homeBeautifyEnabled;
+      homeBeautifySettingsCache = normalizeHomeBeautifySettings(prefs.rawHomeBeautifySettings);
+      const stored = prefs.panelFloatPos;
       panelFloatPosCache = stored && stored.right === 16 && stored.top === 132 ? null : stored;
     };
 
@@ -1079,6 +1079,7 @@ export default defineContentScript({
     /** 按当前开关重画：开 → 挂（幂等），关 → 摘 */
     const paint = (): void => {
       if (!enabled) {
+        cancelPrewarm();
         cycler.dispose();
         /**
          * ⚠️ **摘掉面板挂在 `window` 上的监听**（2026-11-20）。
@@ -1374,29 +1375,21 @@ export default defineContentScript({
         controller = null;
         return;
       }
-      // 首屏也取一次（挂载时可能已是展开态，或不展开也想预热数据）
-      void loadOnce();
+      // 首屏预热推迟到空闲（ADR 0072）：不抢首屏主线程、不为后台标签页唤醒 SW
+      schedulePrewarm();
     };
 
     /**
-     * 挂载前把开关与全部缓存初值一次并行读完（ADR 0068）：
-     * 原先 9 次串行 `await` 是 9 个 storage IPC 往返，视频页重负载时顶栏 Pluma 按钮
-     * 因此比其它按钮晚出现。这些读彼此独立，用 `Promise.all` 收成一批。
-     * 读失败按各自兜底值处理，不阻断面板挂载。
+     * 挂载前把开关与全部缓存初值读完（ADR 0068 → ADR 0072）：
+     * 9 项存储偏好合并成**一次** `chrome.storage.local.get([...])`（`readPanelBootPrefs()`），
+     * 与走 background 消息的取流身份读取并行发起 —— 首屏只需等一次存储往返 + 一次消息往返，
+     * 顶栏 Pluma 按钮仍与其它按钮同帧出现。读失败按各自兜底值处理，不阻断面板挂载。
      */
-    await Promise.all([
-      readPanelEntryEnabled().then((v) => {
-        enabled = v;
-      }),
+    const [bootPrefs] = await Promise.all([
+      readPanelBootPrefs().catch(() => null),
       ensureStreamingIdentityRead(),
-      ensureFeedAccountRead(),
-      ensureCommentIpRead(),
-      ensureCommentTreeRead(),
-      ensureAmbilightEnabledRead(),
-      ensureAmbilightDiffusionRead(),
-      ensureHomeBeautifyRead(),
-      ensurePanelFloatPosRead(),
     ]);
+    if (bootPrefs !== null) applyBootPrefs(bootPrefs);
     paint();
 
     /**
@@ -1461,7 +1454,7 @@ export default defineContentScript({
        */
       const ambilightEnabledChange = changes[AMBILIGHT_ENABLED_KEY];
       if (ambilightEnabledChange) {
-        ambilightEnabledCache = ambilightEnabledChange.newValue === true;
+        ambilightEnabledCache = ambilightEnabledChange.newValue !== false;
       }
       const ambilightDiffusionChange = changes[AMBILIGHT_DIFFUSION_KEY];
       if (ambilightDiffusionChange) {
@@ -1479,7 +1472,7 @@ export default defineContentScript({
        */
       const homeBeautifyEnabledChange = changes[HOME_BEAUTIFY_ENABLED_KEY];
       if (homeBeautifyEnabledChange) {
-        homeBeautifyEnabledCache = homeBeautifyEnabledChange.newValue === true;
+        homeBeautifyEnabledCache = homeBeautifyEnabledChange.newValue !== false;
       }
       const homeBeautifySettingsChange = changes[HOME_BEAUTIFY_SETTINGS_KEY];
       if (homeBeautifySettingsChange) {
@@ -1613,6 +1606,7 @@ export default defineContentScript({
       document.removeEventListener('click', onAnyClick, true);
       document.removeEventListener('visibilitychange', onVisible);
       chrome.storage.onChanged.removeListener(onChanged);
+      cancelPrewarm();
       cycler.dispose();
       // 摘掉面板挂在 `window` 上的 `loading-changed` 监听（见 `paint()` 里的同段注释）
       controller?.dispose();

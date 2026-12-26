@@ -937,6 +937,12 @@ export const PANEL_CSS = `
   background: var(--mui-color-primary);
 }
 
+/* 原生 checkbox 的 checked 状态直接驱动开关外观（ADR 0073）：
+   乐观切换不重画 DOM 时，滑轨与圆点也能立即、平滑地过渡，而不是等整块 render。 */
+.switch:has(> input:checked) {
+  background: var(--mui-color-primary);
+}
+
 .switch.busy {
   opacity: 0.5;
 }
@@ -962,6 +968,10 @@ export const PANEL_CSS = `
 }
 
 .switch.on .knob {
+  transform: translateX(16px);
+}
+
+.switch:has(> input:checked) .knob {
   transform: translateX(16px);
 }
 

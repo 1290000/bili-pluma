@@ -239,7 +239,12 @@ export function renderHoverModel(model: HoverPanelModel, onAction?: ActionHandle
     case 'historyList': {
       const activeTab = model.activeTab ?? 0;
       return (
-        <div class="pt-hp-historylist">
+        <div
+          class={
+            model.loading ? 'pt-hp-historylist pt-hp-historylist--loading' : 'pt-hp-historylist'
+          }
+          aria-busy={model.loading === true ? 'true' : undefined}
+        >
           {model.tabs.length > 0 ? (
             <div class="pt-hp-tabs">
               {model.tabs.map((tab, index) => (
@@ -324,7 +329,10 @@ export function renderHoverModel(model: HoverPanelModel, onAction?: ActionHandle
                 })}
               </div>
             ) : null}
-            <div class="pt-hp-favvideos">
+            <div
+              class={model.loading ? 'pt-hp-favvideos pt-hp-favvideos--loading' : 'pt-hp-favvideos'}
+              aria-busy={model.loading === true ? 'true' : undefined}
+            >
               {model.items.length > 0 ? (
                 model.items.map((item, index) => (
                   <a

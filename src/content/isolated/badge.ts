@@ -25,6 +25,218 @@ import { buildBadge, type BadgeContent, type BadgeInput } from './badge-content'
 
 /** 角标宿主元素的 id，用于幂等注入与查找 */
 const HOST_ID = 'pluma-badge-host';
+
+/** 角标与右侧栏 / 视口边缘的间距（px） */
+const BADGE_RIGHT = 16;
+const BADGE_GAP = 8;
+/** 没有任何避让目标时的默认底距（沿用历史位置） */
+const BADGE_DEFAULT_BOTTOM = 96;
+
+/**
+ * 下滑后需要避让的右下角浮层（ADR 0075）：
+ * - 小窗播放器（B站 下滑后把 `.bpx-player-container` 切到 `data-screen="mini"`，fixed 在右下）；
+ * - 右侧悬浮按钮列（`.fixed-sidenav-storage` / 旧版 `.palette-button-wrap`）。
+ * 只认 `position: fixed` 且确实有尺寸的节点，避免把普通容器误当障碍物。
+ */
+const MINI_PLAYER_SELECTOR = [
+  '.bpx-player-container[data-screen="mini"]',
+  '.bpx-player-container.bpx-state-mini',
+  '#bilibili-player.mini-player',
+  '.bilibili-player.mini-player',
+  '[class*="NanoPlayer_"][class*="Mini"]',
+  '[class*="NanoPlayer_"][class*="mini"]',
+].join(', ');
+
+const RIGHT_DOCK_SELECTOR = '.fixed-sidenav-storage, .palette-button-wrap, .palette-button-outer';
+
+interface FixedBox {
+  top: number;
+  left: number;
+  right: number;
+  bottom: number;
+  width: number;
+  height: number;
+}
+
+function fixedBoxOf(el: Element | null, viewportW: number, viewportH: number): FixedBox | null {
+  if (!el) return null;
+  try {
+    const cs = getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0)
+      return null;
+    if (cs.position !== 'fixed') return null;
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) return null;
+    if (r.bottom <= 0 || r.top >= viewportH || r.right <= 0 || r.left >= viewportW) return null;
+    return r;
+  } catch {
+    return null;
+  }
+}
+
+function findMiniPlayerBox(viewportW: number, viewportH: number): FixedBox | null {
+  try {
+    for (const el of Array.from(document.querySelectorAll(MINI_PLAYER_SELECTOR))) {
+      const box = fixedBoxOf(el, viewportW, viewportH);
+      if (box && box.width >= 120 && box.height >= 60) return box;
+    }
+  } catch {
+    // 受限环境：忽略
+  }
+  return null;
+}
+
+function findRightDockBox(viewportW: number, viewportH: number): FixedBox | null {
+  let topMost: FixedBox | null = null;
+  try {
+    for (const el of Array.from(document.querySelectorAll(RIGHT_DOCK_SELECTOR))) {
+      const box = fixedBoxOf(el, viewportW, viewportH);
+      if (!box || box.width < 24 || box.height < 24) continue;
+      // 只看右半侧的固定栏（避免误避让左侧固定元素）
+      if (box.left < viewportW * 0.5) continue;
+      if (!topMost || box.top < topMost.top) topMost = box;
+    }
+  } catch {
+    // 受限环境：忽略
+  }
+  return topMost;
+}
+
+/**
+ * 重新计算角标位置（ADR 0075）：
+ * - 有右下角浮层（小窗 / 右侧按钮列）时，贴在它们**上方** 8px，绝不重叠；
+ * - 小窗可见时角标右缘与小窗右缘对齐，否则对齐页面右侧 16px（与按钮列同右缘）；
+ * - 全部不可见时回退历史默认位置 `right:16 / bottom:96`；
+ * - 展开详情变高时自动上移，并 clamp 在视口内（顶部留 8px）。
+ */
+export function updateBadgePosition(): void {
+  const host = document.getElementById(HOST_ID);
+  if (!host) return;
+  const viewportW = document.documentElement.clientWidth || window.innerWidth || 0;
+  const viewportH = window.innerHeight || document.documentElement.clientHeight || 0;
+  if (viewportW <= 0 || viewportH <= 0) return;
+
+  const badgeHeight = host.getBoundingClientRect().height || 28;
+  const mini = findMiniPlayerBox(viewportW, viewportH);
+  const dock = findRightDockBox(viewportW, viewportH);
+  let topLimit = Number.POSITIVE_INFINITY;
+  if (mini) topLimit = Math.min(topLimit, mini.top);
+  if (dock) topLimit = Math.min(topLimit, dock.top);
+
+  const right = mini ? Math.max(BADGE_RIGHT, Math.round(viewportW - mini.right)) : BADGE_RIGHT;
+  let bottom = BADGE_DEFAULT_BOTTOM;
+  if (Number.isFinite(topLimit)) {
+    bottom = Math.round(viewportH - topLimit + BADGE_GAP);
+    const maxBottom = Math.max(BADGE_GAP, Math.round(viewportH - badgeHeight - BADGE_GAP));
+    bottom = Math.min(bottom, maxBottom);
+  }
+  const anchor = mini ? 'mini' : dock ? 'dock' : 'default';
+  const rightCss = `${right}px`;
+  const bottomCss = `${bottom}px`;
+  // 滚动时多数帧位置不变：只在真的变化时写样式 / 属性，避免无谓的样式失效
+  if (host.style.right !== rightCss) host.style.right = rightCss;
+  if (host.style.bottom !== bottomCss) host.style.bottom = bottomCss;
+  if (host.dataset.anchor !== anchor) host.dataset.anchor = anchor;
+}
+
+/** 停止定位监听（移除角标 / 关闭角标 / 测试重置时调用） */
+let stopPositionWatch: (() => void) | null = null;
+
+/**
+ * 监听滚动 / 视口变化 / 点击 / 全屏切换与障碍物尺寸变化（ADR 0075）。
+ * 滚动与 resize 用 rAF 合并；小窗开关、导航项显隐通过 ResizeObserver + 点击后延迟补算兜底。
+ */
+function startPositionWatch(): void {
+  if (stopPositionWatch) return;
+  const win = window;
+  let rafId = 0;
+  let delayedTimer: ReturnType<typeof setTimeout> | null = null;
+  let resizeObserver: ResizeObserver | null = null;
+  const observed = new WeakSet<Element>();
+
+  const observeLayoutTargets = (): void => {
+    if (typeof ResizeObserver === 'undefined') return;
+    if (!resizeObserver) {
+      try {
+        resizeObserver = new ResizeObserver(() => schedule());
+      } catch {
+        resizeObserver = null;
+        return;
+      }
+    }
+    const targets: Element[] = [];
+    try {
+      const mini = document.querySelector(MINI_PLAYER_SELECTOR);
+      if (mini) targets.push(mini);
+      for (const el of Array.from(document.querySelectorAll(RIGHT_DOCK_SELECTOR))) targets.push(el);
+    } catch {
+      // 忽略
+    }
+    for (const el of targets) {
+      if (observed.has(el)) continue;
+      observed.add(el);
+      try {
+        resizeObserver.observe(el);
+      } catch {
+        // 忽略
+      }
+    }
+  };
+
+  const run = (): void => {
+    rafId = 0;
+    observeLayoutTargets();
+    updateBadgePosition();
+  };
+  const schedule = (): void => {
+    if (rafId) return;
+    if (typeof win.requestAnimationFrame === 'function') {
+      rafId = win.requestAnimationFrame(run);
+    } else {
+      rafId = win.setTimeout(run, 16) as unknown as number;
+    }
+  };
+  const scheduleDelayed = (): void => {
+    schedule();
+    if (delayedTimer !== null) clearTimeout(delayedTimer);
+    delayedTimer = setTimeout(() => {
+      delayedTimer = null;
+      schedule();
+    }, 140);
+  };
+
+  win.addEventListener('scroll', schedule, { passive: true, capture: true });
+  win.addEventListener('resize', schedule, { passive: true });
+  document.addEventListener('click', scheduleDelayed, true);
+  document.addEventListener('fullscreenchange', schedule);
+
+  stopPositionWatch = () => {
+    win.removeEventListener('scroll', schedule, true);
+    win.removeEventListener('resize', schedule);
+    document.removeEventListener('click', scheduleDelayed, true);
+    document.removeEventListener('fullscreenchange', schedule);
+    if (resizeObserver) {
+      try {
+        resizeObserver.disconnect();
+      } catch {
+        // 忽略
+      }
+      resizeObserver = null;
+    }
+    if (rafId) {
+      if (typeof win.cancelAnimationFrame === 'function') win.cancelAnimationFrame(rafId);
+      else clearTimeout(rafId);
+      rafId = 0;
+    }
+    if (delayedTimer !== null) {
+      clearTimeout(delayedTimer);
+      delayedTimer = null;
+    }
+  };
+
+  observeLayoutTargets();
+  schedule();
+}
 /**
  * 把当前内容画进 DOM。
  *
@@ -232,6 +444,8 @@ export function renderBadge(tokensCss: string, input: BadgeInput): void {
   if (!content.visible) {
     host?.remove();
     shadowRef = null;
+    stopPositionWatch?.();
+    stopPositionWatch = null;
     return;
   }
 
@@ -263,8 +477,7 @@ export function renderBadge(tokensCss: string, input: BadgeInput): void {
     host = document.createElement('div');
     host.id = HOST_ID;
     // 宿主本身不参与布局影响：fixed 定位，不占文档流
-    host.style.cssText =
-      'position:fixed;right:16px;bottom:96px;z-index:2147483000;pointer-events:auto;';
+    host.style.cssText = `position:fixed;right:${BADGE_RIGHT}px;bottom:${BADGE_DEFAULT_BOTTOM}px;z-index:2147483000;pointer-events:auto;`;
     mount.appendChild(host);
 
     const shadow = host.attachShadow({ mode: 'closed' });
@@ -293,13 +506,17 @@ export function renderBadge(tokensCss: string, input: BadgeInput): void {
       ev.stopPropagation();
       expanded = !expanded;
       paintBadgeDom(el);
+      updateBadgePosition();
     });
     el.addEventListener('mouseleave', () => {
       expanded = false;
       paintBadgeDom(el);
+      updateBadgePosition();
     });
+    startPositionWatch();
   }
 
+  if (!stopPositionWatch) startPositionWatch();
   if (!shadowRef) return;
 
   const rootEl = shadowRef.querySelector<HTMLElement>('.badge');
@@ -307,6 +524,7 @@ export function renderBadge(tokensCss: string, input: BadgeInput): void {
 
   // 每次 renderBadge 都重绘：内容已更新到 currentContent
   paintBadgeDom(rootEl);
+  updateBadgePosition();
 }
 
 /** 移除角标（离开视频页 / 用户关闭时） */
@@ -314,6 +532,8 @@ export function removeBadge(): void {
   document.getElementById(HOST_ID)?.remove();
   shadowRef = null;
   expanded = false;
+  stopPositionWatch?.();
+  stopPositionWatch = null;
   /**
    * ⚠️ 这里**不清 `lastPaintedHeight`**。
    *
@@ -336,6 +556,8 @@ export function resetBadgeCache(): void {
   lastPaintedHeight = 0;
   expanded = false;
   currentContent = null;
+  stopPositionWatch?.();
+  stopPositionWatch = null;
   try {
     sessionStorage.removeItem(SS_KEY);
   } catch {
@@ -344,47 +566,57 @@ export function resetBadgeCache(): void {
 }
 
 /**
- * 角标样式。
+ * 角标样式（ADR 0075：按 Showcase / MIUIX OS4 重设计）。
  *
- * 全部用 `tokens.css` 的变量——**不许硬编码颜色**。
- * 字号固定 12px（规范要求），不用 `--pluma-font-caption` 是因为
- * 角标需要比 popup 的辅助文字稍微大一点点才看得清，但不能再大，
- * 大了就开始碍事。
+ * 全部用 `tokens.css` 的变量 —— **不许硬编码颜色**。
+ * 主文案 12px（规范要求），胶囊 28px 高：柔光玻璃底（与顶栏 / 弹层同一套
+ * `--pluma-home-glass-topbar-bg` 与发丝边 / 柔光阴影）+ 带光环的状态圆点 +
+ * 软强调色小胶囊 chips；展开态改 16px 圆角详情卡。
  */
 const BADGE_CSS = `
 .badge {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 8px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--pluma-surface) 82%, transparent);
-  border: 0.5px solid var(--pluma-border);
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--pluma-radius-pill, 999px);
+  background: var(--pluma-home-glass-topbar-bg);
   color: var(--pluma-text);
   font-family: var(--pluma-font-sans);
   font-size: 12px;
-  line-height: 1.2;
+  font-weight: var(--pluma-font-weight-strong, 600);
+  line-height: 1;
+  letter-spacing: 0.01em;
   cursor: pointer;
   user-select: none;
-  backdrop-filter: blur(6px);
-  transition: background-color 0.15s;
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  backdrop-filter: blur(16px) saturate(160%);
+  box-shadow: var(--pluma-elevation-stroke), var(--pluma-home-glass-topbar-shadow);
+  transition:
+    background-color var(--pluma-duration, 120ms) var(--pluma-ease, ease-out),
+    box-shadow var(--pluma-duration, 120ms) var(--pluma-ease, ease-out);
 }
 
 .badge:hover {
-  background: color-mix(in srgb, var(--pluma-surface) 95%, transparent);
+  background: color-mix(in srgb, var(--pluma-surface) 88%, transparent);
 }
 
 .badge.expanded {
-  border-radius: var(--pluma-radius-control, 8px);
+  border-radius: var(--pluma-radius-float, 16px);
   flex-wrap: wrap;
-  max-width: 260px;
+  max-width: 280px;
+  padding: 10px 12px;
+  row-gap: 8px;
 }
 
 .dot {
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: var(--pluma-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--pluma-accent) 16%, transparent);
   flex: 0 0 auto;
 }
 
@@ -398,27 +630,59 @@ const BADGE_CSS = `
    未接管不代表它不可信（见 badge-content.ts 的 BadgeContent.idle）。 */
 .badge.idle .dot {
   background: var(--pluma-text-muted);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--pluma-text-muted) 16%, transparent);
 }
 
 .label {
-  font-weight: 500;
+  font-weight: inherit;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
 .chip {
-  color: var(--pluma-accent);
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--pluma-radius-pill, 999px);
+  background: var(--pluma-home-accent-soft);
+  color: var(--pluma-home-accent-soft-text);
+  font-size: 10.5px;
+  font-weight: var(--pluma-font-weight-strong, 600);
+  line-height: 1;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
 .detail {
   flex-basis: 100%;
-  margin-top: 4px;
-  padding-top: 4px;
-  border-top: 0.5px solid var(--pluma-border);
+  margin-top: 0;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--pluma-line);
   color: var(--pluma-text-muted);
   font-size: 11px;
-  line-height: 1.4;
+  font-weight: 400;
+  line-height: 1.5;
+  letter-spacing: 0;
   white-space: normal;
+}
+
+/* 柔光玻璃回退：用户要求减少透明 / 浏览器不支持 backdrop-filter 时改实色页表面 */
+@media (prefers-reduced-transparency: reduce) {
+  .badge {
+    background: var(--pluma-surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .badge {
+    background: var(--pluma-surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 
 /* 系统级「减少动态效果」—— 角标自己挂在播放器上，不在面板的 shadow root 里，

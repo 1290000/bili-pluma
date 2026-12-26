@@ -13,6 +13,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createTopbar } from '../../../../src/content/home-beautify/topbar';
+import { visibleSuggestions } from '../../../../src/content/home-beautify/topbar/SearchPanel';
 import { TOPBAR_CSS } from '../../../../src/content/home-beautify/topbar-css';
 import { FALLBACK_TOPBAR_DATA } from '../../../../src/content/home-beautify/topbar-data';
 import { tick, waitFor } from './helpers/preact';
@@ -252,7 +253,7 @@ describe('搜索联想面板（v3.1）', () => {
     handle.destroy();
   });
 
-  it('提交搜索：先走原站提交按钮（写历史），再 navigate 兜底', async () => {
+  it('提交搜索：原站提交按钮可用时只走原站（写历史 + 新标签页），不再 navigate 当前页（ADR 0073）', async () => {
     document.body.innerHTML =
       '<div class="center-search-container"><form id="nav-searchform">' +
       '<input class="nav-search-input" /><div class="nav-search-btn"></div>' +
@@ -280,9 +281,23 @@ describe('搜索联想面板（v3.1）', () => {
     expect(origBtn).toBeTruthy();
     expect(onOrigSubmit).toHaveBeenCalledTimes(1);
     expect(origInput.value).toBe('新搜索词');
-    expect(navigate).toHaveBeenCalledWith(
-      'https://search.bilibili.com/all?keyword=' + encodeURIComponent('新搜索词'),
-    );
+    // 旧实现无条件再 navigate 一次 → 当前页和新标签页都变成搜索结果页
+    expect(navigate).not.toHaveBeenCalled();
     handle.destroy();
+  });
+
+  it('ADR 0073：旧联想词（wi）在输入 win 时立刻按当前 query 过滤，不保留不匹配的旧词', () => {
+    const stale = {
+      kind: 'suggestions' as const,
+      items: [
+        { text: 'WILY', highlight: 'wi' },
+        { text: 'Windows', highlight: 'wi' },
+        { text: 'winter', highlight: 'wi' },
+        { text: 'wiki', highlight: 'wi' },
+      ],
+    };
+    expect(visibleSuggestions(stale, 'win').map((i) => i.text)).toEqual(['Windows', 'winter']);
+    // 空 query 不展示联想（等待 B站 切回历史 / 热搜默认面板）
+    expect(visibleSuggestions(stale, '')).toEqual([]);
   });
 });

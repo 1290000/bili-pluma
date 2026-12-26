@@ -70,11 +70,18 @@ import {
 import { readRawCleanOptions } from '@platform/storage/ui-prefs-store';
 import { diag } from '@platform/storage/diag-store';
 import type { StatBucket } from '@shared/types/stats';
+import { normalizeUpdateState, toStatusView } from '@core/update/state';
 import type { UpdateCheckOutcome, UpdateStatusView } from '@shared/types/update';
+import { UPDATE_STATE_KEY } from '@platform/update/state-store';
+import { currentVersion } from '@platform/update/version';
 import type { PageTracksView } from '@shared/types/playinfo';
 import type { PlayPageInfo } from '@shared/utils/video-page';
 import { withLivePrimaryUser, type PrimaryCard } from '@shared/utils/primary-card';
-import { isStreamingReady, type StreamingIdentity } from '@shared/constants/streaming-identity';
+import {
+  DEFAULT_STREAMING_IDENTITY,
+  isStreamingReady,
+  type StreamingIdentity,
+} from '@shared/constants/streaming-identity';
 import type { LoadingOutcome } from './loading-pane';
 
 // ─────────────────────────── 渲染模型 ───────────────────────────
@@ -675,7 +682,7 @@ export function buildPopupSnapshot(input: {
      */
     configured:
       (account?.configured ?? false) ||
-      isStreamingReady(streamingIdentity ?? 'extension', proxy.hasCredential),
+      isStreamingReady(streamingIdentity ?? DEFAULT_STREAMING_IDENTITY, proxy.hasCredential),
     account: account?.account ?? null,
     buckets,
     page: pageKind === 'play' ? { kind: 'play' } : { kind: 'other' },
@@ -1328,6 +1335,12 @@ export async function loadPanelModel(input: {
    * 缺省 `undefined` = 调用方没给 → 走既有判据（与 `lastActivateReason` 同一纪律）。
    */
   streamingIdentity?: StreamingIdentity | null;
+  /**
+   * 已持有的加载快照（ADR 0073）：给了就**不再**向页面桥发 `loading-snapshot`（避免 2s 超时等待）。
+   * 只用于开关切换后的后台刷新（`refreshModel({ reuseLoading: true })`）；
+   * 首次加载 / 重新打开面板仍走 `fetchLoadingSnapshot()` 取最新。
+   */
+  loading?: LoadingOutcome | undefined;
 }): Promise<PanelModel> {
   const { pageKind, playInfo, primary, streamingIdentity } = input;
 
@@ -1344,7 +1357,9 @@ export async function loadPanelModel(input: {
      * 加载快照是**另一条桥**（另一份数据、另一个失败语义），
      * 混进去等于让一个返回值同时承担两种结局。
      */
-    fetchLoadingSnapshot({ pageKind }),
+    input.loading !== undefined
+      ? Promise.resolve(input.loading)
+      : fetchLoadingSnapshot({ pageKind }),
   ]);
 
   const clean = normalizeCleanPreferences(rawClean);
@@ -1398,8 +1413,27 @@ export async function readUpdateStatus(): Promise<UpdateStatusView | null> {
     type?: string;
     status?: UpdateStatusView;
   } | null;
-  if (reply?.type !== 'update/status:ok') return null;
-  return reply.status ?? null;
+  if (reply?.type === 'update/status:ok') return reply.status ?? null;
+
+  /**
+   * 消息失败时的本地兜底（ADR 0077）。
+   *
+   * 更新状态本来就落在 `chrome.storage.local`（`pluma:update-state`），content script
+   * 可以直接读；`update/status` 只是把它包了一层。SW 冷启动 / 刚重载扩展时，
+   * 面板挂载那一刻发出的唯一一次 `sendMessage` 可能失败，旧实现会把这次瞬时失败
+   * 固化成"本会话不再读取" → 顶栏 Pluma 按钮与悬浮胶囊的更新圆点永远不亮。
+   *
+   * 读 storage 不依赖 SW 唤醒；归一化与 `phase` 判据仍走 `core/update/state` 的唯一实现。
+   * 上下文失效 / 无 storage 权限 / 测试桩缺字段 → 仍返回 null（fail-closed，不编状态）。
+   */
+  try {
+    const storage = globalThis.chrome?.storage?.local;
+    if (!storage) return null;
+    const bag = await storage.get(UPDATE_STATE_KEY);
+    return toStatusView(normalizeUpdateState(bag?.[UPDATE_STATE_KEY]), currentVersion());
+  } catch {
+    return null;
+  }
 }
 
 export interface UpdateCheckReply {

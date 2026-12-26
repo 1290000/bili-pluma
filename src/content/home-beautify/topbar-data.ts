@@ -207,10 +207,41 @@ export function safeHref(href: unknown, fallback: string): string {
   return fallback;
 }
 
-/** 默认可见性判定：有布局（宽高均 > 5px） */
+/**
+ * 默认可见性判定：看**计算样式**而不是 `getBoundingClientRect()`。
+ *
+ * 启动即注入隐藏样式后（ADR 0071），原 header 已被我们的 CSS 隐藏，所有元素的 rect 都是 0，
+ * 旧的 rect 判定会把 21 个可见分区全判成隐藏 → 只能退回静态兜底表。
+ * B站 隐藏分区用的是自己的 `display: none`，而子元素的 `getComputedStyle(el).display`
+ * 不受祖先 `display: none` 影响，因此仍能准确区分「可见 21 / 隐藏 18」。
+ */
 function defaultIsVisible(el: Element): boolean {
-  const rect = el.getBoundingClientRect();
-  return rect.width > 5 && rect.height > 5;
+  try {
+    if ((el as HTMLElement).hidden) return false;
+    // 快路径：B站 隐藏分区常用内联 display:none，直接读 style 省一次 getComputedStyle
+    const inline = (el as HTMLElement).style;
+    if (
+      inline &&
+      (inline.display === 'none' ||
+        inline.visibility === 'hidden' ||
+        inline.visibility === 'collapse')
+    ) {
+      return false;
+    }
+    const view = el.ownerDocument?.defaultView;
+    if (!view) return false;
+    const style = view.getComputedStyle(el);
+    if (
+      style.display === 'none' ||
+      style.visibility === 'hidden' ||
+      style.visibility === 'collapse'
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function textOf(el: Element): string {
@@ -225,12 +256,24 @@ function normalizeAnchorText(text: string): string {
   return text.replace(/\s+/g, '').replace(/^\d+\+?/, '');
 }
 
-/** 在 `selector` 命中的锚点里按可见文字精确匹配（归一化后），返回该锚点（找不到 null） */
-function findAnchorByText(doc: Document, selector: string, label: string): Element | null {
+/**
+ * 一次遍历把锚点按归一化文字建索引（ADR 0072）。
+ * 旧实现每个标签各跑一次 `querySelectorAll`（6 导航 + 7 入口 = 13 次全文档查询）；
+ * 现在每类只查一次，结果等价（同文字取文档顺序第一个）。
+ */
+function indexAnchorsByText(doc: Document, selector: string): Map<string, Element> {
+  const map = new Map<string, Element>();
   for (const el of Array.from(doc.querySelectorAll(selector))) {
-    if (textOf(el) === label || normalizeAnchorText(textOf(el)) === label) return el;
+    // 排除悬停浮层（`.v-popover`）里的链接：预取 / 悬停后浮层内容会渲染出
+    // 与入口同名的链接（如动态浮层里的「动态」→ space…/dynamic），
+    // 文档顺序更靠前会把真正入口的 href 顶掉（ADR 0076 实测）。
+    if (el.closest('.v-popover')) continue;
+    const text = textOf(el);
+    if (text === '') continue;
+    const key = normalizeAnchorText(text);
+    if (!map.has(key)) map.set(key, el);
   }
-  return null;
+  return map;
 }
 
 /** 入口所在 item 内是否存在非空 `.red-num, .num` */
@@ -273,17 +316,19 @@ export function readTopbarData(doc: Document, opts: ReadTopbarDataOptions = {}):
 
   try {
     // 1) 导航 href（精确文本匹配，排除番剧 / 三国志 / 跨晚 / 下载客户端）
+    const leftAnchors = indexAnchorsByText(doc, ORIG_LEFT_LINK);
     for (const { key, label } of NAV_LABELS) {
-      const anchor = findAnchorByText(doc, ORIG_LEFT_LINK, label);
+      const anchor = leftAnchors.get(label) ?? null;
       const href = anchor?.getAttribute('href');
       if (href) data.nav[key] = safeHref(href, data.nav[key]);
     }
 
     // 2) 右入口 href（精确文本匹配，避免命中「回复我的 / @我的」等子项）
+    const rightAnchors = indexAnchorsByText(doc, ORIG_RIGHT_LINK);
     let msgAnchor: Element | null = null;
     let dynamicAnchor: Element | null = null;
     for (const { key, label } of ENTRY_LABELS) {
-      const anchor = findAnchorByText(doc, ORIG_RIGHT_LINK, label);
+      const anchor = rightAnchors.get(label) ?? null;
       if (key === 'msg') msgAnchor = anchor;
       if (key === 'dynamic') dynamicAnchor = anchor;
       const href = anchor?.getAttribute('href');
@@ -303,8 +348,9 @@ export function readTopbarData(doc: Document, opts: ReadTopbarDataOptions = {}):
         anchor.querySelector('img[src], img[data-src]');
       return img?.getAttribute('src')?.trim() || img?.getAttribute('data-src')?.trim() || '';
     };
-    const avatarCandidates = Array.from(doc.querySelectorAll('.right-entry a[href]')).filter((a) =>
-      (a.getAttribute('href') ?? '').includes('space.bilibili.com'),
+    const avatarCandidates = Array.from(doc.querySelectorAll('.right-entry a[href]')).filter(
+      (a) =>
+        !a.closest('.v-popover') && (a.getAttribute('href') ?? '').includes('space.bilibili.com'),
     );
     const avatarAnchor =
       avatarCandidates.find((a) => avatarImgSrc(a) !== '') ??

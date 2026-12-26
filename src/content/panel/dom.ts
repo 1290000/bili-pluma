@@ -148,6 +148,8 @@ export function switchRow(input: {
       return;
     }
     input.onToggle(cb.checked);
+    // 先就地同步开关外观（原生 checkbox 已翻转 → 类名 / CSS 过渡即时反馈，不等整块重画；ADR 0073）
+    sw.classList.toggle('on', cb.checked);
   });
   // 点 label 会冒泡到页面；整行的点击都拦掉
   row.addEventListener('click', (ev) => {

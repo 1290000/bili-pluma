@@ -27,24 +27,30 @@
  */
 
 import {
-  applyAdClean,
-  ensureAdStyle,
-  installAdObserver,
-  markAdElements,
-} from '@/src/content/site-clean/ads';
+  computeZoomFromMirror,
+  readBootMirror,
+  sameHomeBeautifyState,
+  writeBootMirror,
+  writeZoomMirror,
+} from '@/src/content/home-beautify/boot-mirror';
+import { applyAdClean, ensureAdStyle, installAdObserver } from '@/src/content/site-clean/ads';
 import { applyBodyClasses } from '@/src/content/site-clean/body-classes';
 import {
   normalizeCleanPreferences,
   type CleanPreferences,
 } from '@/src/content/site-clean/clean-options';
-import { applyHomeClean, installCleanObserver } from '@/src/content/site-clean/home-clean';
+import {
+  applyHomeClean,
+  installCleanObserver,
+  markCategoryCards,
+} from '@/src/content/site-clean/home-clean';
 import { syncPgcPayTipFor, type PayTipPageKind } from '@/src/content/site-clean/pgc-pay-tip-css';
 import { createHomeBeautifyController } from '@/src/content/home-beautify/controller';
 import {
   applyHomeBeautifyChange,
-  readHomeBeautifyState,
   type HomeBeautifyState,
 } from '@/src/content/home-beautify/settings';
+import { normalizeHomeBeautifySettings } from '@shared/types/home-beautify';
 import {
   CLEAN_OPTIONS_CHANGED_KEY,
   HOME_BEAUTIFY_ENABLED_KEY,
@@ -63,36 +69,94 @@ import kitButtonCss from '@/src/ui-kit/button.css?raw';
 
 const kitCss = [kitIconCss, kitBaseLiteCss, kitButtonCss].join('\n');
 
+/** 缩放基准存储键（与 `boot-mirror.ts` 的 `ZOOM_MIRROR_KEY` 对应：镜像只是它的本地快照） */
+const BEAUTIFY_BASELINE_DPR_KEY = 'pluma:beautify-baseline-dpr';
+
 /**
- * 读取当前页面的「相对缩放比」（ADR 0058）：用户可能给 www 站设过独立缩放（如 110%），
- * 顶栏用 1/zoom 反向补偿，使首页 / 搜索结果页在同一窗口下物理尺寸一致。
+ * 一次 `chrome.storage.local.get(keys)` 取回本页启动所需的全部原始值（ADR 0072）。
  *
- * 不依赖 background（避免 SW 缓存导致新消息类型不生效）：用 `devicePixelRatio` 与
- * `chrome.storage.local` 里记录的基准 dpr 比较；基准取见过的**最小** dpr（通常就是 100% 缩放），
- * 屏幕宽度变化（换显示器 / 改系统缩放）时重置基准。失败一律回落 1。
+ * 旧实现拆成 `readHomeBeautifyState()`（2 次 get）+ `readRawCleanOptions()`（1 次）
+ * + `readBeautifyZoom()`（1 次）并发发起，仍是 3–4 次独立 IPC；现在合并成 1 次。
+ * `ok=false` 表示存储读取失败 —— 调用方据此避免把「读不到基准」误当成「没有基准」写回存储。
  */
-async function readBeautifyZoom(): Promise<number> {
+async function readBootStorage(
+  keys: readonly string[],
+): Promise<{ ok: boolean; bag: Record<string, unknown> }> {
+  try {
+    const raw = await chrome.storage.local.get([...keys]);
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      return { ok: true, bag: raw as Record<string, unknown> };
+    }
+    return { ok: true, bag: {} };
+  } catch {
+    return { ok: false, bag: {} };
+  }
+}
+
+/**
+ * 算「当前页相对缩放比」（ADR 0058，与 `computeZoomFromMirror` 同一口径）：
+ * 用户可能给 www 站设过独立缩放（如 110%），顶栏用 1/zoom 反向补偿。
+ * 基准取同屏幕宽度下见过的最小 dpr；缺失 / 换屏 / 读取失败 → 以当前 dpr 为基准（返回 1）。
+ * 基准需要更新时异步写回（不阻塞启动对齐），并同步刷新镜像。
+ */
+function resolveBeautifyZoom(stored: unknown, storageOk: boolean): number {
   try {
     const dpr = window.devicePixelRatio || 1;
     const screenW = window.screen?.width ?? 0;
-    const key = 'pluma:beautify-baseline-dpr';
-    const stored = (await chrome.storage.local.get(key))?.[key] as
-      { dpr?: unknown; screenW?: unknown } | undefined;
+    const record =
+      stored && typeof stored === 'object'
+        ? (stored as { dpr?: unknown; screenW?: unknown })
+        : undefined;
     let base =
-      typeof stored?.dpr === 'number' &&
-      Number.isFinite(stored.dpr) &&
-      stored.dpr > 0 &&
-      stored.screenW === screenW
-        ? stored.dpr
+      storageOk &&
+      typeof record?.dpr === 'number' &&
+      Number.isFinite(record.dpr) &&
+      record.dpr > 0 &&
+      record.screenW === screenW
+        ? record.dpr
         : 0;
     if (base === 0 || dpr < base) {
       base = dpr;
-      await chrome.storage.local.set({ [key]: { dpr: base, screenW } });
+      if (storageOk) {
+        void chrome.storage.local
+          .set({ [BEAUTIFY_BASELINE_DPR_KEY]: { dpr: base, screenW } })
+          .catch(() => undefined);
+      }
     }
+    if (storageOk) writeZoomMirror(window, { base, screenW });
     const ratio = dpr / base;
     return Number.isFinite(ratio) && ratio > 0.5 && ratio < 2 ? ratio : 1;
   } catch {
     return 1;
+  }
+}
+
+/**
+ * 动态页 / 动态详情页的 body 类名（「保留动态页推广卡」，ADR 0067 / 0071）：
+ * `document_start` 时 body 可能还没解析 → 等 body 出现后立即补一次（只保留一个等待观察器）。
+ */
+let bodyClassObserver: MutationObserver | null = null;
+function applyBodyClassesWhenReady(options: CleanPreferences['options']): void {
+  if (document.body) {
+    bodyClassObserver?.disconnect();
+    bodyClassObserver = null;
+    applyBodyClasses(options, document.body);
+    return;
+  }
+  const root = document.documentElement;
+  if (!root || typeof MutationObserver === 'undefined') return;
+  bodyClassObserver?.disconnect();
+  const obs = new MutationObserver(() => {
+    if (!document.body) return;
+    obs.disconnect();
+    if (bodyClassObserver === obs) bodyClassObserver = null;
+    applyBodyClasses(options, document.body);
+  });
+  bodyClassObserver = obs;
+  try {
+    obs.observe(root, { childList: true, subtree: true });
+  } catch {
+    bodyClassObserver = null;
   }
 }
 
@@ -209,14 +273,28 @@ export default defineContentScript({
     // 不认识的页面：什么都不做（ADR 0031 硬约束 1）
     if (kind === 'other') return;
 
+    const isBeautifyOnly =
+      kind === 'search' ||
+      kind === 'space' ||
+      kind === 'dynamic' ||
+      kind === 'dynamic-detail' ||
+      kind === 'history' ||
+      kind === 'live' ||
+      kind === 'message';
+
     /**
-     * 最新偏好。
-     *
-     * ⚠️ 用 `normalizeCleanPreferences` 而不是只读布尔项：
-     * 首页净化要的是完整的 `{ options, hideCategories }`。
-     * 番剧页也复用这一份读取（**不新开第二条 prefs 通路**）。
+     * 美化状态存储键（与缩放基准一起**一次批量读**，ADR 0072）。
+     * 纯美化页不读净化偏好；首页 / 视频页 / 动态页额外把 `CLEAN_OPTIONS_CHANGED_KEY` 并进同一批。
      */
-    let prefs: CleanPreferences = normalizeCleanPreferences(await readRawCleanOptions());
+    const beautifyKeys = [
+      HOME_BEAUTIFY_ENABLED_KEY,
+      HOME_BEAUTIFY_SETTINGS_KEY,
+      BEAUTIFY_BASELINE_DPR_KEY,
+    ] as const;
+    const stateFromBag = (bag: Record<string, unknown>): HomeBeautifyState => ({
+      enabled: bag[HOME_BEAUTIFY_ENABLED_KEY] !== false,
+      settings: normalizeHomeBeautifySettings(bag[HOME_BEAUTIFY_SETTINGS_KEY]),
+    });
 
     /**
      * ## 番剧 / 国创页：**只做一件事，然后 return**（2026-11-28）
@@ -230,6 +308,8 @@ export default defineContentScript({
      * 边界来源：[ADR 0047](../../docs/decisions/0047-pgc-pay-tip-overlay-hidden.md)
      */
     if (kind === 'pgc') {
+      const rawClean = await readRawCleanOptions().catch(() => undefined);
+      let prefs = normalizeCleanPreferences(rawClean);
       syncPgcPayTipFor(kind, prefs.options.adEnabled);
 
       // 设置页改偏好 → 立即生效。只切这一条 <style>，不触发任何扫描。
@@ -244,60 +324,121 @@ export default defineContentScript({
     }
 
     /**
+     * 启动镜像（ADR 0071）：`document_start` 同步读 `localStorage` 镜像，
+     * 美化开启时**立刻**注入（不等 storage 异步往返）→ 首帧即美化样式，不再先闪一遍原版。
+     */
+    const boot = readBootMirror(window);
+    const bootZoom = computeZoomFromMirror(window);
+
+    /**
      * ## 搜索结果页（search.bilibili.com，ADR 0058）/ 个人空间页（space.bilibili.com，ADR 0060）/
      * 动态首页（t.bilibili.com，ADR 0062）/ 动态详情页（t.bilibili.com/<id> 与 www.bilibili.com/opus/<id>，ADR 0063）/
-     * 历史记录页（www.bilibili.com/history，ADR 0064）/ 直播播放页（live.bilibili.com/<id>，ADR 0065）：**只做美化**
+     * 历史记录页（www.bilibili.com/history，ADR 0064）/ 直播播放页（live.bilibili.com/<id>，ADR 0065）/
+     * 消息中心页（message.bilibili.com，ADR 0070）：**只做美化**
      *
      * - 不跑广告清理 / 首页净化（那几套是 www 站内的能力；直播页的水印隐藏由独立的 content-live 负责）；
-     * - 复用同一个 `createHomeBeautifyController`（page: 'search' | 'space' | 'dynamic' | 'dynamic-detail' | 'history' | 'live'）→ 同一份
-     *   存储键 / 同一套令牌与视频卡规格；其它页换 Shadow 顶栏，直播页就地改造直播顶栏；
-     * - 与首页一致：默认关、严格 `=== true`、关闭零残留、storage.onChanged 立即生效。
+     * - 复用同一个 `createHomeBeautifyController` → 同一份存储键 / 同一套令牌与视频卡规格；
+     * - 与首页一致：默认开（仅显式 `false` 关闭）、关闭零残留、storage.onChanged 立即生效；
+     * - 启动镜像命中时在首个 await 之前同步注入（ADR 0071）；
+     * - 美化状态 + 缩放基准（+ 动态页的净化偏好）合并成**一次**存储读取（ADR 0072）。
      */
-    if (
-      kind === 'search' ||
-      kind === 'space' ||
-      kind === 'dynamic' ||
-      kind === 'dynamic-detail' ||
-      kind === 'history' ||
-      kind === 'live' ||
-      kind === 'message'
-    ) {
+    if (isBeautifyOnly) {
       const controller = createHomeBeautifyController({
         doc: document,
         page: kind,
         tokensCss,
         muiTokensCss,
         kitCss,
-        zoom: await readBeautifyZoom(),
+        zoom: bootZoom,
         warn: (message) => console.warn(message),
       });
-      let state = await readHomeBeautifyState();
-      controller.apply(state);
+      if (boot && boot.enabled) controller.apply(boot);
       ctx.onInvalidated(() => controller.dispose());
 
-      // 动态页不跑整套广告扫描，但净化面板的「隐藏动态页广告」独立开关需要样式 + body 类名
-      if (kind === 'dynamic' || kind === 'dynamic-detail') {
+      const needsClean = kind === 'dynamic' || kind === 'dynamic-detail';
+      const { ok, bag } = await readBootStorage(
+        needsClean ? [...beautifyKeys, CLEAN_OPTIONS_CHANGED_KEY] : beautifyKeys,
+      );
+      const real = stateFromBag(bag);
+      const zoom = resolveBeautifyZoom(bag[BEAUTIFY_BASELINE_DPR_KEY], ok);
+      writeBootMirror(window, real);
+      let state: HomeBeautifyState = real;
+      if (!(boot && boot.enabled && sameHomeBeautifyState(boot, real))) {
+        // 镜像缺失 / 被别处改旧 / 首次访问：用真实状态对齐（enabled=false 时由 apply 撤回）
+        controller.apply(real);
+      }
+      if (Math.abs(zoom - bootZoom) > 0.001) controller.setZoom(zoom);
+
+      // 动态页不跑整套广告扫描，但净化面板的「保留动态页推广卡」开关需要样式 + body 类名
+      if (needsClean) {
+        const prefs = normalizeCleanPreferences(bag[CLEAN_OPTIONS_CHANGED_KEY]);
         ensureAdStyle();
-        applyBodyClasses(prefs.options, document.body);
+        applyBodyClassesWhenReady(prefs.options);
       }
 
       chrome.storage.onChanged.addListener((changes, area) => {
         if (area !== 'local') return;
         if (changes[HOME_BEAUTIFY_ENABLED_KEY] || changes[HOME_BEAUTIFY_SETTINGS_KEY]) {
           state = applyHomeBeautifyChange(state, changes);
+          writeBootMirror(window, state);
           controller.apply(state);
         }
         if (
           (kind === 'dynamic' || kind === 'dynamic-detail') &&
           changes[CLEAN_OPTIONS_CHANGED_KEY]
         ) {
-          applyBodyClasses(
+          applyBodyClassesWhenReady(
             normalizeCleanPreferences(changes[CLEAN_OPTIONS_CHANGED_KEY].newValue).options,
-            document.body,
           );
         }
       });
       return;
+    }
+
+    /**
+     * 页面美化（首页 ADR 0052 / 视频详情页 ADR 0059）—— 与净化 / 广告互不引用：
+     * 独立 `<style id="pluma-home-beautify-style">` + 独立根属性；同一份存储键 / 令牌 / 顶栏组件，
+     * 只是页面级 CSS 按作用页切换（`page: 'home' | 'video'`）。
+     * ⚠️ 视频页只做视觉样式：不碰 `#bilibili-player` 内部节点（`.bpx-player-*` / `video`），
+     * 不拦截播放 / 弹幕 / 评论树 / IP 属地 / 环境光任何逻辑。
+     */
+    const beautifyController =
+      kind === 'home' || kind === 'video'
+        ? createHomeBeautifyController({
+            doc: document,
+            page: kind === 'video' ? 'video' : 'home',
+            tokensCss,
+            muiTokensCss,
+            kitCss,
+            zoom: bootZoom,
+            warn: (message) => console.warn(message),
+          })
+        : null;
+    let beautifyState: HomeBeautifyState | null = null;
+    if (beautifyController) {
+      if (boot && boot.enabled) {
+        beautifyState = boot;
+        beautifyController.apply(boot);
+      }
+      ctx.onInvalidated(() => beautifyController.dispose());
+    }
+
+    /**
+     * 一次批量读回：美化状态 + 缩放基准 + 净化偏好（ADR 0072，旧实现是 3–4 次独立 IPC）。
+     * 净化偏好用 `normalizeCleanPreferences` 完整归一化（首页净化需要 `{ options, hideCategories }`）。
+     */
+    const { ok, bag } = await readBootStorage([...beautifyKeys, CLEAN_OPTIONS_CHANGED_KEY]);
+    let prefs: CleanPreferences = normalizeCleanPreferences(bag[CLEAN_OPTIONS_CHANGED_KEY]);
+
+    if (beautifyController) {
+      const real = stateFromBag(bag);
+      const zoom = resolveBeautifyZoom(bag[BEAUTIFY_BASELINE_DPR_KEY], ok);
+      writeBootMirror(window, real);
+      if (!beautifyState || !sameHomeBeautifyState(beautifyState, real)) {
+        beautifyState = real;
+        beautifyController.apply(real);
+      }
+      if (Math.abs(zoom - bootZoom) > 0.001) beautifyController.setZoom(zoom);
     }
 
     // 样式与 body 类名先就位（早于卡片渲染）
@@ -308,9 +449,14 @@ export default defineContentScript({
      * 动态监听：推荐流无限滚动、视频页右栏异步渲染，
      * 都需要持续补标记。
      */
-    const { stop: stopAds } = installAdObserver(document, () => {
-      console.warn('[pluma] 未找到已知内容容器 —— 广告清理可能已因 B站 改版失效');
-    });
+    const { stop: stopAds } = installAdObserver(
+      document,
+      () => {
+        console.warn('[pluma] 未找到已知内容容器 —— 广告清理可能已因 B站 改版失效');
+      },
+      // applyAdClean 刚做过整页全量标记（ADR 0072）：不重复扫第二遍
+      { initialScan: false },
+    );
     ctx.onInvalidated(stopAds);
 
     /**
@@ -330,48 +476,28 @@ export default defineContentScript({
       ctx.onInvalidated(stop);
     }
 
-    /**
-     * 页面美化（首页 ADR 0052 / 视频详情页 ADR 0059）—— 与净化 / 广告互不引用：
-     * 独立 `<style id="pluma-home-beautify-style">` + 独立根属性；同一份存储键 / 令牌 / 顶栏组件，
-     * 只是页面级 CSS 按作用页切换（`page: 'home' | 'video'`）。
-     * ⚠️ 视频页只做视觉样式：不碰 `#bilibili-player` 内部节点（`.bpx-player-*` / `video`），
-     * 不拦截播放 / 弹幕 / 评论树 / IP 属地 / 环境光任何逻辑。
-     */
-    let beautifyController: ReturnType<typeof createHomeBeautifyController> | null = null;
-    let beautifyState: HomeBeautifyState | null = null;
-    if (kind === 'home' || kind === 'video') {
-      beautifyController = createHomeBeautifyController({
-        doc: document,
-        page: kind === 'video' ? 'video' : 'home',
-        tokensCss,
-        muiTokensCss,
-        kitCss,
-        zoom: await readBeautifyZoom(),
-        warn: (message) => console.warn(message),
-      });
-      beautifyState = await readHomeBeautifyState();
-      beautifyController.apply(beautifyState);
-      ctx.onInvalidated(() => beautifyController?.dispose());
-    }
-
     // 设置页改偏好 → 立即生效（与角标开关同一模式，见 02-ui-spec §4.3）
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== 'local') return;
       if (changes[CLEAN_OPTIONS_CHANGED_KEY]) {
         prefs = normalizeCleanPreferences(changes[CLEAN_OPTIONS_CHANGED_KEY].newValue);
+        // applyAdClean 内部已「先切 body 类名 → 再全量标记」（ADR 0073），不需要再补一次全扫
         applyAdClean(prefs.options, document);
-        // 从调试态切回正常态时，之前漏掉的元素要补标
-        if (!prefs.options.adDebug) markAdElements(document, window);
-        if (kind === 'home') applyHomeClean(prefs, document);
+        if (kind === 'home') {
+          applyHomeClean(prefs, document);
+          // 观察器默认不标记分类（用户没隐藏任何分类时零成本）；一旦勾了分类，
+          // 需要给**已存在**的专题卡补标一次（新增卡片由观察器增量补标，ADR 0072）
+          if (prefs.hideCategories.length > 0) markCategoryCards(document);
+        }
       }
       // 美化两个键：折叠状态后立即重放（开 → 更新 style；关 → revoke 零残留）；首页与视频页共用
       if (
-        (kind === 'home' || kind === 'video') &&
         beautifyController &&
         beautifyState &&
         (changes[HOME_BEAUTIFY_ENABLED_KEY] || changes[HOME_BEAUTIFY_SETTINGS_KEY])
       ) {
         beautifyState = applyHomeBeautifyChange(beautifyState, changes);
+        writeBootMirror(window, beautifyState);
         beautifyController.apply(beautifyState);
       }
     });

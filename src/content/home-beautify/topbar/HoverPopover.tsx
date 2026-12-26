@@ -28,6 +28,37 @@ export function HoverPopover(props: HoverPopoverProps): JSX.Element {
   const { hover, navRef } = props;
   const popRef = useRef<HTMLDivElement>(null);
   const [left, setLeft] = useState(8);
+  const prevFavFolderRef = useRef<number | null>(null);
+  const prevHistoryTabRef = useRef<number | null>(null);
+
+  useLayoutEffect(() => {
+    if (!hover) {
+      prevFavFolderRef.current = null;
+      prevHistoryTabRef.current = null;
+      return;
+    }
+    if (hover.key === 'fav' && hover.model.kind === 'favPanel') {
+      const activeIndex = hover.model.folders.findIndex((folder) => folder.active === true);
+      const prev = prevFavFolderRef.current;
+      if (prev !== null && prev !== activeIndex) {
+        const videos = popRef.current?.querySelector<HTMLElement>('.pt-hp-favvideos');
+        if (videos) videos.scrollTop = 0;
+      }
+      prevFavFolderRef.current = activeIndex;
+    } else {
+      prevFavFolderRef.current = null;
+    }
+    if (hover.key === 'history' && hover.model.kind === 'historyList') {
+      const activeTab = hover.model.activeTab ?? 0;
+      const prev = prevHistoryTabRef.current;
+      if (prev !== null && prev !== activeTab) {
+        if (popRef.current) popRef.current.scrollTop = 0;
+      }
+      prevHistoryTabRef.current = activeTab;
+    } else {
+      prevHistoryTabRef.current = null;
+    }
+  }, [hover]);
 
   useLayoutEffect(() => {
     if (!hover) return;
@@ -43,7 +74,9 @@ export function HoverPopover(props: HoverPopoverProps): JSX.Element {
     // 首帧 hidden → 可见时宽度可能尚未按 [data-kind] 落定，下一帧用真实宽度复算
     const raf = requestAnimationFrame(compute);
     return () => cancelAnimationFrame(raf);
-  }, [hover]);
+    // ADR 0074：只在打开 / 换入口（key / trigger 变化）时重算锚点；
+    // 浮层内切收藏夹 / 历史 tab 只换内容、宽度档不变，避免每次提交都读写布局。
+  }, [hover?.key, hover?.trigger]);
 
   function handleScroll(ev: JSX.TargetedEvent<HTMLDivElement>): void {
     if (!hover || hover.key !== 'dynamic' || !props.onLoadMore) return;

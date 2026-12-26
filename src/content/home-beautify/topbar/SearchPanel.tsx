@@ -14,6 +14,8 @@ import type { SearchPanelAction, SearchPanelData } from '../search-proxy';
 export interface SearchPanelProps {
   data: SearchPanelData | null;
   open: boolean;
+  /** 当前输入框内容（用于即时校正旧联想词的高亮 / 过滤，不等 B站 下一轮响应；ADR 0073） */
+  query: string;
   /** 当前键盘高亮项（在「扁平列表」里的下标；-1 无） */
   activeIndex: number;
   onSelect(text: string): void;
@@ -21,16 +23,57 @@ export interface SearchPanelProps {
   onAction(action: SearchPanelAction): void;
 }
 
+/** 去空白 + 小写化，并保留原串下标映射（B站 对「win 11」高亮「win11」） */
+function compactWithMap(text: string): { compact: string; map: number[] } {
+  let compact = '';
+  const map: number[] = [];
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i] ?? '';
+    if (/\s/.test(ch)) continue;
+    compact += ch.toLowerCase();
+    map.push(i);
+  }
+  return { compact, map };
+}
+
+/** 在当前 query 里定位联想词中的匹配区间（忽略空白 / 大小写）；无匹配 → null */
+function matchRange(text: string, query: string): { start: number; end: number } | null {
+  const q = compactWithMap(query).compact;
+  if (q === '') return null;
+  const t = compactWithMap(text);
+  const pos = t.compact.indexOf(q);
+  if (pos < 0) return null;
+  const start = t.map[pos];
+  const last = t.map[pos + q.length - 1];
+  if (start === undefined || last === undefined) return null;
+  return { start, end: last + 1 };
+}
+
+/** 当前 query 下应展示的联想词（旧结果按当前 query 过滤；过滤为空则保留原列表） */
+export function visibleSuggestions(
+  data: SearchPanelData | null,
+  query: string,
+): { text: string; highlight: string }[] {
+  if (!data || data.kind !== 'suggestions') return [];
+  const q = query.trim();
+  if (q === '') return [];
+  const matched = data.items.filter((item) => matchRange(item.text, q) !== null);
+  return matched.length > 0 ? matched : data.items;
+}
+
 /** 扁平列表：联想词 / 历史 + 热搜（与 TopbarApp 的 Enter / ↑↓ 顺序一致） */
-export function flattenSearchPanel(data: SearchPanelData | null): string[] {
+export function flattenSearchPanel(data: SearchPanelData | null, query = ''): string[] {
   if (!data) return [];
-  if (data.kind === 'suggestions') return data.items.map((item) => item.text);
+  if (data.kind === 'suggestions') return visibleSuggestions(data, query).map((item) => item.text);
   return [...data.history.map((item) => item.text), ...data.trending.map((item) => item.text)];
 }
 
 export function SearchPanel(props: SearchPanelProps): JSX.Element {
   const { data, open, activeIndex, onSelect, onHoverIndex, onAction } = props;
-  const visible = open && data !== null;
+  const query = props.query.trim();
+  const showSuggestions = data?.kind === 'suggestions' && query !== '';
+  const showDefault = data?.kind === 'default' && query === '';
+  const visible = open && (showSuggestions || showDefault);
 
   /**
    * 滚轮只作用于弹窗：Shadow DOM 内 wheel 在内容不足一屏 / 滚到边界时会链式滚动整个页面
@@ -53,14 +96,13 @@ export function SearchPanel(props: SearchPanelProps): JSX.Element {
       aria-label="搜索建议"
       onWheel={handleWheel}
     >
-      {data?.kind === 'suggestions' ? (
+      {showSuggestions ? (
         <div class="pt-sp-list">
-          {data.items.map((item, index) => {
-            const hl =
-              item.highlight && item.text.toLowerCase().startsWith(item.highlight.toLowerCase())
-                ? item.highlight
-                : '';
-            const rest = hl ? item.text.slice(hl.length) : item.text;
+          {visibleSuggestions(data, query).map((item, index) => {
+            const range = matchRange(item.text, query);
+            const before = range ? item.text.slice(0, range.start) : item.text;
+            const hl = range ? item.text.slice(range.start, range.end) : '';
+            const after = range ? item.text.slice(range.end) : '';
             const active = index === activeIndex;
             return (
               <button
@@ -75,14 +117,15 @@ export function SearchPanel(props: SearchPanelProps): JSX.Element {
               >
                 <Icon name="search" size={16} class="pt-sp-icon" />
                 <span class="pt-sp-text">
+                  {before}
                   {hl ? <em class="pt-sp-em">{hl}</em> : null}
-                  {rest}
+                  {after}
                 </span>
               </button>
             );
           })}
         </div>
-      ) : data ? (
+      ) : showDefault ? (
         <div class="pt-sp-default">
           {data.history.length > 0 ? (
             <div class="pt-sp-section">

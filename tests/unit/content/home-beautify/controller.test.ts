@@ -9,9 +9,9 @@
  * - 关：style + 根属性 + 宿主 + resultbar 全移除、零残留；
  * - 重复 apply 只有一个 style / 一个宿主 / 一个 resultbar，文本与 host data-motion 随设置更新；
  * - dispose 清理（幂等）；revoke 后可重新开启（重新挂载）；
- * - 锚点：`.bili-header` 与 `.bili-feed4` 缺任一 → warn 每页一次 + abort（不注入 style / 属性 / 宿主）；
+ * - ADR 0071：`apply()` 当场提前注入（不等 DCL / 锚点），锚点只做校验；缺失 → warn 每页一次 + 撤回注入（零残留）；
  * - 卡片组为空 → 不 warn，照常注入；
- * - `document_start`（readyState=loading）→ 延后到 DOMContentLoaded / window load；
+ * - `document_start`（readyState=loading）→ 立即注入、不 warn；DCL / load 再校验锚点；
  * - revoke 摘掉 DOMContentLoaded / load 监听；
  * - 无 banner 壁纸逻辑（生成 CSS 无 url(）；换一换转发 `.roll-btn.click()`。
  *
@@ -429,7 +429,7 @@ describe('锚点校验：header / feed root 必在（fail-closed），卡片组�
 });
 
 describe('document_start（readyState=loading）', () => {
-  it('loading 时不校验不注入不 warn；DOMContentLoaded 后再校验并注入', () => {
+  it('loading 时立即提前注入（不等 DCL）且不 warn；DOMContentLoaded 后校验锚点保持注入', () => {
     setupHomeDom();
     const warn = vi.fn();
     setReadyState('loading');
@@ -440,10 +440,11 @@ describe('document_start（readyState=loading）', () => {
     });
     controller.apply(makeState());
 
+    // ADR 0071：首帧前就挂上样式与顶栏（不等 DOMContentLoaded / 锚点），暂不校验不 warn
     expect(warn).not.toHaveBeenCalled();
-    expect(document.getElementById(STYLE_ID)).toBeNull();
-    expect(document.documentElement.hasAttribute('data-pluma-home-beautify')).toBe(false);
-    expect(topbarHost()).toBeNull();
+    expect(document.getElementById(STYLE_ID)).not.toBeNull();
+    expect(document.documentElement.getAttribute('data-pluma-home-beautify')).toBe('on');
+    expect(topbarHost()).not.toBeNull();
 
     setReadyState('complete');
     document.dispatchEvent(new Event('DOMContentLoaded'));
@@ -456,7 +457,7 @@ describe('document_start（readyState=loading）', () => {
     controller.dispose();
   });
 
-  it('DOMContentLoaded 时（interactive）锚点仍缺 → 不 warn，window load 后再报一次并 abort', () => {
+  it('DOMContentLoaded 时（interactive）锚点仍缺 → 不 warn，window load 后再报一次并撤回注入', () => {
     setupHomeDom({ header: false });
     const warn = vi.fn();
     setReadyState('loading');
@@ -466,18 +467,22 @@ describe('document_start（readyState=loading）', () => {
       warn,
     });
     controller.apply(makeState());
+    // ADR 0071：提前注入，但锚点缺失时暂不 warn（等 DCL / load 兜底）
     expect(warn).not.toHaveBeenCalled();
+    expect(document.getElementById(STYLE_ID)).not.toBeNull();
 
     setReadyState('interactive');
     document.dispatchEvent(new Event('DOMContentLoaded'));
     expect(warn, '文档未 complete → 先挂 load 兜底，不 warn').not.toHaveBeenCalled();
-    expect(document.getElementById(STYLE_ID)).toBeNull();
+    expect(document.getElementById(STYLE_ID)).not.toBeNull();
 
     setReadyState('complete');
     document.defaultView?.dispatchEvent(new Event('load'));
     expect(warn).toHaveBeenCalledTimes(1);
     expect(String(warn.mock.calls[0]?.[0])).toContain('.bili-header');
+    // 撤回全部注入（fail-closed 零残留）
     expect(document.getElementById(STYLE_ID)).toBeNull();
+    expect(document.documentElement.hasAttribute('data-pluma-home-beautify')).toBe(false);
     expect(topbarHost()).toBeNull();
 
     controller.dispose();
@@ -861,7 +866,8 @@ describe('个人空间页（ADR 0060）：page:space', () => {
       controller.apply(makeState());
       // 空间页是 CSR：不立即 warn，先挂有界观察器
       expect(warn).not.toHaveBeenCalled();
-      expect(document.getElementById(STYLE_ID)).toBeNull();
+      // ADR 0071：CSS / 顶栏提前注入（不等锚点）；10s 内锚点仍缺才 warn + 撤回
+      expect(document.getElementById(STYLE_ID)).not.toBeNull();
       vi.advanceTimersByTime(10_000);
       expect(warn).toHaveBeenCalledTimes(1);
       expect(String(warn.mock.calls[0]?.[0])).toContain('#biliMainHeader');
@@ -884,7 +890,8 @@ describe('个人空间页（ADR 0060）：page:space', () => {
       warn,
     });
     controller.apply(makeState());
-    expect(document.getElementById(STYLE_ID)).toBeNull();
+    // ADR 0071：不再等锚点才注入 —— 样式/顶栏在 apply 当场就已就位
+    expect(document.getElementById(STYLE_ID)).not.toBeNull();
 
     const main = document.createElement('main');
     main.className = 'space-main';
@@ -977,7 +984,8 @@ describe('动态首页（ADR 0062）：page:dynamic', () => {
       controller.apply(makeState());
       // 动态首页是 CSR：不立即 warn，先挂有界观察器
       expect(warn).not.toHaveBeenCalled();
-      expect(document.getElementById(STYLE_ID)).toBeNull();
+      // ADR 0071：CSS / 顶栏提前注入（不等锚点）；10s 内锚点仍缺才 warn + 撤回
+      expect(document.getElementById(STYLE_ID)).not.toBeNull();
       vi.advanceTimersByTime(10_000);
       expect(warn).toHaveBeenCalledTimes(1);
       expect(String(warn.mock.calls[0]?.[0])).toContain('.bili-dyn-home--member');
@@ -1000,7 +1008,8 @@ describe('动态首页（ADR 0062）：page:dynamic', () => {
       warn,
     });
     controller.apply(makeState());
-    expect(document.getElementById(STYLE_ID)).toBeNull();
+    // ADR 0071：不再等锚点才注入 —— 样式/顶栏在 apply 当场就已就位
+    expect(document.getElementById(STYLE_ID)).not.toBeNull();
 
     const home = document.createElement('div');
     home.className = 'bili-dyn-home--member';
@@ -1149,7 +1158,8 @@ describe('动态详情页（ADR 0063）：page:dynamic-detail', () => {
       });
       controller.apply(makeState());
       expect(warn).not.toHaveBeenCalled();
-      expect(document.getElementById(STYLE_ID)).toBeNull();
+      // ADR 0071：CSS / 顶栏提前注入（不等锚点）；10s 内锚点仍缺才 warn + 撤回
+      expect(document.getElementById(STYLE_ID)).not.toBeNull();
       vi.advanceTimersByTime(10_000);
       expect(warn).toHaveBeenCalledTimes(1);
       expect(String(warn.mock.calls[0]?.[0])).toContain('.opus-detail');
@@ -1172,7 +1182,8 @@ describe('动态详情页（ADR 0063）：page:dynamic-detail', () => {
       warn,
     });
     controller.apply(makeState());
-    expect(document.getElementById(STYLE_ID)).toBeNull();
+    // ADR 0071：不再等锚点才注入 —— 样式/顶栏在 apply 当场就已就位
+    expect(document.getElementById(STYLE_ID)).not.toBeNull();
 
     const content = document.createElement('div');
     content.className = 'content';
@@ -1273,8 +1284,9 @@ describe('历史记录页（ADR 0064）：page:history', () => {
       controller.apply(makeState());
       // 历史页是 CSR：不立即 warn，先挂有界观察器
       expect(warn).not.toHaveBeenCalled();
-      expect(document.getElementById(STYLE_ID)).toBeNull();
-      expect(document.documentElement.hasAttribute('data-pluma-home-beautify')).toBe(false);
+      // ADR 0071：CSS / 顶栏提前注入（不等锚点）；10s 内锚点仍缺才 warn + 撤回
+      expect(document.getElementById(STYLE_ID)).not.toBeNull();
+      expect(document.documentElement.getAttribute('data-pluma-home-beautify')).toBe('on');
       vi.advanceTimersByTime(10_000);
       expect(warn).toHaveBeenCalledTimes(1);
       expect(String(warn.mock.calls[0]?.[0])).toContain('main.history-record');
@@ -1296,7 +1308,8 @@ describe('历史记录页（ADR 0064）：page:history', () => {
       warn,
     });
     controller.apply(makeState());
-    expect(document.getElementById(STYLE_ID)).toBeNull();
+    // ADR 0071：不再等锚点才注入 —— 样式/顶栏在 apply 当场就已就位
+    expect(document.getElementById(STYLE_ID)).not.toBeNull();
 
     const main = document.createElement('main');
     main.className = 'history-record';
@@ -1396,7 +1409,8 @@ describe('直播播放页（ADR 0065）：page:live', () => {
       });
       controller.apply(makeState());
       expect(warn).not.toHaveBeenCalled();
-      expect(document.getElementById(STYLE_ID)).toBeNull();
+      // ADR 0071：CSS 提前注入；入口按钮等页面根出现后才插（避免被框架水合覆盖）
+      expect(document.getElementById(STYLE_ID)).not.toBeNull();
       expect(document.getElementById('pluma-live-entry')).toBeNull();
       vi.advanceTimersByTime(10_000);
       expect(warn).toHaveBeenCalledTimes(1);
@@ -1419,7 +1433,8 @@ describe('直播播放页（ADR 0065）：page:live', () => {
       warn,
     });
     controller.apply(makeState());
-    expect(document.getElementById(STYLE_ID)).toBeNull();
+    // ADR 0071：不再等锚点才注入 —— 样式/顶栏在 apply 当场就已就位
+    expect(document.getElementById(STYLE_ID)).not.toBeNull();
 
     const root = document.createElement('div');
     root.className = 'live-room-app';
@@ -1480,5 +1495,83 @@ describe('消息中心页（ADR 0070）：page:message', () => {
     controller.dispose();
     expect(document.getElementById('pluma-home-topbar-host')).toBeNull();
     expect(document.documentElement.hasAttribute('data-pluma-home-beautify')).toBe(false);
+  });
+});
+
+describe('ADR 0071：提前注入与启动期细节', () => {
+  it('header 尚未解析（loading）→ apply 当场就挂样式 / 根属性 / 顶栏，且不 warn', () => {
+    document.body.innerHTML = '<div class="bili-feed4"></div>';
+    setReadyState('loading');
+    const warn = vi.fn();
+    const controller = createHomeBeautifyController({ doc: document, tokensCss: TOKENS_CSS, warn });
+    controller.apply(makeState());
+
+    expect(warn).not.toHaveBeenCalled();
+    expect(document.documentElement.getAttribute('data-pluma-home-beautify')).toBe('on');
+    expect(document.getElementById(STYLE_ID)).not.toBeNull();
+    expect(topbarHost()).not.toBeNull();
+
+    controller.dispose();
+  });
+
+  it('解析期 head 追加 B站 link 后，美化 style 被挪回 head 末尾（保持级联顺序）', async () => {
+    setupHomeDom();
+    setReadyState('loading');
+    const controller = createHomeBeautifyController({
+      doc: document,
+      tokensCss: TOKENS_CSS,
+      warn: vi.fn(),
+    });
+    controller.apply(makeState());
+    const style = document.getElementById(STYLE_ID);
+    expect(style).not.toBeNull();
+
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    document.head.appendChild(link);
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(document.head.lastElementChild).toBe(style);
+    controller.dispose();
+  });
+
+  it('setZoom：更新宿主 zoom 反向补偿，恢复 1 时移除', () => {
+    setupHomeDom();
+    const controller = createHomeBeautifyController({
+      doc: document,
+      tokensCss: TOKENS_CSS,
+      warn: vi.fn(),
+    });
+    controller.apply(makeState());
+    const host = topbarHost();
+    expect(host).not.toBeNull();
+
+    controller.setZoom(1.1);
+    expect(Number(host?.style.getPropertyValue('zoom'))).toBeCloseTo(1 / 1.1, 3);
+    controller.setZoom(1);
+    expect(host?.style.getPropertyValue('zoom')).toBe('');
+    controller.dispose();
+  });
+
+  it('ADR 0072：重复 apply 相同设置不重写 style 文本；设置变化才重建', () => {
+    setupHomeDom();
+    const controller = createHomeBeautifyController({
+      doc: document,
+      tokensCss: TOKENS_CSS,
+      warn: vi.fn(),
+    });
+    controller.apply(makeState({ cardRadius: 12 }));
+    const style = document.getElementById(STYLE_ID);
+    expect(style).not.toBeNull();
+    if (!style) return;
+
+    style.textContent = 'sentinel';
+    controller.apply(makeState({ cardRadius: 12 }));
+    expect(style.textContent).toBe('sentinel');
+
+    controller.apply(makeState({ cardRadius: 20 }));
+    expect(style.textContent).not.toBe('sentinel');
+    expect(style.textContent).toContain('--pluma-home-card-radius: 20px;');
+    controller.dispose();
   });
 });

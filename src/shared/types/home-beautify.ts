@@ -14,8 +14,8 @@
  *
  * | 字段 | 规则 | 默认 |
  * | --- | --- | --- |
- * | `cardRadius` | 有限数 → `Math.round` → clamp `0..24`；否则默认 | `16` |
- * | `bgAlpha` | 有限数 → `Math.round` → clamp `0..100`；否则默认 | `100` |
+ * | `cardRadius` | 有限数 → `Math.round` → clamp `0..24`；否则默认 | `18` |
+ * | `bgAlpha` | 有限数 → `Math.round` → clamp `0..100`；否则默认 | `0` |
  * | `hoverFx` / `motion` | 仅 `typeof === 'boolean'` 才采用；否则默认 | `true` |
  *
  * v2 起材质只保留 glass（无 `cardMaterial` 字段）：旧数据里的 `cardMaterial`
@@ -26,9 +26,9 @@
 
 /** 首页美化的 4 个视觉参数（总开关单独一个存储键） */
 export interface HomeBeautifySettings {
-  /** 卡片圆角（px），0..24，默认 16；封面圆角 = max(0, 卡片 − 4) */
+  /** 卡片圆角（px），0..24，默认 18；封面圆角 = max(0, 卡片 − 4) */
   cardRadius: number;
-  /** 页面背景不透明度（%），0..100，默认 100（对齐 Preview；100 = 不透出壁纸） */
+  /** 页面背景不透明度（%），0..100，默认 0（完全透出壁纸） */
   bgAlpha: number;
   /** 卡片悬浮抬升与阴影开关，默认 true */
   hoverFx: boolean;
@@ -36,10 +36,10 @@ export interface HomeBeautifySettings {
   motion: boolean;
 }
 
-/** 默认值：总开关默认关（新增能力纪律），参数默认即 Preview 配方 */
+/** 默认值（用户 2026-12-26 调整）：总开关默认开，圆角 18、背景透明度 0%、悬浮与动效开 */
 export const HOME_BEAUTIFY_DEFAULTS: HomeBeautifySettings = {
-  cardRadius: 16,
-  bgAlpha: 100,
+  cardRadius: 18,
+  bgAlpha: 0,
   hoverFx: true,
   motion: true,
 };

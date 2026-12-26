@@ -28,13 +28,8 @@ describe('normalizeStreamingIdentity —— 非法值不许穿透', () => {
     expect(normalizeStreamingIdentity('page')).toBe('page');
   });
 
-  it('默认值是 extension（老用户升级不许静默失去高画质）', () => {
-    expect(DEFAULT_STREAMING_IDENTITY).toBe('extension');
-    /**
-     * 为什么默认必须是 extension：已配置过取流账号的用户，其意图就是
-     * "用扩展托管那个"。默认 `page` 会让他们升级后**静默失去高画质** ——
-     * 一个升级导致的回归，而且用户完全不知道发生了什么。
-     */
+  it('默认值是 page（用户 2026-12-26 调整：「使用取流账号播放」默认关）', () => {
+    expect(DEFAULT_STREAMING_IDENTITY).toBe('page');
   });
 
   it.each([
@@ -79,7 +74,7 @@ describe('🟡-4 normalizeStreamingIdentity 是"唯一的守门人" —— 钉�
    * 本组钉住前两条的"当前正确性"；第三条由下面的"补集"断言防。
    */
 
-  it('★ 一切非 page 的输入都收敛成 extension（不是抛错、不是原样返回）', () => {
+  it('★ 一切非 extension 的输入都收敛成 page（不是抛错、不是原样返回）', () => {
     /**
      * 关键性质：**收敛，不是拒绝**。
      * 抛错会让"存储被手改"变成整个功能起不来；收敛只是回落默认值。
@@ -109,26 +104,32 @@ describe('🟡-4 normalizeStreamingIdentity 是"唯一的守门人" —— 钉�
 
     for (const raw of weird) {
       const got = normalizeStreamingIdentity(raw);
-      expect(got, `输入 ${String(raw)} 没有收敛成 extension`).toBe('extension');
+      expect(got, `输入 ${String(raw)} 没有收敛成 page`).toBe('page');
       // 而且必须是**合法值**（不是原样返回一个怪东西）
       expect(['extension', 'page']).toContain(got);
     }
   });
 
-  it('★ 返回值域与 StreamingIdentity 的补集关系：只有 page 返回 page', () => {
+  it('★ 返回值域与 StreamingIdentity 的补集关系：只有精确 extension 返回 extension', () => {
     /**
-     * 这条把"脆弱的正确"变成一个**可验证的性质**：
+     * > `normalizeStreamingIdentity(x) === 'extension'` ⟺ `x === 'extension'`（严格相等）
      *
-     * > `normalizeStreamingIdentity(x) === 'page'` ⟺ `x === 'page'`（严格相等）
-     *
-     * 任何"看起来像 page 但不是"的值都不许返回 `'page'` ——
-     * 否则下游会以为用户选了浏览器账号。
+     * 任何"看起来像 extension 但不是"的值都不许返回 `'extension'` ——
+     * 否则下游会以为用户选了扩展账号。
      */
-    const notExactlyPage = ['PAGE', 'Page', ' page', 'page ', 'page-identity', 'pages', 'page\n'];
-    for (const raw of notExactlyPage) {
-      expect(normalizeStreamingIdentity(raw), `"${raw}" 被当成了 page`).not.toBe('page');
+    const notExactlyExtension = [
+      'EXTENSION',
+      'Extension',
+      ' extension',
+      'extension ',
+      'extension-identity',
+      'extensions',
+      'extension\n',
+    ];
+    for (const raw of notExactlyExtension) {
+      expect(normalizeStreamingIdentity(raw), `"${raw}" 被当成了 extension`).not.toBe('extension');
     }
-    // 反向：精确的 'page' 必须返回 'page'
+    expect(normalizeStreamingIdentity('extension')).toBe('extension');
     expect(normalizeStreamingIdentity('page')).toBe('page');
   });
 
@@ -154,9 +155,9 @@ describe('🟡-4 normalizeStreamingIdentity 是"唯一的守门人" —— 钉�
      * 从而知道必须同步改 `normalizeStreamingIdentity` 的三处
      * （白名单判断、`DEFAULT_*`、以及本文件的断言）。
      */
-    // 当前实现：任何非 'page' 的值都是 'extension'
-    expect(normalizeStreamingIdentity('some-account')).toBe('extension');
-    expect(normalizeStreamingIdentity('three')).toBe('extension');
+    // 当前实现：任何非 'extension' 的值都是 'page'
+    expect(normalizeStreamingIdentity('some-account')).toBe('page');
+    expect(normalizeStreamingIdentity('three')).toBe('page');
 
     /**
      * ⚠️ 若将来扩了取值域，上面两行**必须改成新值**，本注释也一并更新。

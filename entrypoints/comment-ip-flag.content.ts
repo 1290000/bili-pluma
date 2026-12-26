@@ -44,8 +44,8 @@ export default defineContentScript({
   runAt: 'document_start',
   main() {
     /**
-     * 先**同步**置 `'0'`（fail-closed）：读 storage 是异步的，读之前必须有一个确定的
-     * 初值，否则 MAIN 观察器可能读到残留/无属性。默认关保证"读到之前什么都不显示"。
+     * 先**同步**置 `'0'`：读 storage 是异步的，读之前必须有一个确定的初值，
+     * 否则 MAIN 观察器可能读到残留/无属性。异步读到真实值（默认开，除非显式关）后立即切换。
      */
     document.documentElement.setAttribute(ATTR, '0');
     void readCommentIpEnabled()
@@ -64,7 +64,7 @@ export default defineContentScript({
      * 树状楼中楼开关的镜像 —— 与 IP 属地**同一个入口、各写各的属性**。
      *
      * 动态页没有 `content.ts`，所以这两个开关都得在这里镜像。INIT 先同步置 `'0'`
-     * （fail-closed），再异步读真实值；两个 `read` 相互独立，读失败都保持关。
+     * 保持保守，再异步读真实值（默认开，除非显式关）；两个 `read` 相互独立。
      */
     document.documentElement.setAttribute(TREE_ATTR, '0');
     void readCommentTreeEnabled()
@@ -79,11 +79,11 @@ export default defineContentScript({
       if (area !== 'local') return;
       const change = changes[COMMENT_IP_ENABLED_KEY];
       if (change) {
-        document.documentElement.setAttribute(ATTR, change.newValue === true ? '1' : '0');
+        document.documentElement.setAttribute(ATTR, change.newValue !== false ? '1' : '0');
       }
       const treeChange = changes[COMMENT_TREE_ENABLED_KEY];
       if (treeChange) {
-        document.documentElement.setAttribute(TREE_ATTR, treeChange.newValue === true ? '1' : '0');
+        document.documentElement.setAttribute(TREE_ATTR, treeChange.newValue !== false ? '1' : '0');
       }
     });
   },

@@ -126,9 +126,16 @@
 | [0068](./decisions/0068-pluma-entry-timing-space-scroll-and-popover-bounds.md) | **Pluma 按钮同帧出现、空间页切 Tab 回顶与弹窗视口边界**：`content-panel` 改 `document_start` + 9 项存储并行读，消除视频页 Pluma 按钮滞后；`space-scroll.ts` 在空间页站内换页 / popstate 时即时回顶，消除切 Tab 闪烁与滚动残留；`anchor.ts` clamp 改用 `clientWidth`（不含滚动条）防右侧弹窗被裁；头像浮层 350ms 稳定等待 + 打开期间有界轮询隐藏 vpop，异步回填的关注数实时同步 |
 | [0069](./decisions/0069-fav-popover-cards-and-video-fav-dialog.md) | **收藏弹窗卡片放大与视频页收藏夹对话框重设计**：首页收藏浮层 660 宽，收藏夹选项 40px / 14px、视频卡 128×72 / 14px 标题；视频页「添加到收藏夹」按 MIUIX OS4 重做为 440px 柔光玻璃圆角卡（唯一瞬态 blur）+ 44px 行 + 令牌化复选框 + 胶囊确定钮 |
 | [0070](./decisions/0070-message-center-page-beautify.md) | **美化扩展到消息中心页**：`message.bilibili.com` 整站复用首页规格与 Shadow 顶栏；1120 居中弹性两栏 + 176 sticky 导航卡；私信页（会话列表卡 + 聊天窗卡，CSS Modules 属性前缀匹配）、回复 / @ / 赞交互行、系统通知独立卡、设置页令牌化单选与屏蔽词；本页零页面级 blur（静态 tint + 发丝边 + 柔光） |
+| [0071](./decisions/0071-beautify-boot-and-performance.md) | **美化启动防闪烁与运行时性能收敛**：`localStorage` 启动镜像同步注入（首帧前挂样式 / 根属性 / Shadow 顶栏兜底数据）、存储读取并行化、解析期不插页面管理的 DOM（resultbar / 直播入口延后到 DCL / 锚点）、`<style>` 保持 head 末尾级联顺序；广告观察器改新增子树增量 + rAF，锚点 / 数据 / 容器观察器 microtask 合并并缩范围，头像统计轮询改 vpop 观察器；真机各页 `tInject` 均提前到首帧之前（如首页 1306→~480ms、直播 6246→~400ms、搜索 3254→~900ms） |
+| [0072](./decisions/0072-beautify-runtime-and-io-optimization.md) | **美化运行时与启动 IO 二次优化**：`content-panel` 9 项偏好合并为一次 `storage.get`、`content-home` 按页一次批量读（纯美化页不读净化偏好）；面板数据预热推迟到空闲（后台标签页不唤醒 SW）；首页分类标记观察器默认零工作 + 增量 + 容器范围；广告标记先读后写（消除样式重算抖动）+ 增量根过滤 + 去重复全扫；控制器相同设置跳过重建、顶栏数据 120ms 节流 / 逐字段比较、样式顺序仅新样式表到达才移动、顶栏锚点一次建索引与 Shadow 样式缓存 |
+| [0073](./decisions/0073-video-search-space-polish-and-responsiveness.md) | **视频 / 搜索 / 空间细节修复与面板、hover 响应优化**：视频长标题展开弹窗与 UP 主悬浮卡改 MIUIX 柔光玻璃、推荐卡 80px 等高上下留白一致；搜索/空间头像去 `min-width`+缩放修正、角标 18px 兼容单小闪电 / 双角标且白环均匀；恢复搜索框有内容时「×」清除；原站提交可用时只开新标签不再跳当前页；联想新鲜度按高亮匹配当前 query（去空白）+ 前端即时过滤重算高亮；hover 等待改 MutationObserver、收藏夹切换 30ms 复核；面板净化 / 总开关乐观更新且不再等 2s 的 refreshModel、开关 CSS `:has` 即时过渡、美化 Tab 不整块替换 DOM |
+| [0074](./decisions/0074-fav-popover-switch-responsiveness.md) | **收藏浮层切换收藏夹的即时反馈与缓存**：点击立刻切换高亮；按收藏夹名缓存视频列表（LRU 24）命中即展示、未命中旧列表置灰 + 2px 不确定进度条；`AbortController` + 序号让最新点击生效；轻量 DOM 探针替代每次整份提取（合并 16→0ms、稳定复核 30→16ms、空列表 400→160ms）、已激活 tab 直返；视频区 `min-height:420` 防跳高、切换复位滚动、条目淡入、锚点仅在换入口时重算 |
+| [0075](./decisions/0075-badge-redesign-and-adaptive-position.md) | **页内角标 MIUIX OS4 重设计与右下角避让定位**：角标改 28px 柔光玻璃胶囊（`--pluma-home-glass-topbar-bg` + blur16 saturate160 + 发丝边/柔光阴影）、光环状态点、软强调 chips、16px 圆角展开卡与透明/blur 回退；定位实时避让右下角小窗（`data-screen="mini"`）与按钮列（`.fixed-sidenav-storage` / palette）：贴最上方障碍物上沿 8px、小窗可见时右缘对齐小窗，无遮挡时回退 `right:16/bottom:96`；scroll/resize/click/fullscreen + ResizeObserver rAF 合并，仅变化时写样式 |
+| [0076](./decisions/0076-search-hover-polish-and-live-clean-fix.md) | **搜索结果页 / 悬停浮层细节修复与首悬停提速**：原站提交只点输入框同容器按钮（不再退回隐藏 mini header 旧按钮，修联想 / 回车跳错词）；搜索页顶栏按 URL `keyword` 预填且 `setData` 不清空输入；搜索 UP 主头像角标参照空间页挂右下外侧 18/20px（数字资产 + 小闪电相接不重叠）、综合 UP 主卡高度 auto / 信息区撑满 / 标题行 nowrap（+关注 不掉行不裁简介）；`applyHomeClean` 补标专题卡 + 面板净化应用拆 try（修「直播」分类失效）；首悬停提速：`HOVER_OPEN_DELAY` 250→120ms、enter 即预取与延迟并行、`load` 后空闲预取 10 入口（独立观察 + 重试 + 取消清理），顶栏数据索引排除 `.v-popover` 同名链接 |
+| [0077](./decisions/0077-home-roll-with-feed-account-and-update-dot.md) | **取流账号下的首页「换一换」与更新提醒点**：开启「首页推荐流使用取流账号」时 `.roll-btn` 只刷新被 `#pluma-feed-hide` 隐藏的 `.feed-card` 批（可见的 `.bili-feed-card` rcmd 批不动）→ 结果条「换一换」改点右侧悬浮栏内层 `.flexible-roll-btn-inner`（重拉 rcmd 批并回顶），无隐藏样式时仍走 `.roll-btn`；计数排除隐藏 `.feed-card` 子树并观察 head 隐藏样式增删；`setUpdateSink` 接上即主动 `ensureUpdateRead()`、`readUpdateStatus` 消息失败时回退直读 storage，顶栏 `.pt-pluma .pt-dot` 与未开启美化时的胶囊 `.capsule.has-update` 均能亮起（真机降级版本复现验证） |
+| [0078](./decisions/0078-default-settings-adjustment.md) | **扩展默认设置调整（2026-12-26）**：屏蔽 PCDN 线路开；使用取流账号播放关（`DEFAULT_STREAMING_IDENTITY='page'`）；删除广告开；保留活动横幅 / 动态页推广卡 / 调试模式 / 隐藏顶部大图推荐关；首页 9 类专题默认全隐藏（`hideCategories=OBSERVED_CATEGORIES`，显式 `[]` 保留）；美化开（圆角 18px、背景透明度 0%、悬浮 / 动效开）；页内角标关；视频环境光开 + 泊松扩散；评论 IP 属地 / 树状楼中楼开；自动检查更新开。只影响未保存过的键 |
 
 > ⚠️ **这张表必须与实际 `docs/decisions/` 对账** —— 2026-10-30 发现它漏了 0029/0030（新增 ADR 时忘了登记）。现在由 `check-adr-index` 自动断言，漏登记会红。
-
 ADR 里没有的，查 [03-open-questions.md](./03-open-questions.md) 末尾的"决策记录"表格。
 
 ### 我要改代码 / 加功能
@@ -156,15 +163,13 @@ Release 说明的措辞与结构看 [guides/release-notes-template.md](./guides/
 读 [protocols/messages.md](./protocols/messages.md)。注意：`src/shared/types/messages.ts` 是真相源，文档是解释。
 
 ### 我要排查一个 bug / 改完不确定有没有坑
-
 读 [guides/methodology.md](./guides/methodology.md)。两个部分：**穷举法**（怎么从症状走到根因，什么时候不该用它）和**考虑周全七问**（判据还是参数、修在哪一层、时序约束、反例验证……）。
 
 具体怎么调 DNR、抓包、看日志，看 [guides/debugging.md](./guides/debugging.md)。
 
 ### 我要在真实登录态下验证画质 / 抓 playurl
 
-`poc/verify/` 那套是干净 profile，拿不到你的登录态。要用 `bsk`（browser-skill）：配置、三个坑、验证命令见 [guides/browser-skill-setup.md](./guides/browser-skill-setup.md)。
-**这是本机环境快照，不是通用安装指南**；通用安装看官方 `AGENT_INSTALL.md`。
+`poc/verify/` 那套是干净 profile，拿不到你的登录态。要用 `bsk`（browser-skill）：配置、三个坑、验证命令见 [guides/browser-skill-setup.md](./guides/browser-skill-setup.md)。**这是本机环境快照，不是通用安装指南**；通用安装看官方 `AGENT_INSTALL.md`。
 
 ### 我在调 DNR 相关的问题
 
@@ -172,9 +177,7 @@ Release 说明的措辞与结构看 [guides/release-notes-template.md](./guides/
 
 ### 用户说"Hi-Res 显示了但没声音"/"杜比放不出来"
 
-读 [guides/audio-environment.md](./guides/audio-environment.md)。
-杜比要三条同时成立（EC-3 解码器 / media foundation flag / 系统空间音频），
-缺一条就静默降级。**扩展不解码，这条链路永远是浏览器 + 系统的事。**
+读 [guides/audio-environment.md](./guides/audio-environment.md)。杜比要三条同时成立（EC-3 解码器 / media foundation flag / 系统空间音频），缺一条就静默降级。**扩展不解码，这条链路永远是浏览器 + 系统的事。**
 
 ---
 
@@ -190,7 +193,6 @@ Release 说明的措辞与结构看 [guides/release-notes-template.md](./guides/
 | **每个决策的理由** | [decisions/](./decisions/) |
 
 ---
-
 ## 文档一致性约定
 
 **规则本身在 [AGENTS.md](../AGENTS.md) §6**（权威位置表、引用规则、长度纪律），本文不重复；这里只放**检查命令**——因为 `AGENTS.md` §6.3 指向本文，而**命令只能有一处定义**。
@@ -200,7 +202,6 @@ Release 说明的措辞与结构看 [guides/release-notes-template.md](./guides/
 `node scripts/check-docs.mjs`：死链 + 4 份主文档的章节连号（含重复编号检测）。**改了文档跑 `node scripts/verify.mjs --fast` 就够** —— 文档检查已在那条链里，不用单独跑。**任何一项输出异常，先修完再交付。**
 
 ---
-
 ## 文档维护原则
 
 1. **代码是真相，文档是解释。** 不要在文档里维护第二份"可执行的事实"（完整路径列表、完整类型定义）。文档放摘要 + 指向代码的引用。
@@ -209,7 +210,6 @@ Release 说明的措辞与结构看 [guides/release-notes-template.md](./guides/
 4. **编号即阅读顺序。** 新增文档时想清楚它该排第几，而不是随便加个名字。
 
 ---
-
 ## 本文件的失败史
 
 > 记在这里而不是散在正文，是因为它们是**这个文件为什么这么短**的理由。**想往本文加一份"副本"之前，先看这两条。**

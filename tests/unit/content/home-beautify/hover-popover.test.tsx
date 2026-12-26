@@ -26,7 +26,11 @@ import {
   FALLBACK_TOPBAR_DATA,
   type TopbarData,
 } from '../../../../src/content/home-beautify/topbar-data';
-import { resetHoverCache } from '../../../../src/content/home-beautify/hover-proxy';
+import {
+  resetHoverCache,
+  readFavFolderCache,
+  writeFavFolderCache,
+} from '../../../../src/content/home-beautify/hover-proxy';
 import { sleep, tick, waitFor } from './helpers/preact';
 
 const GAME_VPOP_HTML = [
@@ -691,5 +695,198 @@ describe('弹窗居中锚定 + 动态下滑加载更多', () => {
 
     await waitFor(() => pop.querySelectorAll('.pt-hp-feed').length === 4);
     expect(pop.textContent).toContain('历史动态四');
+  });
+});
+
+describe('ADR 0074：收藏夹 / 历史 tab 切换的即时反馈与缓存', () => {
+  function favCard(title: string, bv: string, mod: string): string {
+    return `<a class="header-fav-card" data-mod="${mod}" href="//www.bilibili.com/video/${bv}/"><div class="header-fav-card__info--title">${title}</div></a>`;
+  }
+
+  function makeFavSwitchFixture(delays: Record<number, number> = {}): {
+    vp: HTMLElement;
+    clicks: number[];
+  } {
+    const wrap = document.createElement('div');
+    wrap.className = 'v-popover-wrap favorite-entry';
+    const vp = document.createElement('div');
+    vp.className = 'v-popover';
+    vp.innerHTML = [
+      '<div class="favorite-panel-popover"><div class="favorite-panel-popover__nav">',
+      '<div class="tab-item tab-item--active"><span class="tab-item__title">默认收藏夹</span><span class="tab-item__num">1</span></div>',
+      '<div class="tab-item"><span class="tab-item__title">歌</span><span class="tab-item__num">2</span></div>',
+      '<div class="tab-item"><span class="tab-item__title">壁纸</span><span class="tab-item__num">1</span></div>',
+      '</div><div class="favorite-panel-popover__content"><div class="content-scroll">',
+      favCard('默认视频', 'BV1def', 'top_right_bar_window_default_collection'),
+      '</div></div></div>',
+    ].join('');
+    wrap.appendChild(vp);
+    document.body.appendChild(wrap);
+    const tabs = Array.from(vp.querySelectorAll<HTMLElement>('.tab-item'));
+    const clicks: number[] = [];
+    const content: Record<number, { title: string; bv: string; mod: string }> = {
+      0: { title: '默认视频', bv: 'BV1def', mod: 'top_right_bar_window_default_collection' },
+      1: { title: '歌视频', bv: 'BV1ge', mod: 'top_right_bar_window_custom_collection' },
+      2: { title: '壁纸视频', bv: 'BV1bz', mod: 'top_right_bar_window_custom_collection' },
+    };
+    tabs.forEach((tab, idx) => {
+      tab.addEventListener('click', () => {
+        clicks.push(idx);
+        tabs.forEach((t, i) => t.classList.toggle('tab-item--active', i === idx));
+        const delay = delays[idx] ?? 60;
+        setTimeout(() => {
+          const scroll = vp.querySelector('.content-scroll');
+          if (scroll) {
+            const c = content[idx]!;
+            scroll.innerHTML = favCard(c.title, c.bv, c.mod);
+          }
+        }, delay);
+      });
+    });
+    return { vp, clicks };
+  }
+
+  async function openFav(): Promise<{
+    pop: HTMLElement;
+    folders: () => HTMLButtonElement[];
+  }> {
+    const { handle } = mount();
+    const trigger = handle.root.querySelector<HTMLElement>('[data-hover="fav"]');
+    const pop = handle.root.querySelector<HTMLElement>('.pt-hoverpop');
+    if (!trigger || !pop) throw new Error('缺节点');
+    trigger.dispatchEvent(new Event('pointerenter'));
+    await waitFor(() => pop.hidden === false && pop.dataset.kind === 'favPanel');
+    return {
+      pop,
+      folders: () => Array.from(pop.querySelectorAll<HTMLButtonElement>('.pt-hp-folder')),
+    };
+  }
+
+  it('点未缓存收藏夹：立刻高亮新文件夹 + 旧列表置灰 loading（不闪空），原站内容到达后更新并去掉 loading', async () => {
+    makeFavSwitchFixture({ 1: 220 });
+    const { pop, folders } = await openFav();
+    expect(folders()[0]?.classList.contains('pt-hp-folder--active')).toBe(true);
+    const videoList = pop.querySelector<HTMLElement>('.pt-hp-favvideos')!;
+    videoList.scrollTop = 200;
+
+    folders()[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await tick();
+
+    expect(folders()[1]?.classList.contains('pt-hp-folder--active')).toBe(true);
+    expect(folders()[0]?.classList.contains('pt-hp-folder--active')).toBe(false);
+    // 切收藏夹时右侧视频列表回到顶部（不把上一个文件夹的滚动位置带过来）
+    expect(videoList.scrollTop).toBe(0);
+    const videos = pop.querySelector('.pt-hp-favvideos');
+    expect(videos?.classList.contains('pt-hp-favvideos--loading')).toBe(true);
+    expect(videos?.getAttribute('aria-busy')).toBe('true');
+    // 旧条目保留并置灰，而不是先清空闪一下
+    expect(pop.querySelector('.pt-hp-fav__title')?.textContent).toBe('默认视频');
+
+    await waitFor(() => pop.querySelector('.pt-hp-fav__title')?.textContent === '歌视频');
+    expect(pop.querySelector('.pt-hp-favvideos--loading')).toBeNull();
+    expect(pop.querySelector('.pt-hp-favvideos')?.getAttribute('aria-busy')).toBeNull();
+  });
+
+  it('缓存命中：点击后立刻展示缓存视频（无 loading），后台刷新后更新缓存', async () => {
+    writeFavFolderCache('歌', [
+      {
+        title: '缓存歌视频',
+        href: 'https://www.bilibili.com/video/BV1cache/',
+        duration: '01:00',
+      },
+    ]);
+    const { clicks } = makeFavSwitchFixture({ 1: 260 });
+    const { pop, folders } = await openFav();
+
+    folders()[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await tick();
+    expect(clicks).toEqual([1]);
+    expect(pop.querySelector('.pt-hp-fav__title')?.textContent).toBe('缓存歌视频');
+    expect(pop.querySelector('.pt-hp-favvideos--loading')).toBeNull();
+
+    await waitFor(() => pop.querySelector('.pt-hp-fav__title')?.textContent === '歌视频');
+    expect(readFavFolderCache('歌')?.[0]?.title).toBe('歌视频');
+  });
+
+  it('连续快速切换（先慢后快）：只让最后一次点击落地，慢的旧响应不覆盖新选择', async () => {
+    // 慢响应拉大到 500ms / 快响应 60ms：并行测试负载下也能确保「快结果先落地、慢结果后到」
+    const { clicks } = makeFavSwitchFixture({ 1: 500, 2: 60 });
+    const { pop, folders } = await openFav();
+
+    folders()[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await tick();
+    expect(folders()[1]?.classList.contains('pt-hp-folder--active')).toBe(true);
+
+    folders()[2]!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await tick();
+    expect(folders()[2]?.classList.contains('pt-hp-folder--active')).toBe(true);
+    expect(clicks).toEqual([1, 2]);
+
+    await waitFor(() => pop.querySelector('.pt-hp-fav__title')?.textContent === '壁纸视频');
+    // 等旧的「歌」响应（500ms）落地后确认不覆盖当前展示
+    await sleep(520);
+    expect(pop.querySelector('.pt-hp-fav__title')?.textContent).toBe('壁纸视频');
+    expect(folders()[2]?.classList.contains('pt-hp-folder--active')).toBe(true);
+  });
+
+  it('点击当前已激活的收藏夹：不派发原站 click、不进入 loading', async () => {
+    const { clicks } = makeFavSwitchFixture();
+    const { pop, folders } = await openFav();
+
+    folders()[0]!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await tick();
+    await sleep(50);
+    expect(clicks).toEqual([]);
+    expect(pop.querySelector('.pt-hp-favvideos--loading')).toBeNull();
+    expect(pop.querySelector('.pt-hp-fav__title')?.textContent).toBe('默认视频');
+  });
+
+  it('历史 tab 异步切换：立刻切换高亮并置灰旧条目（loading），内容到达后恢复', async () => {
+    const HISTORY_HTML = [
+      '<div class="history-panel-popover"><div class="header-tabs-panel">',
+      '<div class="header-tabs-panel__item header-tabs-panel__item--active">视频</div>',
+      '<div class="header-tabs-panel__item">直播</div>',
+      '</div><div class="header-tabs-panel__content"><div>',
+      '<a class="header-history-card" href="//www.bilibili.com/video/BV1a/">',
+      '<div class="header-history-card__info"><div class="header-history-card__info--title">视频条目</div></div></a>',
+      '</div></div></div>',
+    ].join('');
+    const wrap = makeLazyWrapper('history-entry', HISTORY_HTML);
+    wrap.addEventListener('click', (ev) => {
+      const target = ev.target as HTMLElement | null;
+      const tab = target?.closest<HTMLElement>('.header-tabs-panel__item');
+      if (!tab || !tab.textContent?.includes('直播')) return;
+      const tabs = wrap.querySelectorAll<HTMLElement>('.header-tabs-panel__item');
+      tabs[0]?.classList.remove('header-tabs-panel__item--active');
+      tabs[1]?.classList.add('header-tabs-panel__item--active');
+      setTimeout(() => {
+        const content = wrap.querySelector('.header-tabs-panel__content');
+        if (content) {
+          content.innerHTML =
+            '<a class="header-history-card" href="//www.bilibili.com/video/BV1b/"><div class="header-history-card__info"><div class="header-history-card__info--title">直播条目</div></div></a>';
+        }
+      }, 180);
+    });
+
+    const { handle } = mount();
+    const trigger = handle.root.querySelector<HTMLElement>('[data-hover="history"]');
+    const pop = handle.root.querySelector<HTMLElement>('.pt-hoverpop');
+    if (!trigger || !pop) throw new Error('缺节点');
+    trigger.dispatchEvent(new Event('pointerenter'));
+    await waitFor(() => pop.hidden === false && pop.querySelectorAll('.pt-hp-tab').length === 2);
+
+    const tabs = pop.querySelectorAll<HTMLButtonElement>('.pt-hp-tab');
+    tabs[1]?.click();
+    await tick();
+    expect(pop.querySelectorAll<HTMLButtonElement>('.pt-hp-tab')[1]?.className).toContain(
+      'pt-hp-tab--active',
+    );
+    expect(
+      pop.querySelector('.pt-hp-historylist')?.classList.contains('pt-hp-historylist--loading'),
+    ).toBe(true);
+    expect(pop.textContent).toContain('视频条目');
+
+    await waitFor(() => pop.textContent?.includes('直播条目') === true);
+    expect(pop.querySelector('.pt-hp-historylist--loading')).toBeNull();
   });
 });

@@ -234,6 +234,35 @@ export const TOPBAR_CSS = `
     color var(--mui-dur-fast) var(--mui-ease-out);
 }
 
+/* 清除按钮（v3.2 恢复，对齐 B站 未美化前「×」）：仅输入框有内容时渲染 */
+.pt-search__clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--mui-radius-full);
+  background: transparent;
+  color: var(--mui-mat-tint-fg-muted);
+  cursor: pointer;
+  transition:
+    background-color var(--mui-dur-fast) var(--mui-ease-out),
+    color var(--mui-dur-fast) var(--mui-ease-out);
+}
+
+.pt-search__clear:hover {
+  background: var(--mui-color-overlay-hover);
+  color: var(--mui-color-on-surface);
+}
+
+.pt-search__clear:focus-visible {
+  outline: 2px solid var(--mui-color-primary);
+  outline-offset: 2px;
+}
+
 .pt-search__submit:hover {
   background: var(--mui-color-overlay-hover);
   color: var(--mui-color-on-surface);
@@ -865,6 +894,14 @@ export const TOPBAR_CSS = `
   gap: 10px;
   padding: 8px;
   align-items: center;
+  transition: opacity var(--mui-dur-fast) var(--mui-ease-out);
+  animation: pt-hp-item-in 140ms var(--mui-ease-out);
+}
+
+/* 切换历史 tab 的过渡态：旧条目置灰不可点（新内容到达后平滑恢复） */
+.pt-hp-historylist--loading .pt-hp-history {
+  opacity: 0.42;
+  pointer-events: none;
 }
 
 .pt-hp-duration {
@@ -943,6 +980,25 @@ export const TOPBAR_CSS = `
   scrollbar-width: thin;
 }
 
+/* 多收藏夹布局：视频区最小高度 = 上限，切换收藏夹（视频数不同）时浮层高度不跳（ADR 0074） */
+.pt-hp-favlayout:not(.pt-hp-favlayout--single) .pt-hp-favvideos {
+  min-height: 420px;
+}
+
+/* 切换收藏夹的过渡态（未命中缓存）：旧列表置灰不可点 + 顶部 2px 不确定进度条 */
+.pt-hp-favvideos--loading {
+  pointer-events: none;
+  background-image: linear-gradient(90deg, transparent, var(--mui-color-primary), transparent);
+  background-repeat: no-repeat;
+  background-size: 38% 2px;
+  background-position: 50% 0;
+  animation: pt-hp-indeterminate 1.05s ease-in-out infinite;
+}
+
+.pt-hp-favvideos--loading > * {
+  opacity: 0.42;
+}
+
 .pt-hp-fav {
   display: flex;
   align-items: flex-start;
@@ -953,7 +1009,10 @@ export const TOPBAR_CSS = `
   color: var(--mui-mat-glass-fg);
   font-size: 14px;
   text-decoration: none;
-  transition: background-color var(--mui-dur-fast) var(--mui-ease-out);
+  transition:
+    background-color var(--mui-dur-fast) var(--mui-ease-out),
+    opacity var(--mui-dur-fast) var(--mui-ease-out);
+  animation: pt-hp-item-in 140ms var(--mui-ease-out);
 }
 
 .pt-hp-fav:hover {
@@ -1976,6 +2035,26 @@ export const TOPBAR_CSS = `
 @media (max-width: 559px) {
   .pt-shell {
     padding: 8px 8px 0;
+  }
+}
+
+@keyframes pt-hp-item-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes pt-hp-indeterminate {
+  0% {
+    background-position: -40% 0;
+  }
+  100% {
+    background-position: 165% 0;
   }
 }
 

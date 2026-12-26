@@ -362,13 +362,13 @@ describe('★★★ AmbilightController：启停 / 热切换 / 彻底释放', ()
     controller.destroy();
   });
 
-  it('★ 非法算法字符串收敛到 gaussian，不把脏值喂给引擎', async () => {
+  it('★ 非法算法字符串收敛到默认 poisson，不把脏值喂给引擎', async () => {
     makeVideo({ inPlayer: true });
     const controller = await mountEnabled();
 
     controller.onStorageChanged({ [AMBILIGHT_DIFFUSION_KEY]: { newValue: 'POISSON' } }, 'local');
 
-    expect(firstEngine().updateOptions).toHaveBeenCalledWith({ diffusion: 'gaussian' });
+    expect(firstEngine().updateOptions).toHaveBeenCalledWith({ diffusion: 'poisson' });
     controller.destroy();
   });
 

@@ -4,13 +4,13 @@
  * 首页美化 / 悬浮控件位置的存储层（T01，02-architecture §2.6）。
  *
  * 本文件只测「读到什么就返回什么、缺省怎么算」这一层：
- * - `readHomeBeautifyEnabled` 严格 `=== true`（`1` / `'true'` / `{}` 全关）；
+ * - `readHomeBeautifyEnabled` 默认开，仅显式 `false` 算关；
  * - `readRawHomeBeautifySettings` 原样返回（不归一化）；
  * - `writeHomeBeautifySettings` 写前归一化（脏值 / 旧 `cardMaterial` 永不落盘）；
  * - `readPanelFloatPos` 非法形状 → `null`；`writePanelFloatPos` 写前 `Math.round`。
  *
- * 反例验证：把 `readHomeBeautifyEnabled` 的 `=== true` 改成 truthy（`!!v`）→
- * 「`1` / `'true'` / `{}` → false」三条必红。
+ * 反例验证：把 `readHomeBeautifyEnabled` 的 `!== false` 改成 `=== true` →
+ * 「键不存在 → true」必红。
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -53,11 +53,11 @@ describe('键名常量', () => {
   });
 });
 
-describe('readHomeBeautifyEnabled：严格 === true', () => {
-  it('键不存在 → false', async () => {
+describe('readHomeBeautifyEnabled：默认开，仅显式 false 算关', () => {
+  it('键不存在 → true', async () => {
     installFakeChrome({});
     const { readHomeBeautifyEnabled } = await import('@platform/storage/ui-prefs-store');
-    expect(await readHomeBeautifyEnabled()).toBe(false);
+    expect(await readHomeBeautifyEnabled()).toBe(true);
   });
 
   it('显式 true → true', async () => {
@@ -78,18 +78,18 @@ describe('readHomeBeautifyEnabled：严格 === true', () => {
     ['对象', {}],
     ['数组', []],
     ['null', null],
-  ])('非布尔脏值（%s）→ false（不是 truthy 就开）', async (_label, value) => {
+  ])('非 false 脏值（%s）→ true（只有显式 false 算关）', async (_label, value) => {
     installFakeChrome({ 'pluma:home-beautify-enabled': value });
     const { readHomeBeautifyEnabled } = await import('@platform/storage/ui-prefs-store');
-    expect(await readHomeBeautifyEnabled()).toBe(false);
+    expect(await readHomeBeautifyEnabled()).toBe(true);
   });
 
-  it('storage 抛错 → 静默回落 false（fail-closed）', async () => {
+  it('storage 抛错 → 静默回落 true（默认开）', async () => {
     vi.stubGlobal('chrome', {
       storage: { local: { get: vi.fn(async () => Promise.reject(new Error('boom'))) } },
     });
     const { readHomeBeautifyEnabled } = await import('@platform/storage/ui-prefs-store');
-    expect(await readHomeBeautifyEnabled()).toBe(false);
+    expect(await readHomeBeautifyEnabled()).toBe(true);
   });
 });
 

@@ -173,7 +173,7 @@ describe('★★★ 入口接线：闸门接上且早退', () => {
      */
     const pgcAt = SOURCE.indexOf("if (kind === 'pgc') {");
     const ensureAt = SOURCE.indexOf('ensureAdStyle();');
-    const observerAt = SOURCE.indexOf('installAdObserver(document');
+    const observerAt = SOURCE.indexOf('installAdObserver(');
     expect(pgcAt).toBeGreaterThan(-1);
     expect(ensureAt).toBeGreaterThan(pgcAt);
     expect(observerAt).toBeGreaterThan(pgcAt);
@@ -188,6 +188,6 @@ describe('★★★ 入口接线：闸门接上且早退', () => {
     // 首屏 + 动态页分支（只注入样式，不跑扫描/观察器）；pgc 分支仍为 0
     expect(count('ensureAdStyle();')).toBe(2);
     expect(count('applyAdClean(prefs.options, document);')).toBe(2); // 首屏 + onChanged
-    expect(count('installAdObserver(document')).toBe(1);
+    expect(count('installAdObserver(')).toBe(1);
   });
 });

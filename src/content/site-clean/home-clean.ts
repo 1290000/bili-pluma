@@ -9,7 +9,8 @@
  * | **本文件** | **专题推荐位**（`.floor-single-card` 的 `.badge` 分类） | 内容推荐，不是广告 |
  *
  * 两者都作用于首页，但语义不同：广告是"不该出现的内容"，
- * 分类推荐是"用户可能不想要的内容"。因此分类**默认全不隐藏**。
+ * 分类推荐是"用户可能不想要的内容"。用户 2026-12-26 调整默认设置：
+ * 默认隐藏全部 9 个实测专题分类（直播 / 番剧 / 国创 / 综艺 / 课堂 / 电影 / 电视剧 / 纪录片 / 漫画）。
  *
  * ## 为什么 JS + CSS 两层
  *
@@ -36,21 +37,53 @@ import {
   SWIPE_SELECTOR,
 } from './home-selectors';
 
+function markCard(card: HTMLElement): boolean {
+  const badge = card.querySelector('.badge')?.textContent?.trim();
+  if (!isObservedCategory(badge)) return false;
+  if (card.getAttribute(CATEGORY_MARK_ATTR) === badge) return false;
+  card.setAttribute(CATEGORY_MARK_ATTR, badge);
+  return true;
+}
+
 /**
  * 给专题推荐位打上分类标记。
  *
  * 只读 `.badge` 文本、只写 `data-pluma-cat`，**不删除任何节点**。
  *
+ * 传 `roots`（增量扫描，ADR 0072）：只在这些新增子树里找 `.floor-single-card` ——
+ * 首页无限滚动时每个 mutation 批次不再整页 `querySelectorAll('.floor-single-card')`。
+ * 不传时仍是整页全量扫描（首屏 / 用户勾选隐藏分类时补标已有卡片）。
+ *
  * @returns 本次新标记的卡片数
  */
-export function markCategoryCards(doc: Document = document): number {
+export function markCategoryCards(doc: Document = document, roots?: readonly Node[]): number {
   let marked = 0;
-  for (const card of doc.querySelectorAll<HTMLElement>(FLOOR_CARD_SELECTOR)) {
-    const badge = card.querySelector('.badge')?.textContent?.trim();
-    if (!isObservedCategory(badge)) continue;
-    if (card.getAttribute(CATEGORY_MARK_ATTR) === badge) continue;
-    card.setAttribute(CATEGORY_MARK_ATTR, badge);
-    marked += 1;
+  if (roots && roots.length > 0) {
+    const seen = new Set<Element>();
+    for (const node of roots) {
+      if (!node || node.nodeType !== 1) continue;
+      const el = node as Element;
+      if (el.isConnected === false) continue;
+      try {
+        if (el.matches(FLOOR_CARD_SELECTOR) && !seen.has(el)) {
+          seen.add(el);
+          if (markCard(el as HTMLElement)) marked += 1;
+        }
+        if (typeof el.querySelectorAll === 'function') {
+          for (const card of Array.from(el.querySelectorAll<HTMLElement>(FLOOR_CARD_SELECTOR))) {
+            if (seen.has(card)) continue;
+            seen.add(card);
+            if (markCard(card)) marked += 1;
+          }
+        }
+      } catch {
+        // 极端节点：跳过
+      }
+    }
+    return marked;
+  }
+  for (const card of Array.from(doc.querySelectorAll<HTMLElement>(FLOOR_CARD_SELECTOR))) {
+    if (markCard(card)) marked += 1;
   }
   return marked;
 }
@@ -88,6 +121,12 @@ export function applyHomeClean(prefs: CleanPreferences, doc: Document = document
     (doc.head ?? doc.documentElement)?.appendChild(style);
   }
   style.textContent = buildHomeCleanCss(prefs);
+  // 有隐藏分类时顺手补齐已有卡片的 `data-pluma-cat` 标记（幂等）：
+  // 面板的净化开关只调 `applyCleanNow()`（内部是 applyAdClean + applyHomeClean），
+  // 不经过首页入口 `onChanged` 里的补标分支 —— 若页面加载时 hideCategories 为空
+  // （观察器默认零标记），用户在面板首次勾选某个分类时 CSS 规则会空转，看起来「开关失败」。
+  // 放在这里让「应用首页净化」成为自洽操作：样式与标记一起就位（ADR 0076）。
+  if (prefs.hideCategories.length > 0) markCategoryCards(doc);
 }
 
 /**
@@ -99,6 +138,17 @@ export function applyHomeClean(prefs: CleanPreferences, doc: Document = document
  * 首版只查一次就放弃，结果**一张卡都没标记**，且只在控制台留一行警告。
  * 现在改成：查不到就挂 document 级 observer 等它出现。
  *
+ * ## 运行时开销收敛（ADR 0072）
+ *
+ * - **显式清空隐藏分类时零标记工作**：`hideCategories` 为空时标记分类对视觉毫无影响；
+ *   旧实现每个 mutation 批次仍整页 `querySelectorAll('.floor-single-card')`（首页无限滚动时
+ *   每次插入卡片都全量扫一遍）。现在回调先看 `getPrefs().hideCategories.length`，为空直接跳过；
+ *   用户勾选隐藏分类时由入口 `markCategoryCards(document)` 补标一次已有卡片。
+ * - **只扫新增子树 + rAF 合并**：新增节点收集成批（只收元素节点），下一帧再在批内查
+ *   `.floor-single-card`，不再每批次全页查询。
+ * - **容器出现后切到容器范围**：容器未出现时暂挂根节点观察器，容器一出现（或 15s 兜底超时）
+ *   就断开根观察器、只观察 `.container` —— 不再监听整页 body 的所有 DOM 变化。
+ *
  * @param getPrefs 读取当前偏好（供重扫时判断，避免无谓工作）
  * @param onGiveUp 15 秒仍未见容器时回调（ADR 0031：失效不许静默）
  */
@@ -108,55 +158,116 @@ export function installCleanObserver(
   onGiveUp?: () => void,
 ): { stop: () => void } {
   const observers: MutationObserver[] = [];
+  const win = doc.defaultView ?? window;
+  let pendingRoots: Node[] = [];
+  let scheduled = false;
+  let stopped = false;
+  let containerAttached = false;
+  let rootObserver: MutationObserver | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let lastSwitchCheck = Number.NEGATIVE_INFINITY;
 
-  let pending = false;
-  const schedule = (): void => {
-    if (pending) return;
-    pending = true;
-    queueMicrotask(() => {
-      pending = false;
-      markCategoryCards(doc);
-    });
-  };
-
-  const attachTo = (root: Element): void => {
-    const ob = new MutationObserver(schedule);
+  const attachTo = (root: Element): MutationObserver => {
+    const ob = new MutationObserver(onMutations);
     ob.observe(root, { childList: true, subtree: true });
     observers.push(ob);
+    return ob;
   };
 
-  // 初扫（容器可能已经在，也可能没有）
-  markCategoryCards(doc);
+  const tryAttachContainer = (): boolean => {
+    if (containerAttached) return true;
+    const now = Date.now();
+    if (now - lastSwitchCheck < 250) return false;
+    lastSwitchCheck = now;
+    const container = doc.querySelector(FEED_CONTAINER_SELECTOR);
+    if (!container) return false;
+    containerAttached = true;
+    if (rootObserver) {
+      rootObserver.disconnect();
+      const idx = observers.indexOf(rootObserver);
+      if (idx >= 0) observers.splice(idx, 1);
+      rootObserver = null;
+    }
+    attachTo(container);
+    return true;
+  };
+
+  const flush = (): void => {
+    scheduled = false;
+    if (stopped) return;
+    if (!containerAttached) tryAttachContainer();
+    const batch = pendingRoots;
+    pendingRoots = [];
+    if (batch.length === 0) return;
+    if (getPrefs().hideCategories.length === 0) return;
+    markCategoryCards(doc, batch);
+  };
+
+  const schedule = (): void => {
+    if (scheduled || stopped) return;
+    scheduled = true;
+    const raf = win.requestAnimationFrame;
+    if (typeof raf === 'function') {
+      try {
+        raf.call(win, flush);
+        return;
+      } catch {
+        // 继续走定时兜底
+      }
+    }
+    setTimeout(flush, 16);
+  };
+
+  function onMutations(records: MutationRecord[]): void {
+    if (stopped) return;
+    for (const rec of records) {
+      const added = rec.addedNodes;
+      for (let i = 0; i < added.length; i += 1) {
+        const node = added[i];
+        if (node && node.nodeType === 1) pendingRoots.push(node);
+      }
+    }
+    if (pendingRoots.length > 0) schedule();
+  }
+
+  const stop = (): void => {
+    stopped = true;
+    for (const ob of observers) ob.disconnect();
+    observers.length = 0;
+    rootObserver = null;
+    pendingRoots = [];
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  // 初扫（容器可能已经在，也可能没有）；没勾选任何隐藏分类时跳过
+  if (getPrefs().hideCategories.length > 0) markCategoryCards(doc);
 
   const container = doc.querySelector(FEED_CONTAINER_SELECTOR);
   if (container) {
+    containerAttached = true;
     attachTo(container);
-    return { stop: () => observers.forEach((o) => o.disconnect()) };
+    return { stop };
   }
 
   /**
-   * 容器未就绪：在 body 上等。
-   *
-   * 保留 body 级 observer 而不切换掉：其它页面也可能有 `.floor-single-card`。
-   * `getPrefs` 目前未用到，保留参数是为了将来做"只在有隐藏项时才监听"的优化。
+   * 容器未就绪：在 body（或 documentElement）上等它出现。
+   * 一旦容器出现就切到容器范围（`flush` 里的 `tryAttachContainer`）。
    */
-  void getPrefs;
   const root = doc.body ?? doc.documentElement;
-  if (root) attachTo(root);
+  if (root) rootObserver = attachTo(root);
 
-  let timer: ReturnType<typeof setTimeout> | null = null;
   timer = setTimeout(() => {
+    timer = null;
+    if (stopped) return;
     if (!doc.querySelector(FEED_CONTAINER_SELECTOR)) {
       onGiveUp?.();
     }
   }, 15000);
 
-  return {
-    stop: () => {
-      observers.forEach((o) => o.disconnect());
-      if (timer) clearTimeout(timer);
-    },
-  };
+  return { stop };
 }
 
 /** 供调试：当前已标记的卡片数（在页面控制台手动调用，无生产调用方） */

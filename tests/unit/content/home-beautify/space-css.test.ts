@@ -114,7 +114,7 @@ describe('空间页美化：头部英雄卡 / 导航条', () => {
     expect(avatarWrap).toContain('height: 68px;');
     expect(avatarWrap).toContain('margin: -34px 18px 0 0;');
     expect(blockOf(rules, `${SP} .space-header .space-avatar`)).toContain(
-      'box-shadow: 0 0 0 3px var(--pluma-home-page-surface), var(--pluma-home-hover-shadow);',
+      'box-shadow: 0 0 0 3px var(--pluma-home-page-surface), 0 0 0 4px var(--pluma-line), var(--pluma-home-hover-shadow);',
     );
     expect(blockOf(rules, `${SP} .space-header .space-follow-btn`)).toContain(
       'background: var(--pluma-home-accent-fill-text);',
@@ -407,7 +407,7 @@ describe('空间页美化：柔光玻璃克制 / 动效 / 回退 / !important', 
     );
   });
 
-  it('!important 白名单：仅 #app margin-top / gender / nav 图标颜色 / 图标字号 / motion 归零', () => {
+  it('!important 白名单：仅 #app margin-top / gender / nav 图标颜色 / 图标字号 / motion 归零 / 头像角标几何', () => {
     const allowed = new Set([
       'margin-top: 0 !important;',
       'background: var(--pluma-home-accent-fill) !important;',
@@ -416,6 +416,22 @@ describe('空间页美化：柔光玻璃克制 / 动效 / 回退 / !important', 
       'font-size: 16px !important;',
       'font-size: 14px !important;',
       'transition-duration: 0s !important;',
+      // ADR 0073：空间页头像环与角标（覆盖 B站 头像组件内联尺寸 / 位置）
+      'border: 2px solid var(--pluma-home-page-surface) !important;',
+      'left: 50% !important;',
+      'top: 50% !important;',
+      'transform: translate(-50%, -50%) !important;',
+      'width: 64px !important;',
+      'height: 64px !important;',
+      'width: 18px !important;',
+      'height: 18px !important;',
+      'border-width: 1.5px !important;',
+      'width: 24px !important;',
+      'height: 24px !important;',
+      'left: auto !important;',
+      'top: auto !important;',
+      'right: 10px !important;',
+      'bottom: 9px !important;',
     ]);
     for (const line of buildRules({ motion: false })
       .split('\n')
@@ -423,5 +439,27 @@ describe('空间页美化：柔光玻璃克制 / 动效 / 回退 / !important', 
       .map((l) => l.trim())) {
       expect(allowed.has(line), `白名单外的 !important：${line}`).toBe(true);
     }
+  });
+});
+
+describe('ADR 0073：空间头像白环与角标（含单小闪电）', () => {
+  it('不裁切头像外层；画布 / 圆图按 64px 内容区居中；角标保留 B站 内联定位只缩到 18px', () => {
+    const rules = buildRules();
+    const header = `${SP} .space-header`;
+    const avatar = blockOf(rules, `${header} .space-avatar`);
+    expect(avatar).toContain('overflow: visible;');
+    expect(avatar).toContain('border: 2px solid var(--pluma-home-page-surface) !important;');
+    expect(blockOf(rules, `${header} .space-avatar .b-avatar__layer.center`)).toContain(
+      'width: 64px !important;',
+    );
+    const badges = blockOf(
+      rules,
+      `${header} .space-avatar .b-avatar__layers > .b-avatar__layer:not(.center)`,
+    );
+    expect(badges).toContain('width: 18px !important;');
+    expect(badges).toContain('height: 18px !important;');
+    // 不再写死 left/top（单角标 / 双角标画布尺寸不同，交给 B站 等比内联定位）
+    expect(badges).not.toContain('left:');
+    expect(badges).not.toContain('top:');
   });
 });

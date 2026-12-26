@@ -124,8 +124,16 @@ function installChrome(vault: boolean, enabled: boolean): void {
       },
       getManifest: () => ({ version: '0.0.0-test', incognito: 'split' }),
     },
-    // 身份不写 ⇒ `readStreamingIdentity()` 落默认 `extension`（与真机 guest 一致）
-    storage: { local: { get: async () => (vault ? { 'pluma:vault:blob': 'blob' } : {}) } },
+    // 显式 extension：本文件复刻的是「扩展账号 guest 态」的判据
+    // （默认身份已改为 page，不再靠缺省值模拟 extension）
+    storage: {
+      local: {
+        get: async () =>
+          vault
+            ? { 'pluma:vault:blob': 'blob', 'pluma:streaming-identity': 'extension' }
+            : { 'pluma:streaming-identity': 'extension' },
+      },
+    },
   });
 }
 

@@ -250,30 +250,74 @@ describe('★★ 直播页内联入口 → 隐藏面板胶囊（ADR 0065）', ()
   });
 });
 
+describe('★★ 更新提醒点同时接到顶栏 Pluma 按钮与悬浮胶囊（ADR 0061 / ADR 0077）', () => {
+  it('setUpdateSink 回调同时更新胶囊圆点与 documentElement[data-pluma-panel-update]', () => {
+    const marker = ENTRY.indexOf('body.setUpdateSink(');
+    expect(marker, '找不到 body.setUpdateSink 接线').toBeGreaterThan(-1);
+    const block = ENTRY.slice(marker, marker + 420);
+    expect(block, '胶囊圆点没有接到更新信号').toContain('sidebar?.setUpdateDot(available)');
+    expect(block, '顶栏 Pluma 按钮依赖的 data-pluma-panel-update 属性没有同步').toContain(
+      'toggleAttribute(PANEL_UPDATE_ATTR, available)',
+    );
+  });
+});
+
 describe('★★ 顶栏 Pluma 按钮与其余按钮同帧出现（ADR 0068）', () => {
   it('入口 runAt 为 document_start，与 content-home 同步启动', () => {
     expect(ENTRY).toContain("runAt: 'document_start'");
   });
 
-  it('启动期 9 项存储读取并行（Promise.all），不串行 await', () => {
-    const marker = ENTRY.indexOf('挂载前把开关与全部缓存初值一次并行读完');
-    expect(marker, '找不到启动期并行读取注释').toBeGreaterThan(-1);
+  it('启动期 9 项存储偏好合并成一次批量读（ADR 0072），与取流身份消息并行', () => {
+    const marker = ENTRY.indexOf('挂载前把开关与全部缓存初值读完');
+    expect(marker, '找不到启动期读取注释').toBeGreaterThan(-1);
     const start = ENTRY.indexOf('await Promise.all([', marker);
     expect(start, '找不到启动期并行读取').toBeGreaterThan(-1);
-    const block = ENTRY.slice(start, start + 900);
-    for (const fn of [
-      'readPanelEntryEnabled()',
-      'ensureStreamingIdentityRead()',
-      'ensureFeedAccountRead()',
-      'ensureCommentIpRead()',
-      'ensureCommentTreeRead()',
-      'ensureAmbilightEnabledRead()',
-      'ensureAmbilightDiffusionRead()',
-      'ensureHomeBeautifyRead()',
-      'ensurePanelFloatPosRead()',
-    ]) {
-      expect(block, `并行批次缺少 ${fn}`).toContain(fn);
-    }
+    const block = ENTRY.slice(start, start + 500);
+    expect(block, '存储偏好没有走批量读取').toContain('readPanelBootPrefs()');
+    expect(block, '取流身份消息没有并行发起').toContain('ensureStreamingIdentityRead()');
     expect(block).toContain('paint();');
+
+    // 旧的 9 个单项 ensure* 读取函数必须已移除（否则又是一批独立 IPC）
+    for (const fn of [
+      'ensureFeedAccountRead',
+      'ensureCommentIpRead',
+      'ensureCommentTreeRead',
+      'ensureAmbilightEnabledRead',
+      'ensureAmbilightDiffusionRead',
+      'ensureHomeBeautifyRead',
+      'ensurePanelFloatPosRead',
+    ]) {
+      expect(ENTRY, `旧的单项读取 ${fn} 仍在入口里`).not.toContain(`const ${fn}`);
+    }
+
+    // 批量结果必须逐项落到缓存（反例：漏掉某个字段 → 面板初值退回默认）
+    const applyStart = ENTRY.indexOf('const applyBootPrefs');
+    expect(applyStart, '找不到 applyBootPrefs').toBeGreaterThan(-1);
+    const applyBlock = ENTRY.slice(applyStart, applyStart + 900);
+    for (const field of [
+      'panelEntryEnabled',
+      'feedAccountEnabled',
+      'commentIpEnabled',
+      'commentTreeEnabled',
+      'ambilightEnabled',
+      'ambilightDiffusion',
+      'homeBeautifyEnabled',
+      'rawHomeBeautifySettings',
+      'panelFloatPos',
+    ]) {
+      expect(applyBlock, `applyBootPrefs 缺少字段 ${field}`).toContain(field);
+    }
+  });
+
+  it('面板数据预热推迟到空闲（ADR 0072）：不挂载即 loadOnce、不为后台标签页唤醒 SW', () => {
+    // 旧实现：挂载末尾直接 `void loadOnce();`
+    expect(ENTRY, '挂载末尾又变回立即预取').not.toContain('void loadOnce();\n    };');
+    const paintStart = ENTRY.indexOf('const paint = (): void =>');
+    expect(paintStart).toBeGreaterThan(-1);
+    const paintTail = ENTRY.slice(paintStart, paintStart + 12_000);
+    expect(paintTail, 'paint 末尾没有走空闲预热').toContain('schedulePrewarm();');
+    expect(ENTRY, '空闲预热缺少 requestIdleCallback').toContain('requestIdleCallback');
+    expect(ENTRY, '后台标签页没有跳过预热').toContain("document.visibilityState === 'hidden'");
+    expect(ENTRY, '面板卸载时没有取消预热').toContain('cancelPrewarm()');
   });
 });

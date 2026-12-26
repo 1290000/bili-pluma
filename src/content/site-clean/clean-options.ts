@@ -25,7 +25,7 @@
  * 来源是滚动 80 步的实测结果。
  */
 
-import { isObservedCategory } from './home-selectors';
+import { isObservedCategory, OBSERVED_CATEGORIES } from './home-selectors';
 
 /** 所有清理选项的键 —— 用于类型安全地遍历 */
 export const CLEAN_OPTION_KEYS = [
@@ -63,12 +63,9 @@ export type CleanOptions = Record<CleanOptionKey, boolean>;
  */
 export const DEFAULT_CLEAN_OPTIONS: CleanOptions = {
   /**
-   * 删除广告总开关：**默认关**。
-   *
-   * 理由与「首页净化默认全不隐藏」一致：**扩展不该在用户没要求时改变页面**。
-   * 想用的人自己去设置页打开。
+   * 删除广告总开关：**默认开**（用户 2026-12-26 调整默认设置）。
    */
-  adEnabled: false,
+  adEnabled: true,
   /**
    * **保留**活动横幅：默认 `false` = 删掉。
    *
@@ -212,8 +209,8 @@ export interface CleanPreferences {
 
 export const DEFAULT_CLEAN_PREFERENCES: CleanPreferences = {
   options: { ...DEFAULT_CLEAN_OPTIONS },
-  /** 默认**全不隐藏** —— 上游默认全开，等于替用户砍掉 9 类内容，本项目不做这事 */
-  hideCategories: [],
+  /** 用户 2026-12-26 调整默认设置：默认隐藏全部实测专题分类（直播 / 番剧 / 国创 / 综艺 / 课堂 / 电影 / 电视剧 / 纪录片 / 漫画） */
+  hideCategories: [...OBSERVED_CATEGORIES],
 };
 
 /**
@@ -225,11 +222,17 @@ export const DEFAULT_CLEAN_PREFERENCES: CleanPreferences = {
  */
 export function normalizeCleanPreferences(raw: unknown): CleanPreferences {
   if (!raw || typeof raw !== 'object') {
-    return { options: { ...DEFAULT_CLEAN_OPTIONS }, hideCategories: [] };
+    return {
+      options: { ...DEFAULT_CLEAN_OPTIONS },
+      hideCategories: [...DEFAULT_CLEAN_PREFERENCES.hideCategories],
+    };
   }
   const bag = raw as Record<string, unknown>;
   const options = normalizeCleanOptions(bag.options ?? bag);
-  const rawCats = Array.isArray(bag.hideCategories) ? bag.hideCategories : [];
+  // 键缺失 / 非数组 → 用默认分类集合；显式存下的数组（包括 `[]`）原样保留
+  const rawCats = Array.isArray(bag.hideCategories)
+    ? bag.hideCategories
+    : DEFAULT_CLEAN_PREFERENCES.hideCategories;
   const hideCategories = [
     ...new Set(
       rawCats.filter((c): c is string => typeof c === 'string').filter(isObservedCategory),

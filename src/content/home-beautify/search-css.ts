@@ -638,6 +638,63 @@ function buildSearchPaginationRules(): string {
  * 2. 用户 Tab（`/upuser`）`.search-page-upuser .media-list .b-user-info-card`：
  *    两列网格 + 每张玻璃卡（头像 72 + 内容 + 统计 / 关注按钮），与首页卡片同一套令牌。
  */
+/**
+ * 搜索页用户头像缩放修正（ADR 0073）：
+ * B站 旧头像组件 `.search-user-avatar` 带 `min-width:86px` + `.avatar-wrap { transform: scale(.8) }`，
+ * 我们把外框缩到 64 / 72 后：`min-width` 仍把容器撑到 86，`scale(.8)` 又把 64 的头像缩成 51.2，
+ * 而右下角 30px 的认证 / 等级角标按 86 尺寸定位 → 视觉上被压缩重叠 / 被卡片裁掉。
+ * 这里去掉 min-width 与缩放，让头像真正等于目标尺寸，并按比例把角标缩到右下角。
+ */
+function searchAvatarScaleFix(prefix: string, size: number): string[] {
+  // 参照美化后的个人空间页头像（用户确认样式）：角标 18px（72 → 20px）挂在头像右下角**外侧**，
+  // 超出头像框 6px（72 → 7px），只压住圆弧角落一小块，不遮挡头像主体；
+  // 数字资产（NFT）在左、小闪电在右，两者紧邻相接。
+  const badge = size >= 72 ? 20 : 18;
+  const hang = size >= 72 ? 7 : 6;
+  return [
+    `${prefix} .avatar-wrap {`,
+    `  transform: none !important;`,
+    `}`,
+    // 旧头像组件（.bili-avatar）：认证小闪电与数字资产（NFT）角标统一缩放并挂到右下角外侧
+    // （旧实现只改了 `.bili-avatar-right-icon`，数字资产角标仍是 B站 按 86px 写的 30px 内联定位 → 互相覆盖）
+    `${prefix} .bili-avatar-right-icon,`,
+    `${prefix} .bili-avatar-nft-icon {`,
+    `  width: ${badge}px !important;`,
+    `  height: ${badge}px !important;`,
+    `  left: auto !important;`,
+    `  top: auto !important;`,
+    `  right: -${hang}px !important;`,
+    `  bottom: -${hang}px !important;`,
+    `}`,
+    `${prefix} .bili-avatar:has(.bili-avatar-right-icon) .bili-avatar-nft-icon {`,
+    `  right: ${badge - hang}px !important;`,
+    `}`,
+    // 新头像组件（.b-avatar）兜底：缩容器时同步居中画布 / 圆图；
+    // 角标保留 B站 按画布比例计算的内联 left/top（兼容单角标 / 双角标），只缩到 18px 防重叠
+    `${prefix} .b-avatar {`,
+    `  width: ${size}px !important;`,
+    `  height: ${size}px !important;`,
+    `}`,
+    `${prefix} .b-avatar__canvas {`,
+    `  left: 50% !important;`,
+    `  top: 50% !important;`,
+    `  transform: translate(-50%, -50%) !important;`,
+    `}`,
+    `${prefix} .b-avatar__layer.center {`,
+    `  width: ${size}px !important;`,
+    `  height: ${size}px !important;`,
+    `  left: 50% !important;`,
+    `  top: 50% !important;`,
+    `  transform: translate(-50%, -50%) !important;`,
+    `}`,
+    `${prefix} .b-avatar__layers > .b-avatar__layer:not(.center) {`,
+    `  width: 18px !important;`,
+    `  height: 18px !important;`,
+    `  border-width: 1.5px !important;`,
+    `}`,
+  ];
+}
+
 function buildSearchUserRules(): string {
   const userList = `${SCOPE} ${SEARCH_USER_LIST_SELECTOR}`;
   const upPage = `${SCOPE} .search-page-upuser`;
@@ -677,6 +734,11 @@ function buildSearchUserRules(): string {
     `  display: flex;`,
     `  align-items: center;`,
     `  gap: 12px;`,
+    // B站 给 `.user-info` 写死 `height: 68px`；名字 + 关注按钮换行时内容会顶出卡片底部被裁
+    // （用户反馈图 2：+关注 掉到第二行、粉丝数被切一半）→ 改 auto 让卡片包住内容（ADR 0076）
+    `  height: auto;`,
+    `  min-height: 68px;`,
+    `  box-sizing: border-box;`,
     `  margin: 0 0 16px;`,
     `  padding: 14px 16px;`,
     `  background: var(--pluma-home-card-bg);`,
@@ -687,12 +749,15 @@ function buildSearchUserRules(): string {
     `  display: flex;`,
     `  align-items: center;`,
     `  gap: 12px;`,
+    // 占满卡片可用宽度：否则 `.user-content` 宽度由简介文案长度决定（文案短时被挤窄）
+    `  flex: 1 1 auto;`,
     `  min-width: 0;`,
     `}`,
     `${userList} ${SEARCH_USER_VIDEO_CARD_SELECTOR} ${avatar} {`,
     `  flex: 0 0 64px;`,
     `  width: 64px !important;`,
     `  height: 64px !important;`,
+    `  min-width: 0 !important;`,
     `  margin: 0;`,
     `  overflow: visible;`,
     `}`,
@@ -705,6 +770,7 @@ function buildSearchUserRules(): string {
     `  width: 64px !important;`,
     `  height: 64px !important;`,
     `  transform: none !important;`,
+    `  overflow: visible !important;`,
     `}`,
     `${userList} ${SEARCH_USER_VIDEO_CARD_SELECTOR} ${avatar} img {`,
     `  width: 64px;`,
@@ -713,14 +779,17 @@ function buildSearchUserRules(): string {
     `  border-radius: 50%;`,
     `  box-shadow: 0 0 0 2px var(--pluma-home-card-border);`,
     `}`,
+    ...searchAvatarScaleFix(`${userList} ${SEARCH_USER_VIDEO_CARD_SELECTOR} ${avatar}`, 64),
     `${userList} ${SEARCH_USER_VIDEO_CARD_SELECTOR} .user-content {`,
+    `  flex: 1 1 auto;`,
     `  min-width: 0;`,
     `  padding: 0;`,
     `}`,
     `${userList} ${SEARCH_USER_VIDEO_CARD_SELECTOR} .i_card_title {`,
     `  display: flex;`,
     `  align-items: center;`,
-    `  flex-wrap: wrap;`,
+    // 名字与关注按钮保持同一行：简介文案短时内容区会变窄，`wrap` 会把 +关注 挤到第二行
+    `  flex-wrap: nowrap;`,
     `  gap: 6px;`,
     `  margin: 0;`,
     `  color: var(--pluma-home-card-title);`,
@@ -731,8 +800,10 @@ function buildSearchUserRules(): string {
     `${userList} ${SEARCH_USER_VIDEO_CARD_SELECTOR} .user-name {`,
     `  display: inline-flex;`,
     `  align-items: center;`,
+    `  flex: 0 1 auto;`,
     `  gap: 4px;`,
     `  height: auto;`,
+    `  min-width: 0;`,
     // B站 给 `.user-name` 写死 `height:20px; line-height:20px; overflow:hidden; display:block`
     // → 16px 粗体中文 + 内联等级图标会被裁掉底部（用户反馈：UP 主名字显示有问题）
     `  overflow: visible;`,
@@ -742,6 +813,7 @@ function buildSearchUserRules(): string {
     `  line-height: 1.35;`,
     `}`,
     `${userList} ${SEARCH_USER_VIDEO_CARD_SELECTOR} .user-actions {`,
+    `  flex: 0 0 auto;`,
     `  margin-left: 8px;`,
     `}`,
     `${userList} ${SEARCH_USER_VIDEO_CARD_SELECTOR} .user-video-desc {`,
@@ -797,6 +869,7 @@ function buildSearchUserRules(): string {
     `  flex: 0 0 72px;`,
     `  width: 72px !important;`,
     `  height: 72px !important;`,
+    `  min-width: 0 !important;`,
     `  margin: 0;`,
     `  overflow: visible;`,
     `}`,
@@ -809,6 +882,7 @@ function buildSearchUserRules(): string {
     `  width: 72px !important;`,
     `  height: 72px !important;`,
     `  transform: none !important;`,
+    `  overflow: visible !important;`,
     `}`,
     `${upPage} ${SEARCH_USER_INFO_CARD_SELECTOR} ${avatar} img {`,
     `  width: 72px;`,
@@ -817,6 +891,7 @@ function buildSearchUserRules(): string {
     `  border-radius: 50%;`,
     `  box-shadow: 0 0 0 2px var(--pluma-home-card-border);`,
     `}`,
+    ...searchAvatarScaleFix(`${upPage} ${SEARCH_USER_INFO_CARD_SELECTOR} ${avatar}`, 72),
     `${upPage} ${SEARCH_USER_INFO_CARD_SELECTOR} .user-content {`,
     `  flex: 1 1 auto;`,
     `  min-width: 0;`,
@@ -1374,6 +1449,7 @@ function buildSearchLiveRules(): string {
     `  flex: 0 0 64px;`,
     `  width: 64px !important;`,
     `  height: 64px !important;`,
+    `  min-width: 0 !important;`,
     `  margin: 0;`,
     `  overflow: visible;`,
     `}`,
@@ -1386,6 +1462,7 @@ function buildSearchLiveRules(): string {
     `  width: 64px !important;`,
     `  height: 64px !important;`,
     `  transform: none !important;`,
+    `  overflow: visible !important;`,
     `}`,
     `${live} ${SEARCH_LIVE_USER_CARD_SELECTOR} ${SEARCH_USER_AVATAR_SELECTOR} img {`,
     `  width: 64px;`,
@@ -1394,6 +1471,10 @@ function buildSearchLiveRules(): string {
     `  border-radius: 50%;`,
     `  box-shadow: 0 0 0 2px var(--pluma-home-card-border);`,
     `}`,
+    ...searchAvatarScaleFix(
+      `${live} ${SEARCH_LIVE_USER_CARD_SELECTOR} ${SEARCH_USER_AVATAR_SELECTOR}`,
+      64,
+    ),
     `${live} ${SEARCH_LIVE_USER_CARD_SELECTOR} .live-tab {`,
     `  left: 50% !important;`,
     `  right: auto !important;`,

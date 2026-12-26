@@ -334,6 +334,22 @@ describe('★ T5 写完必须主动应用', () => {
     const opts = applyAdClean.mock.calls[0]?.[0] as Record<string, boolean> | undefined;
     expect(opts?.adEnabled).toBe(true);
   });
+  it('ADR 0073：净化开关乐观更新，不再等 refreshModel（不触发后台重取消息）', async () => {
+    store.current['pluma:clean-options'] = {
+      options: { ...DEFAULT_CLEAN_OPTIONS },
+      hideCategories: [],
+    };
+    await toggleClean('删除广告', true);
+    // 旧实现 await refreshModel() → 4 条后台消息 + 页面桥最长 2s 超时 → 开关数秒后才响应；
+    // 现在只允许挂载期的 update/status，不应出现 proxy/status / account/summary / stats/recent
+    const messageTypes = mocks.sendMessage.mock.calls.map(
+      (c) => (c[0] as { type?: string } | undefined)?.type ?? '',
+    );
+    expect(messageTypes).not.toContain('proxy/status');
+    expect(messageTypes).not.toContain('account/summary');
+    expect(messageTypes).not.toContain('stats/recent');
+    expect(applyAdClean).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('Tab 与返回栈', () => {

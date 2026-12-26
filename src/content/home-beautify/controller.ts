@@ -65,7 +65,12 @@ import {
 } from './selectors';
 import type { HomeBeautifyState } from './settings';
 import { createTopbar, type TopbarHandle } from './topbar';
-import { FALLBACK_TOPBAR_DATA, readTopbarData, type TopbarData } from './topbar-data';
+import {
+  FALLBACK_TOPBAR_DATA,
+  readTopbarData,
+  type TopbarData,
+  type TopbarLink,
+} from './topbar-data';
 
 /** 美化作用页类型（ADR 0058 / 0059 / 0060 / 0062 / 0063 / 0064 / 0065）：首页 / 搜索结果页 / 视频详情页 / 个人空间页 / 动态首页 / 动态详情页 / 历史记录页 / 直播播放页 */
 export type BeautifyPage =
@@ -102,6 +107,39 @@ export interface HomeBeautifyController {
   apply(state: HomeBeautifyState): void;
   revoke(): void;
   dispose(): void;
+  /** 缩放比异步对齐（启动镜像先给同步初值，真实基准读完后如有差异再修正；直播页无顶栏 → 空操作） */
+  setZoom(zoom: number): void;
+}
+
+/** 两组美化参数是否等价（用于跳过重复重建 CSS / 重渲染顶栏，ADR 0072） */
+function sameBeautifySettings(a: HomeBeautifySettings, b: HomeBeautifySettings): boolean {
+  return (
+    a.cardRadius === b.cardRadius &&
+    a.bgAlpha === b.bgAlpha &&
+    a.hoverFx === b.hoverFx &&
+    a.motion === b.motion
+  );
+}
+
+/** 客户端渲染页：页面根 / 顶栏宿主晚于 document_start 才出现 → 锚点用有界观察器等待 */
+function isCsrPage(page: BeautifyPage): boolean {
+  return (
+    page === 'space' ||
+    page === 'dynamic' ||
+    page === 'dynamic-detail' ||
+    page === 'history' ||
+    page === 'live' ||
+    page === 'message'
+  );
+}
+
+/** 各页原顶栏宿主选择器（`missingAnchors` 与顶栏数据补读共用一份） */
+function headerSelectorForPage(page: BeautifyPage): string {
+  if (page === 'space') return SPACE_HEADER_HOST_SELECTOR;
+  if (page === 'history') return HISTORY_HEADER_HOST_SELECTOR;
+  if (page === 'live') return LIVE_HEADER_SELECTOR;
+  if (page === 'message') return MESSAGE_HEADER_HOST_SELECTOR;
+  return HEADER_SELECTOR;
 }
 
 /** 按文档地址判断作用页（`search.bilibili.com` → search；`space.bilibili.com` → space；`t.bilibili.com` 首页 → dynamic / 其余 → dynamic-detail；`/opus/*` → dynamic-detail；`/history` → history；`live.bilibili.com/<房间号>` 或 `/blanc/<房间号>` → live；`/video/*` → video；其余 / jsdom 默认 → home） */
@@ -176,12 +214,19 @@ export function createHomeBeautifyController(
   let resultbar: ResultbarHandle | null = null;
   let containerObserver: MutationObserver | null = null;
   let containerTimer: ReturnType<typeof setTimeout> | null = null;
-  let avatarObserver: MutationObserver | null = null;
-  let avatarTimer: ReturnType<typeof setTimeout> | null = null;
+  let containerPending = false;
+  let dataObserver: MutationObserver | null = null;
+  let dataTimer: ReturnType<typeof setTimeout> | null = null;
+  let dataDeadlineTimer: ReturnType<typeof setTimeout> | null = null;
+  let dataQuietTimer: ReturnType<typeof setTimeout> | null = null;
+  let dataReadTimer: ReturnType<typeof setTimeout> | null = null;
   let domReadyListener: (() => void) | null = null;
   let loadCheckListener: (() => void) | null = null;
   let anchorObserver: MutationObserver | null = null;
   let anchorTimer: ReturnType<typeof setTimeout> | null = null;
+  let anchorPending = false;
+  let styleOrderObserver: MutationObserver | null = null;
+  let lastTopbarData: TopbarData | null = null;
   let liveEntry: LiveEntryHandle | null = null;
   let spaceScroll: SpaceScrollHandle | null = null;
 
@@ -192,6 +237,81 @@ export function createHomeBeautifyController(
       warn(message);
     } catch {
       // 警告出口本身抛错也不能影响页面
+    }
+  }
+
+  /** 把美化 `<style>` 挪到当前父容器末尾（保证晚于 B站 自己的 `<link>` / `<style>`） */
+  function placeStyleLast(): void {
+    if (!styleEl || !styleEl.isConnected) return;
+    const parent = doc.head ?? doc.documentElement;
+    if (!parent) return;
+    if (styleEl.parentNode !== parent || parent.lastElementChild !== styleEl) {
+      try {
+        parent.appendChild(styleEl);
+      } catch {
+        // 文档卸载等极端情况：忽略
+      }
+    }
+  }
+
+  function teardownStyleOrder(): void {
+    if (styleOrderObserver) {
+      styleOrderObserver.disconnect();
+      styleOrderObserver = null;
+    }
+  }
+
+  /**
+   * 解析期保持 `<style>` 位于 `<head>` 末尾（ADR 0071）。
+   *
+   * 提前到 `document_start` 注入时 head 里可能还没有 B站 的 `<link>` / `<style>`；它们随后被解析
+   * 到我们后面，同特异性规则会因顺序靠后压过我们。解析期监听 head 子列表（变化很少）把样式挪回末尾；
+   * 解析结束（DCL）后摘掉观察器并再归位一次。
+   */
+  function ensureStyleOrder(): void {
+    if (styleOrderObserver || typeof MutationObserver === 'undefined') return;
+    if (doc.readyState === 'complete') {
+      placeStyleLast();
+      return;
+    }
+    const target = doc.head ?? doc.documentElement;
+    if (!target) return;
+    styleOrderObserver = new MutationObserver((records) => {
+      if (!styleEl || !styleEl.isConnected) {
+        teardownStyleOrder();
+        return;
+      }
+      if (doc.head && doc.head !== target) {
+        teardownStyleOrder();
+        placeStyleLast();
+        ensureStyleOrder();
+        return;
+      }
+      // 只有新的样式表（<style> / <link rel=stylesheet>）后到时才需要挪动我们的 <style>：
+      // 解析期 head 里的 meta/title/script 等插入不触发 DOM 移动（避免无谓的样式重算，ADR 0072）
+      let hasNewStylesheet = false;
+      for (const rec of records) {
+        const added = rec.addedNodes;
+        for (let i = 0; i < added.length; i += 1) {
+          const node = added[i];
+          if (!node || node.nodeType !== 1) continue;
+          const el = node as Element;
+          if (
+            el.tagName === 'STYLE' ||
+            (el.tagName === 'LINK' && (el as HTMLLinkElement).rel === 'stylesheet')
+          ) {
+            hasNewStylesheet = true;
+            break;
+          }
+        }
+        if (hasNewStylesheet) break;
+      }
+      if (hasNewStylesheet) placeStyleLast();
+    });
+    try {
+      styleOrderObserver.observe(target, { childList: true });
+    } catch {
+      styleOrderObserver = null;
     }
   }
 
@@ -209,6 +329,7 @@ export function createHomeBeautifyController(
     style.id = STYLE_ID;
     parent.appendChild(style);
     styleEl = style;
+    ensureStyleOrder();
     return style;
   }
 
@@ -217,13 +338,18 @@ export function createHomeBeautifyController(
     domReadyListener = null;
   }
 
-  /** `document_start` 时 DOM 还没就绪：挂一次性 `DOMContentLoaded` 监听，就绪后重跑 */
+  /** `document_start` 时 DOM 还没就绪：挂一次性 `DOMContentLoaded` 监听，就绪后校验锚点 */
   function ensureDomReadyListener(): void {
     if (domReadyListener) return;
     if (doc.readyState !== 'loading') return;
     const listener = (): void => {
       domReadyListener = null;
-      refresh();
+      teardownStyleOrder();
+      placeStyleLast();
+      // 解析完成（页面框架已水合）后才挂 resultbar / 直播入口：解析期插进页面管理的 DOM 会被
+      // Vue 水合当作自己的节点复用（实测首页 resultbar 被吞成推荐流容器），必须等 DCL 之后
+      ensureResultbar();
+      validateAnchors();
     };
     domReadyListener = listener;
     doc.addEventListener('DOMContentLoaded', listener, { once: true });
@@ -243,7 +369,7 @@ export function createHomeBeautifyController(
     if (!view) return false;
     const listener = (): void => {
       loadCheckListener = null;
-      refresh();
+      validateAnchors();
     };
     loadCheckListener = listener;
     view.addEventListener('load', listener, { once: true });
@@ -259,25 +385,30 @@ export function createHomeBeautifyController(
       clearTimeout(anchorTimer);
       anchorTimer = null;
     }
+    anchorPending = false;
   }
 
   /**
-   * 空间页（ADR 0060）/ 动态首页（ADR 0062）是纯客户端渲染：`#app` / `.space-main` /
-   * `.bili-dyn-home--member` 在 `document_start` 之后才挂载（实测 `load` 之后才出现）
-   * → 不能像 SSR 页面那样在 DCL / load 一次性判定锚点缺失。
-   * 这里挂有界观察器（10 秒上限）：锚点一齐全就注入；超时仍未出现 → warn-once + 放弃（fail-closed）。
+   * 空间页（ADR 0060）/ 动态首页（ADR 0062）等 CSR 页：`#app` / `.space-main` / `.bili-dyn-home--member`
+   * 在 `document_start` 之后才挂载。样式与顶栏已提前注入（ADR 0071），这里只做**有界锚点校验**：
+   * 观察器用 microtask 合并（避免解析期每个 mutation 批次都跑 querySelector），锚点一齐全就收手；
+   * 10 秒仍未出现 → warn-once + 撤回全部注入（fail-closed 零残留）。
    */
   function startAnchorWait(): boolean {
     if (anchorObserver) return true;
     const target = doc.documentElement;
     if (!target || typeof MutationObserver === 'undefined') return false;
     anchorObserver = new MutationObserver(() => {
-      if (!active || !settings) return;
-      if (missingAnchors().length > 0) return;
-      teardownAnchorWait();
-      detachLoadCheckListener();
-      if (doc.readyState === 'loading') return;
-      inject();
+      if (anchorPending) return;
+      anchorPending = true;
+      queueMicrotask(() => {
+        anchorPending = false;
+        if (!anchorObserver || !active || !settings) return;
+        if (missingAnchors().length > 0) return;
+        teardownAnchorWait();
+        detachLoadCheckListener();
+        if (page === 'live' && !liveEntry) liveEntry = mountLiveEntry(doc);
+      });
     });
     try {
       anchorObserver.observe(target, { childList: true, subtree: true });
@@ -291,6 +422,7 @@ export function createHomeBeautifyController(
       const missing = missingAnchors();
       if (missing.length > 0) {
         warnOnce(`[pluma] 美化未找到 ${missing.join('、')}，已跳过（可能因 B站改版失效）`);
+        clearInjected();
       }
     }, 10000);
     return true;
@@ -313,16 +445,7 @@ export function createHomeBeautifyController(
    */
   function missingAnchors(): string[] {
     const missing: string[] = [];
-    const headerSelector =
-      page === 'space'
-        ? SPACE_HEADER_HOST_SELECTOR
-        : page === 'history'
-          ? HISTORY_HEADER_HOST_SELECTOR
-          : page === 'live'
-            ? LIVE_HEADER_SELECTOR
-            : page === 'message'
-              ? MESSAGE_HEADER_HOST_SELECTOR
-              : HEADER_SELECTOR;
+    const headerSelector = headerSelectorForPage(page);
     if (doc.querySelector(headerSelector) === null) missing.push(headerSelector);
     const pageRoot =
       page === 'search'
@@ -359,15 +482,19 @@ export function createHomeBeautifyController(
     return buildHomeBeautifyCss(current, { tokensCss });
   }
 
-  /** 搜索页：顶栏搜索框预填当前关键词（优先原站 input 值，其次 URL `keyword`） */
+  /**
+   * 搜索页：顶栏搜索框预填当前关键词（ADR 0076：优先 URL `keyword`，其次原站 input 值）。
+   * URL 是权威来源：原站 input 可能晚于顶栏创建才被填充、或保留旧值（用户反馈落地页输入框
+   * 被清空 / 显示上一轮关键词）；URL 有 keyword 时永远以它为准。
+   */
   function readInitialSearch(): string | undefined {
     if (page !== 'search') return undefined;
     try {
+      const keyword = new URL(doc.location?.href ?? '').searchParams.get('keyword')?.trim() ?? '';
+      if (keyword !== '') return keyword;
       const input = doc.querySelector<HTMLInputElement>(SEARCH_INPUT_EL_SELECTOR);
       const value = input?.value?.trim() ?? '';
-      if (value !== '') return value;
-      const keyword = new URL(doc.location?.href ?? '').searchParams.get('keyword')?.trim() ?? '';
-      return keyword !== '' ? keyword : undefined;
+      return value !== '' ? value : undefined;
     } catch {
       return undefined;
     }
@@ -382,46 +509,162 @@ export function createHomeBeautifyController(
       clearTimeout(containerTimer);
       containerTimer = null;
     }
+    containerPending = false;
   }
 
-  function teardownAvatarWait(): void {
-    if (avatarObserver) {
-      avatarObserver.disconnect();
-      avatarObserver = null;
+  function teardownDataWait(): void {
+    if (dataObserver) {
+      dataObserver.disconnect();
+      dataObserver = null;
     }
-    if (avatarTimer !== null) {
-      clearTimeout(avatarTimer);
-      avatarTimer = null;
+    if (dataTimer !== null) {
+      clearTimeout(dataTimer);
+      dataTimer = null;
     }
+    if (dataDeadlineTimer !== null) {
+      clearTimeout(dataDeadlineTimer);
+      dataDeadlineTimer = null;
+    }
+    if (dataQuietTimer !== null) {
+      clearTimeout(dataQuietTimer);
+      dataQuietTimer = null;
+    }
+    if (dataReadTimer !== null) {
+      clearTimeout(dataReadTimer);
+      dataReadTimer = null;
+    }
+  }
+
+  /** 逐字段比较顶栏数据（旧实现每次 JSON.stringify 整份数据，启动期多次重读会反复序列化） */
+  function sameTopbarData(a: TopbarData | null, b: TopbarData): boolean {
+    if (!a) return false;
+    if (a.avatar.href !== b.avatar.href || a.avatar.src !== b.avatar.src) return false;
+    if (a.searchPlaceholder !== b.searchPlaceholder) return false;
+    if (a.msgUnread !== b.msgUnread || a.dynamicUnread !== b.dynamicUnread) return false;
+    const an = a.nav;
+    const bn = b.nav;
+    if (
+      an.home !== bn.home ||
+      an.live !== bn.live ||
+      an.game !== bn.game ||
+      an.mall !== bn.mall ||
+      an.comic !== bn.comic ||
+      an.esports !== bn.esports
+    ) {
+      return false;
+    }
+    const ae = a.entries;
+    const be = b.entries;
+    if (
+      ae.vip !== be.vip ||
+      ae.msg !== be.msg ||
+      ae.dynamic !== be.dynamic ||
+      ae.fav !== be.fav ||
+      ae.history !== be.history ||
+      ae.create !== be.create ||
+      ae.submit !== be.submit
+    ) {
+      return false;
+    }
+    if (a.hot?.text !== b.hot?.text || a.hot?.href !== b.hot?.href) return false;
+    const sameLinks = (x: readonly TopbarLink[], y: readonly TopbarLink[]): boolean => {
+      if (x.length !== y.length) return false;
+      for (let i = 0; i < x.length; i += 1) {
+        const left = x[i];
+        const right = y[i];
+        if (!left || !right || left.text !== right.text || left.href !== right.href) return false;
+      }
+      return true;
+    };
+    return (
+      sameLinks(a.channels, b.channels) &&
+      sameLinks(a.channelsMore, b.channelsMore) &&
+      sameLinks(a.quickLinks, b.quickLinks)
+    );
   }
 
   /**
-   * 头像补读：原站 header 的头像图有时懒加载/异步渲染（`src` 为空或节点晚出现），
-   * 首读拿不到就会一直显示占位图标。这里在有界时间（≤5s）内观察 DOM，拿到真实头像后
-   * 重新读一次数据并 `topbar.setData`；超时静默放弃（保持占位）。
+   * 顶栏数据异步补读（ADR 0071）：早期挂载（`document_start`）时原 header 还没解析 → 先渲染兜底数据，
+   * 这里等 header 出现后重读真实数据，并在头像图懒加载 / 异步回填后刷新。
+   *
+   * 关键点：原站 header 可能整块被替换（实测视频页头像 img 带 `data-src`、header 晚渲染），
+   * 所以 120ms 低频轮询一直持续到头像 `src` 出现（上限 6s），发现 header 换节点就重挂观察器；
+   * 头像就绪后只再等 900ms 静默即收手。相比旧的「监听整个 body 的 attributes+subtree、
+   * 每次 mutation 都整份读一遍数据」：观察范围缩到原 header、重读合并到 microtask、有界退出。
    */
-  function startAvatarWait(): void {
-    if (avatarObserver || avatarTimer !== null || !topbar) return;
-    const target = doc.body ?? doc.documentElement;
-    if (!target || typeof MutationObserver === 'undefined') return;
-    const tryUpdate = (): void => {
-      if (!active || !topbar) {
-        teardownAvatarWait();
+  function startDataWait(): void {
+    if (!topbar) return;
+    teardownDataWait();
+    const headerSel = headerSelectorForPage(page);
+    let stopped = false;
+    let attachedEl: Element | null = null;
+    let elapsed = 0;
+    const stop = (): void => {
+      if (stopped) return;
+      stopped = true;
+      teardownDataWait();
+    };
+    const readNow = (): void => {
+      if (!active || !topbar || stopped) return;
+      const next = readTopbarDataSafe();
+      if (!sameTopbarData(lastTopbarData, next)) {
+        lastTopbarData = next;
+        topbar.setData(next);
+      }
+    };
+    const armQuietStop = (): void => {
+      if (dataQuietTimer !== null) clearTimeout(dataQuietTimer);
+      dataQuietTimer = setTimeout(stop, 900);
+    };
+    const attachHeader = (el: Element): void => {
+      attachedEl = el;
+      if (dataObserver) {
+        dataObserver.disconnect();
+        dataObserver = null;
+      }
+      if (typeof MutationObserver !== 'undefined') {
+        dataObserver = new MutationObserver(() => {
+          if (stopped || !active || dataReadTimer !== null) return;
+          // 解析期 header 子树会连续变动（几十次 mutation）：合并成 120ms 一次尾随读取，
+          // 不再每个 mutation 批次都整份重读顶栏数据 + 逐分区读计算样式（ADR 0072）
+          dataReadTimer = setTimeout(() => {
+            dataReadTimer = null;
+            if (stopped || !active || !topbar) return;
+            readNow();
+            armQuietStop();
+          }, 120);
+        });
+        try {
+          dataObserver.observe(el, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['src', 'data-src', 'href'],
+          });
+        } catch {
+          // 忽略：退回轮询
+        }
+      }
+    };
+    const poll = (): void => {
+      if (stopped || !active || !topbar) return;
+      const el = doc.querySelector(headerSel);
+      if (el && el !== attachedEl) attachHeader(el);
+      if (el) readNow();
+      // 头像就绪 → 再等 900ms 静默收手；否则继续低频轮询（header 可能整块被替换）
+      if (lastTopbarData?.avatar.src) {
+        armQuietStop();
         return;
       }
-      const next = readTopbarDataSafe();
-      if (!next.avatar.src) return;
-      teardownAvatarWait();
-      topbar.setData(next);
+      if (elapsed >= 6000) {
+        stop();
+        return;
+      }
+      elapsed += 120;
+      dataTimer = setTimeout(poll, 120);
     };
-    avatarObserver = new MutationObserver(() => tryUpdate());
-    avatarObserver.observe(target, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['src', 'data-src'],
-    });
-    avatarTimer = setTimeout(() => teardownAvatarWait(), 5000);
+    dataDeadlineTimer = setTimeout(stop, 8000);
+    poll();
   }
 
   function mountResultbarNow(): boolean {
@@ -432,7 +675,7 @@ export function createHomeBeautifyController(
     return true;
   }
 
-  /** 有界等待 `.container.is-version8` 出现（≤5s；超时跳过不 warn） */
+  /** 有界等待 `.container.is-version8` 出现（≤5s；超时跳过不 warn）—— mutation 用 microtask 合并 */
   function startContainerWait(): void {
     if (containerObserver || containerTimer !== null) return;
     const target = doc.body ?? doc.documentElement;
@@ -447,7 +690,12 @@ export function createHomeBeautifyController(
       mountResultbarNow();
     };
     containerObserver = new MutationObserver(() => {
-      tryMount();
+      if (containerPending) return;
+      containerPending = true;
+      queueMicrotask(() => {
+        containerPending = false;
+        tryMount();
+      });
     });
     containerObserver.observe(target, { childList: true, subtree: true });
     containerTimer = setTimeout(() => {
@@ -459,6 +707,9 @@ export function createHomeBeautifyController(
     // 搜索结果页 / 视频详情页没有「为你推荐 · N 个视频」计数条 → 不挂 resultbar
     if (page !== 'home') return;
     if (!active || resultbar) return;
+    // 解析期不往页面管理的 DOM 里插节点：Vue 水合会把多出来的节点当成自己的容器复用（实测首页
+    // resultbar 被吞成推荐流容器，卡片全塌陷）→ 等 DOMContentLoaded 后再挂
+    if (doc.readyState === 'loading') return;
     if (mountResultbarNow()) {
       teardownContainerWait();
       return;
@@ -470,7 +721,8 @@ export function createHomeBeautifyController(
   function clearInjected(): void {
     teardownAnchorWait();
     teardownContainerWait();
-    teardownAvatarWait();
+    teardownDataWait();
+    teardownStyleOrder();
     if (resultbar) {
       resultbar.dispose();
       resultbar = null;
@@ -487,6 +739,7 @@ export function createHomeBeautifyController(
       topbar.destroy();
       topbar = null;
     }
+    lastTopbarData = null;
     if (styleEl) {
       styleEl.remove();
       styleEl = null;
@@ -505,28 +758,35 @@ export function createHomeBeautifyController(
     }
   }
 
-  /** 锚点齐全后才注入：读数据 → 设根属性 / 写 style → 顶栏（直播页改为顶栏内联入口） → resultbar */
+  /**
+   * 提前注入（ADR 0071）：不再等 DOMContentLoaded / 锚点出现，`apply()` 当时就把根属性、
+   * 页面 CSS 与顶栏挂上 —— 浏览器在首帧之前就拿到美化后的样式，切页不再先闪一遍 B站 原版。
+   *
+   * - 顶栏先用 `readTopbarDataSafe()`（header 未解析时即兜底常量）渲染，随后 `startDataWait()`
+   *   在 header 出现 / 变动时补读真实数据；
+   * - 锚点校验交给 `validateAnchors()`：SSR 页在 DCL / load 判定，CSR 页有界等待 10s；
+   *   缺失即 `warnOnce + clearInjected()` 撤回全部注入（fail-closed 零残留）。
+   */
   function inject(): void {
     if (!active || !settings) return;
     if (page === 'live') {
       // 直播播放页（ADR 0065）：不替换成 Shadow 顶栏（保留直播站自己的导航 / 搜索 / 快捷项），
-      // 页面 CSS 就地改造 `.link-navbar` 为玻璃胶囊，再由 live-entry 在顶栏右侧挂 Pluma 圆钮
+      // 页面 CSS 就地改造 `.link-navbar` 为玻璃胶囊，再由 live-entry 在顶栏右侧挂 Pluma 圆钮。
+      // 入口按钮等锚点齐全（DCL / 页面根出现）后再插，避免被直播页框架水合覆盖
       const root = doc.documentElement;
       if (root) root.setAttribute(ROOT_ATTR, 'on');
       const style = ensureStyle();
       if (style) style.textContent = buildCss(settings);
-      if (!liveEntry) liveEntry = mountLiveEntry(doc);
       return;
     }
+    const root = doc.documentElement;
+    if (root) root.setAttribute(ROOT_ATTR, 'on');
+    const style = ensureStyle();
+    if (style) style.textContent = buildCss(settings);
     if (!topbar) {
-      // ① 先读数据：此时原 header 仍可见（根属性还没设、隐藏样式还没生效）
       const data = readTopbarDataSafe();
-      // ② 页面级样式 + 根属性
-      const root = doc.documentElement;
-      if (root) root.setAttribute(ROOT_ATTR, 'on');
-      const style = ensureStyle();
-      if (style) style.textContent = buildCss(settings);
-      // ③ Shadow 顶栏（搜索页复用同一顶栏组件 + 预填当前关键词）
+      lastTopbarData = data;
+      // Shadow 顶栏（搜索页复用同一顶栏组件 + 预填当前关键词）
       topbar = createTopbar({
         doc,
         tokensCss,
@@ -538,12 +798,11 @@ export function createHomeBeautifyController(
         warn: warnOnce,
       });
       topbar.setState({ motion: settings.motion, hoverFx: settings.hoverFx });
-      if (!data.avatar.src) startAvatarWait();
+      // 早期挂载时 header 还没解析（或头像懒加载 / 异步回填）→ 有界补读真实数据
+      if (!data.avatar.src || doc.querySelector(headerSelectorForPage(page)) === null) {
+        startDataWait();
+      }
     } else {
-      const root = doc.documentElement;
-      if (root) root.setAttribute(ROOT_ATTR, 'on');
-      const style = ensureStyle();
-      if (style) style.textContent = buildCss(settings);
       topbar.setState({ motion: settings.motion, hoverFx: settings.hoverFx });
     }
     ensureResultbar();
@@ -553,41 +812,35 @@ export function createHomeBeautifyController(
   }
 
   /**
-   * 重新解析 DOM 锚点并注入 / 中止（DOMContentLoaded / window load 时也会走到这里）。
-   *
-   * - `loading` → 挂 DOMContentLoaded 监听，暂不校验、不注入、不 warn；
-   * - 锚点缺失且文档未 complete → 挂 window load 兜底，暂不 warn；
-   * - 锚点缺失且文档已 complete（或无法挂监听）→ warn 每页一次 + abort（零残留）；
-   * - 锚点齐全 → 注入 / 更新 CSS、顶栏与 resultbar。
+   * 锚点校验（fail-closed）：页面 CSS / 顶栏已提前注入，这里只负责「结构是否仍符合预期」：
+   * - 锚点齐全 → 收手；直播页若入口尚未挂上（顶栏晚出现）则补挂；
+   * - CSR 页缺锚点 → 有界观察器等待 ≤10s（超时 warn-once + 撤回全部注入）；
+   * - SSR 页缺锚点 → `loading` 等 DCL；`interactive` 等 load；`complete` 仍缺 → warn-once + 撤回。
    */
-  function refresh(): void {
+  function validateAnchors(): void {
     if (!active || !settings) return;
     if (doc.readyState === 'loading') {
       ensureDomReadyListener();
       return;
     }
     const missing = missingAnchors();
-    if (missing.length > 0) {
-      clearInjected();
-      // 空间页 / 动态首页 / 动态详情页 / 历史记录页 / 直播播放页：客户端渲染根可能晚于 load 才出现 → 有界等待
-      if (
-        (page === 'space' ||
-          page === 'dynamic' ||
-          page === 'dynamic-detail' ||
-          page === 'history' ||
-          page === 'live' ||
-          page === 'message') &&
-        startAnchorWait()
-      ) {
-        return;
-      }
-      if (doc.readyState !== 'complete' && ensureLoadCheckListener()) return;
-      warnOnce(`[pluma] 美化未找到 ${missing.join('、')}，已跳过（可能因 B站改版失效）`);
+    if (missing.length === 0) {
+      teardownAnchorWait();
+      detachLoadCheckListener();
+      if (page === 'live' && !liveEntry) liveEntry = mountLiveEntry(doc);
       return;
     }
-    teardownAnchorWait();
-    detachLoadCheckListener();
+    if (isCsrPage(page) && startAnchorWait()) return;
+    if (doc.readyState !== 'complete' && ensureLoadCheckListener()) return;
+    warnOnce(`[pluma] 美化未找到 ${missing.join('、')}，已跳过（可能因 B站改版失效）`);
+    clearInjected();
+  }
+
+  /** 未挂载时：提前注入 + 校验锚点 */
+  function refresh(): void {
+    if (!active || !settings) return;
     inject();
+    validateAnchors();
   }
 
   function revoke(): void {
@@ -609,9 +862,14 @@ export function createHomeBeautifyController(
       return;
     }
     const normalized = normalizeHomeBeautifySettings(state.settings);
-    active = true;
-    settings = normalized;
     if (isMounted() && styleEl) {
+      // 已挂载且参数没变（例如只改了无关存储键）：不重建整份 CSS / 不重渲染顶栏
+      if (settings !== null && sameBeautifySettings(settings, normalized)) {
+        active = true;
+        return;
+      }
+      active = true;
+      settings = normalized;
       // 已挂载：只更新设置（不重读 DOM 数据、不新增 style / 宿主）
       styleEl.textContent = buildCss(settings);
       if (page !== 'live') {
@@ -619,12 +877,20 @@ export function createHomeBeautifyController(
       }
       return;
     }
+    active = true;
+    settings = normalized;
     refresh();
+  }
+
+  function setZoom(next: number): void {
+    if (page === 'live') return;
+    if (typeof next !== 'number' || !Number.isFinite(next) || next <= 0) return;
+    topbar?.setZoom(next);
   }
 
   function dispose(): void {
     revoke();
   }
 
-  return { apply, revoke, dispose };
+  return { apply, revoke, dispose, setZoom };
 }

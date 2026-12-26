@@ -341,14 +341,16 @@ describe('视频页美化：组件（MIUIX OS4）', () => {
     expect(comments).toContain('--bili-comment-picutres-border-radius: 12px;');
   });
 
-  it('柔光玻璃克制：页面级 backdrop-filter 只有悬浮栏与瞬态收藏夹弹窗（各 webkit + 标准）；其余表面无 blur', () => {
+  it('柔光玻璃克制：页面级 backdrop-filter 只有悬浮栏与瞬态弹层（标题展开 / 收藏夹弹窗 / UP 主悬浮卡）；其余表面无 blur', () => {
     const rules = buildRules();
     const blur = rules
       .split('\n')
       .map((line) => line.trim())
       .filter((line) => line.startsWith('backdrop-filter:') && line !== 'backdrop-filter: none;');
     expect(blur).toEqual([
+      'backdrop-filter: var(--pluma-home-glass-filter-surface);',
       'backdrop-filter: var(--pluma-home-glass-filter);',
+      'backdrop-filter: var(--pluma-home-glass-filter-surface);',
       'backdrop-filter: var(--pluma-home-glass-filter-surface);',
     ]);
     const webkit = rules
@@ -359,7 +361,9 @@ describe('视频页美化：组件（MIUIX OS4）', () => {
           line.startsWith('-webkit-backdrop-filter:') && line !== '-webkit-backdrop-filter: none;',
       );
     expect(webkit).toEqual([
+      '-webkit-backdrop-filter: var(--pluma-home-glass-filter-surface);',
       '-webkit-backdrop-filter: var(--pluma-home-glass-filter);',
+      '-webkit-backdrop-filter: var(--pluma-home-glass-filter-surface);',
       '-webkit-backdrop-filter: var(--pluma-home-glass-filter-surface);',
     ]);
   });
@@ -462,6 +466,18 @@ describe('视频页美化：动效 / hoverFx / 回退 / !important', () => {
       'background: var(--pluma-home-accent-soft) !important;',
       'border-color: var(--pluma-home-accent-fill) !important;',
       'color: var(--pluma-home-accent-soft-text) !important;',
+      // ADR 0073：UP 主悬浮卡（覆盖 B站 用户卡组件对名字 / 大会员标签 / 统计说明的 !important）
+      'font-size: 17px !important;',
+      'font-weight: 600 !important;',
+      'line-height: 1.35 !important;',
+      'height: 18px !important;',
+      'margin: 0 !important;',
+      'padding: 0 7px !important;',
+      'border-radius: var(--pluma-radius-chip) !important;',
+      'font-size: 11px !important;',
+      'line-height: 1 !important;',
+      'color: inherit !important;',
+      'color: var(--pluma-home-card-meta) !important;',
       'transition-duration: 0s !important;',
     ]);
     for (const line of buildRules({ motion: false })
@@ -484,5 +500,56 @@ describe('视频页美化：动效 / hoverFx / 回退 / !important', () => {
     expect(rules).toContain('.video-tag-container {\n  margin: 0 0 16px;');
     expect(rules).toContain('padding: 0 0 12px;');
     expect(rules).toContain('border-bottom: 1px solid var(--pluma-line);');
+  });
+});
+
+describe('ADR 0073：标题展开弹窗 + 推荐卡上下留白', () => {
+  it('标题展开弹窗（.video-info-title .overflow-panel）：柔光玻璃 + 20px 圆角 + 17/600 标题 + meta 行', () => {
+    const rules = buildRules();
+    const panelSel = `${SCOPE} #mirror-vdcon .left-container .video-info-title .overflow-panel`;
+    const panel = blockOf(rules, panelSel);
+    expect(panel).toContain('padding: 14px 18px;');
+    expect(panel).toContain('border-radius: 20px;');
+    expect(panel).toContain('background: var(--pluma-home-glass-topbar-bg);');
+    expect(panel).toContain('backdrop-filter: var(--pluma-home-glass-filter-surface);');
+    expect(blockOf(rules, `${panelSel} .title`)).toContain('font-size: 17px;');
+    expect(blockOf(rules, `${panelSel} .title`)).toContain('font-weight: 600;');
+    expect(blockOf(rules, `${panelSel} .video-info-detail-list.info.pop-mode`)).toContain(
+      'font-size: 12.5px;',
+    );
+    // 回退：reduced-transparency / 不支持 blur → 实色页表面
+    expect(rules).toContain(
+      `${SCOPE} #mirror-vdcon .left-container .video-info-title .overflow-panel {\n    -webkit-backdrop-filter: none;`,
+    );
+  });
+
+  it('UP 主悬浮卡（.usercard-wrap .user-card-m-exp）：柔光玻璃 24 圆角 + 白环头像 + 胶囊按钮', () => {
+    const rules = buildRules();
+    const card = `${SCOPE} .usercard-wrap .user-card-m-exp`;
+    const block = blockOf(rules, card);
+    expect(block).toContain('border-radius: 24px;');
+    expect(block).toContain('background: var(--pluma-home-glass-topbar-bg);');
+    expect(block).toContain('backdrop-filter: var(--pluma-home-glass-filter-surface);');
+    expect(blockOf(rules, `${card} .face`)).toContain(
+      'box-shadow: 0 0 0 2px var(--pluma-home-page-surface), 0 0 0 3px var(--pluma-line);',
+    );
+    expect(blockOf(rules, `${card} .btn-box a.like`)).toContain(
+      'background: var(--pluma-home-accent-fill);',
+    );
+    expect(rules).toContain(
+      `${card} .btn-box a.message {\n  border: 1px solid var(--pluma-line-strong);`,
+    );
+  });
+
+  it('推荐卡：缩略图与信息区同为 80px 高、上下 padding 6px 一致（不再上 6 下 11）', () => {
+    const rules = buildRules();
+    const cardSel = `${SCOPE} #mirror-vdcon .right-container .video-page-card-small:not([data-pluma-ad='1'])`;
+    expect(blockOf(rules, `${cardSel} .card-box`)).toContain('align-items: center;');
+    const info = blockOf(rules, `${cardSel} .info`);
+    expect(info).toContain('display: flex;');
+    expect(info).toContain('flex-direction: column;');
+    expect(info).toContain('justify-content: space-between;');
+    expect(info).toContain('height: 80px;');
+    expect(blockOf(rules, `${cardSel} .info > a`)).toContain('display: block;');
   });
 });

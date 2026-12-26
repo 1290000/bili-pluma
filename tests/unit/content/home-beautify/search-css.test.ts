@@ -583,3 +583,70 @@ describe('搜索页视觉审查（ADR 0058 修订，2026-12-24）：柔光玻璃
     expect(qrBlock).toContain('inset 0 0 0 1px var(--pluma-line)');
   });
 });
+
+describe('ADR 0073：搜索头像缩放 / 角标修复', () => {
+  it('综合用户卡头像：min-width:0 去掉 B站 86 撑宽 + 取消 .avatar-wrap scale(.8) + 角标 18px 挂右下外侧（同空间页）', () => {
+    const rules = buildRules();
+    const prefix = `${SCOPE} .user-list .b-user-video-card .search-user-avatar`;
+    expect(blockOf(rules, prefix)).toContain('min-width: 0 !important;');
+    expect(blockOf(rules, `${prefix} .avatar-wrap`)).toContain('transform: none !important;');
+    expect(blockOf(rules, `${prefix} .bili-avatar`)).toContain('overflow: visible !important;');
+    const badges = blockOf(
+      rules,
+      `${prefix} .bili-avatar-right-icon,\n${prefix} .bili-avatar-nft-icon`,
+    );
+    expect(badges).toContain('width: 18px !important;');
+    expect(badges).toContain('height: 18px !important;');
+    expect(badges).toContain('right: -6px !important;');
+    expect(badges).toContain('bottom: -6px !important;');
+    expect(badges).toContain('left: auto !important;');
+    expect(badges).toContain('top: auto !important;');
+    const legacy = blockOf(rules, `${prefix} .b-avatar__layers > .b-avatar__layer:not(.center)`);
+    expect(legacy).toContain('width: 18px !important;');
+    expect(legacy).not.toContain('left:');
+  });
+
+  it('用户 Tab 卡片头像 72px：角标 20px 挂右下外侧；min-width 清零', () => {
+    const rules = buildRules();
+    const prefix = `${SCOPE} .search-page-upuser .b-user-info-card .search-user-avatar`;
+    expect(blockOf(rules, prefix)).toContain('min-width: 0 !important;');
+    const badges = blockOf(
+      rules,
+      `${prefix} .bili-avatar-right-icon,\n${prefix} .bili-avatar-nft-icon`,
+    );
+    expect(badges).toContain('width: 20px !important;');
+    expect(badges).toContain('right: -7px !important;');
+    expect(badges).toContain('bottom: -7px !important;');
+  });
+});
+
+describe('ADR 0076：UP 主头像数字资产 / 小闪电角标 + 综合 UP 主卡片布局', () => {
+  it('数字资产（NFT）与小闪电同时存在时左右相邻（数字资产左移）；只有小闪电时仍挂右下', () => {
+    const rules = buildRules();
+    const prefix = `${SCOPE} .user-list .b-user-video-card .search-user-avatar`;
+    // 数字资产角标在有小闪电时左移（18 - 6 = 12），紧贴右侧 18px 小闪电（同空间页 34/52 定位）
+    expect(
+      blockOf(rules, `${prefix} .bili-avatar:has(.bili-avatar-right-icon) .bili-avatar-nft-icon`),
+    ).toContain('right: 12px !important;');
+    const up = `${SCOPE} .search-page-upuser .b-user-info-card .search-user-avatar`;
+    expect(
+      blockOf(rules, `${up} .bili-avatar:has(.bili-avatar-right-icon) .bili-avatar-nft-icon`),
+    ).toContain('right: 13px !important;');
+  });
+
+  it('综合 UP 主卡片：高度 auto 不再裁内容；信息区撑满；标题行不换行（+关注 与名字同行）', () => {
+    const rules = buildRules();
+    const card = `${SCOPE} .user-list .b-user-video-card`;
+    const info = blockOf(rules, `${card} .user-info`);
+    expect(info).toContain('height: auto;');
+    expect(info).toContain('min-height: 68px;');
+    expect(blockOf(rules, `${card} .info-card`)).toContain('flex: 1 1 auto;');
+    const content = blockOf(rules, `${card} .user-content`);
+    expect(content).toContain('flex: 1 1 auto;');
+    const title = blockOf(rules, `${card} .i_card_title`);
+    expect(title).toContain('flex-wrap: nowrap;');
+    expect(title).not.toContain('flex-wrap: wrap;');
+    expect(blockOf(rules, `${card} .user-name`)).toContain('flex: 0 1 auto;');
+    expect(blockOf(rules, `${card} .user-actions`)).toContain('flex: 0 0 auto;');
+  });
+});

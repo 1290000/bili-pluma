@@ -78,8 +78,8 @@ describe('★ 影院预设常量：唯一真相源', () => {
     expect(Object.isFrozen(CINEMA_ENGINE_BASE)).toBe(true);
   });
 
-  it('默认算法与存储白名单的默认值同源', () => {
-    expect(AMBILIGHT_DIFFUSION_DEFAULT).toBe('gaussian');
+  it('默认算法与存储白名单的默认值同源（泊松扩散）', () => {
+    expect(AMBILIGHT_DIFFUSION_DEFAULT).toBe('poisson');
   });
 });
 
@@ -171,7 +171,7 @@ describe('★★ buildEngineOptions：用户只能改开关与算法', () => {
   });
 });
 
-describe('★ 存储键：默认关 + 算法白名单收敛（T01 验收 4）', () => {
+describe('★ 存储键：默认开 + 算法白名单收敛', () => {
   /** 最小 chrome.storage.local 替身：读写同一份内存对象 */
   const store: Record<string, unknown> = {};
   vi.stubGlobal('chrome', {
@@ -194,25 +194,25 @@ describe('★ 存储键：默认关 + 算法白名单收敛（T01 验收 4）', 
     expect(AMBILIGHT_DIFFUSION_KEY).toBe('pluma:ambilight-diffusion');
   });
 
-  it('★★ 总开关默认 false，只有 === true 才算开', async () => {
-    expect(await readAmbilightEnabled()).toBe(false);
-    store[AMBILIGHT_ENABLED_KEY] = 'true';
-    expect(await readAmbilightEnabled()).toBe(false);
-    store[AMBILIGHT_ENABLED_KEY] = 1;
-    expect(await readAmbilightEnabled()).toBe(false);
+  it('★★ 总开关默认 true，只有显式 false 才算关', async () => {
+    expect(await readAmbilightEnabled()).toBe(true);
+    store[AMBILIGHT_ENABLED_KEY] = 'false';
+    expect(await readAmbilightEnabled()).toBe(true);
+    store[AMBILIGHT_ENABLED_KEY] = 0;
+    expect(await readAmbilightEnabled()).toBe(true);
     store[AMBILIGHT_ENABLED_KEY] = true;
     expect(await readAmbilightEnabled()).toBe(true);
     await writeAmbilightEnabled(false);
     expect(await readAmbilightEnabled()).toBe(false);
   });
 
-  it('★★ 算法默认 gaussian，非法字符串收敛，poisson 保留', async () => {
-    expect(await readAmbilightDiffusion()).toBe('gaussian');
-    store[AMBILIGHT_DIFFUSION_KEY] = 'POISSON';
-    expect(await readAmbilightDiffusion()).toBe('gaussian');
-    store[AMBILIGHT_DIFFUSION_KEY] = 'poisson';
+  it('★★ 算法默认 poisson，非法字符串收敛，gaussian 保留', async () => {
     expect(await readAmbilightDiffusion()).toBe('poisson');
-    await writeAmbilightDiffusion('poisson');
+    store[AMBILIGHT_DIFFUSION_KEY] = 'GAUSSIAN';
     expect(await readAmbilightDiffusion()).toBe('poisson');
+    store[AMBILIGHT_DIFFUSION_KEY] = 'gaussian';
+    expect(await readAmbilightDiffusion()).toBe('gaussian');
+    await writeAmbilightDiffusion('gaussian');
+    expect(await readAmbilightDiffusion()).toBe('gaussian');
   });
 });

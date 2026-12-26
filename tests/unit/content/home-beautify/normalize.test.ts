@@ -25,10 +25,10 @@ import {
 } from '../../../../src/shared/types/home-beautify';
 
 describe('常量（默认值 / 边界）', () => {
-  it('默认值与 PLAN §6 一致（v3：bgAlpha 100）', () => {
+  it('默认值与用户 2026-12-26 默认设置一致（圆角 18 / 透明度 0 / 悬浮开 / 动效开）', () => {
     expect(HOME_BEAUTIFY_DEFAULTS).toEqual({
-      cardRadius: 16,
-      bgAlpha: 100,
+      cardRadius: 18,
+      bgAlpha: 0,
       hoverFx: true,
       motion: true,
     });
@@ -68,7 +68,7 @@ describe('非法入参 → 全默认', () => {
   });
 });
 
-describe('cardRadius：有限数 → round → clamp 0..24，否则 16', () => {
+describe('cardRadius：有限数 → round → clamp 0..24，否则 18', () => {
   it.each([
     [-1, 0],
     [-100, 0],
@@ -90,12 +90,12 @@ describe('cardRadius：有限数 → round → clamp 0..24，否则 16', () => {
     ['字符串数字', '10'],
     ['null', null],
     ['布尔', true],
-  ])('非有限数 / 非数（%s）→ 默认 16', (_label, input) => {
-    expect(normalizeHomeBeautifySettings({ cardRadius: input }).cardRadius).toBe(16);
+  ])('非有限数 / 非数（%s）→ 默认 18', (_label, input) => {
+    expect(normalizeHomeBeautifySettings({ cardRadius: input }).cardRadius).toBe(18);
   });
 });
 
-describe('bgAlpha：有限数 → round → clamp 0..100，否则 100', () => {
+describe('bgAlpha：有限数 → round → clamp 0..100，否则 0', () => {
   it.each([
     [-1, 0],
     [-50, 0],
@@ -114,12 +114,12 @@ describe('bgAlpha：有限数 → round → clamp 0..100，否则 100', () => {
     ['Infinity', Number.POSITIVE_INFINITY],
     ['字符串数字', '50'],
     ['对象', {}],
-  ])('非有限数 / 非数（%s）→ 默认 100', (_label, input) => {
-    expect(normalizeHomeBeautifySettings({ bgAlpha: input }).bgAlpha).toBe(100);
+  ])('非有限数 / 非数（%s）→ 默认 0', (_label, input) => {
+    expect(normalizeHomeBeautifySettings({ bgAlpha: input }).bgAlpha).toBe(0);
   });
 
-  it('缺省 bgAlpha → 100', () => {
-    expect(normalizeHomeBeautifySettings({}).bgAlpha).toBe(100);
+  it('缺省 bgAlpha → 0', () => {
+    expect(normalizeHomeBeautifySettings({}).bgAlpha).toBe(0);
   });
 });
 

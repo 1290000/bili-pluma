@@ -30,9 +30,14 @@
  * ⚠️ 这个文件之前**不存在** —— `badge.ts` 的 DOM 渲染路径一直没有单测，
  * 所以那个 TypeError 是"真机才发现"的。这次补上。
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { removeBadge, renderBadge, resetBadgeCache } from '../../../src/content/isolated/badge';
+import {
+  removeBadge,
+  renderBadge,
+  resetBadgeCache,
+  updateBadgePosition,
+} from '../../../src/content/isolated/badge';
 
 /** 最小可用输入：只要 `visible` 为 true 就会走 render 路径 */
 function input(overrides: Record<string, unknown> = {}) {
@@ -182,5 +187,124 @@ describe('renderBadge 挂载点', () => {
     expect(document.getElementById(HOST_ID)).not.toBeNull();
     removeBadge();
     expect(document.getElementById(HOST_ID)).toBeNull();
+  });
+});
+
+describe('ADR 0075：角标避让右下角小窗与按钮列', () => {
+  interface BoxSpec {
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  }
+
+  function fixedBox(
+    cls: string,
+    spec: BoxSpec,
+    attrs: Record<string, string> = {},
+    style: Record<string, string> = {},
+  ): HTMLElement {
+    const el = document.createElement('div');
+    el.className = cls;
+    el.style.position = 'fixed';
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    for (const [k, v] of Object.entries(style)) el.style.setProperty(k, v);
+    el.getBoundingClientRect = () =>
+      ({
+        x: spec.left,
+        y: spec.top,
+        left: spec.left,
+        top: spec.top,
+        width: spec.width,
+        height: spec.height,
+        right: spec.left + spec.width,
+        bottom: spec.top + spec.height,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    document.body.appendChild(el);
+    return el;
+  }
+
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('无小窗 / 无按钮列：保持历史默认 right 16 / bottom 96', () => {
+    renderBadge(TOKENS, input());
+    const host = document.getElementById(HOST_ID);
+    expect(host?.style.right).toBe('16px');
+    expect(host?.style.bottom).toBe('96px');
+    expect(host?.dataset.anchor).toBe('default');
+  });
+
+  it('仅右侧按钮列：角标贴在按钮列上方 8px（768 高视口 / 按钮列 top 600 → bottom 176）', () => {
+    fixedBox('fixed-sidenav-storage', { left: 960, top: 600, width: 40, height: 140 });
+    renderBadge(TOKENS, input());
+    const host = document.getElementById(HOST_ID);
+    expect(host?.style.right).toBe('16px');
+    expect(host?.style.bottom).toBe('176px');
+    expect(host?.dataset.anchor).toBe('dock');
+  });
+
+  it('小窗 + 按钮列：角标贴在最上方障碍物（小窗）上方 8px，右缘与小窗右缘对齐', () => {
+    fixedBox(
+      'bpx-player-container',
+      { left: 500, top: 480, width: 320, height: 180 },
+      { 'data-screen': 'mini' },
+    );
+    fixedBox('fixed-sidenav-storage', { left: 960, top: 560, width: 40, height: 180 });
+    renderBadge(TOKENS, input());
+    const host = document.getElementById(HOST_ID);
+    // 1024 视口：小窗右缘 820 → right = 204；小窗 top 480 → bottom = 768 − 480 + 8 = 296
+    expect(host?.style.right).toBe('204px');
+    expect(host?.style.bottom).toBe('296px');
+    expect(host?.dataset.anchor).toBe('mini');
+  });
+
+  it('小窗隐藏（display:none）时回退避让按钮列', () => {
+    fixedBox(
+      'bpx-player-container',
+      { left: 500, top: 480, width: 320, height: 180 },
+      { 'data-screen': 'mini' },
+      { display: 'none' },
+    );
+    fixedBox('fixed-sidenav-storage', { left: 960, top: 560, width: 40, height: 160 });
+    renderBadge(TOKENS, input());
+    const host = document.getElementById(HOST_ID);
+    expect(host?.style.right).toBe('16px');
+    expect(host?.style.bottom).toBe('216px');
+    expect(host?.dataset.anchor).toBe('dock');
+  });
+
+  it('滚动 / 尺寸变化后重新计算（resize 事件 → rAF 合并 → 位置更新）', async () => {
+    let dockTop = 600;
+    const dock = document.createElement('div');
+    dock.className = 'fixed-sidenav-storage';
+    dock.style.position = 'fixed';
+    dock.getBoundingClientRect = () =>
+      ({
+        x: 960,
+        y: dockTop,
+        left: 960,
+        top: dockTop,
+        width: 40,
+        height: 140,
+        right: 1000,
+        bottom: dockTop + 140,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    document.body.appendChild(dock);
+
+    renderBadge(TOKENS, input());
+    expect(document.getElementById(HOST_ID)?.style.bottom).toBe('176px');
+
+    dockTop = 500;
+    updateBadgePosition();
+    expect(document.getElementById(HOST_ID)?.style.bottom).toBe('276px');
+
+    dockTop = 420;
+    window.dispatchEvent(new Event('resize'));
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(document.getElementById(HOST_ID)?.style.bottom).toBe('356px');
   });
 });

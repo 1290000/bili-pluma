@@ -45,6 +45,43 @@ export function ensureAdStyle(doc: Document = document): void {
   (doc.head ?? doc.documentElement)?.appendChild(style);
 }
 
+/** 扩展自己注入的 UI 节点（顶栏宿主 / 面板宿主 / 直播入口 / resultbar）：不需要广告扫描 */
+function isOwnUiElement(el: Element): boolean {
+  const id = el.id;
+  if (id !== '' && id.startsWith('pluma-')) return true;
+  const classList = el.classList;
+  return classList !== undefined && classList.contains('pluma-home-resultbar');
+}
+
+/** 过滤增量扫描的新增子树：只留元素、去掉自家 UI、去掉被其他根包含的重复节点（ADR 0072） */
+function collectIncrementalRoots(roots: readonly Node[]): Element[] {
+  const elements: Element[] = [];
+  for (const node of roots) {
+    if (!node || node.nodeType !== 1) continue;
+    const el = node as Element;
+    if (el.isConnected === false || isOwnUiElement(el)) continue;
+    elements.push(el);
+  }
+  if (elements.length <= 1) return elements;
+  const unique = Array.from(new Set(elements));
+  const pruned: Element[] = [];
+  for (let i = 0; i < unique.length; i += 1) {
+    const el = unique[i];
+    if (!el) continue;
+    let contained = false;
+    for (let j = 0; j < unique.length; j += 1) {
+      if (i === j) continue;
+      const other = unique[j];
+      if (other && other !== el && other.contains(el)) {
+        contained = true;
+        break;
+      }
+    }
+    if (!contained) pruned.push(el);
+  }
+  return pruned;
+}
+
 /**
  * 扫描并给命中元素打标记。
  *
@@ -65,15 +102,55 @@ export function ensureAdStyle(doc: Document = document): void {
  *
  * 现在这里**没有任何手写选择器**，加判据只需改 `ad-selectors.ts`。
  *
+ * ## 先读后写（ADR 0072）
+ *
+ * 旧实现每读一个候选的 `getComputedStyle` 就当场 `setAttribute` / `removeAttribute`：
+ * 写属性会弄脏样式，下一个候选的 `getComputedStyle` 又触发一次样式重算 —— 候选多时
+ * 是 O(n²) 的强制样式计算（首页几十张视频卡都命中预筛）。现在先一轮读完全部判据、
+ * 记下需要变更的元素，再统一写属性：只重算一次。
+ *
  * @returns 本次发生变化的元素数（新增标记 + 撤销标记）
  */
-export function markAdElements(doc: Document = document, win: Window = window): number {
+export function markAdElements(
+  doc: Document = document,
+  win: Window = window,
+  roots?: readonly Node[],
+): number {
   /**
    * 预筛：只看可能命中判据的元素。
    *
    * 由 `prescreenSelector()` 从判据数据生成，**不要在这里手写类名**。
+   *
+   * 传 `roots`（增量扫描）：只收集这些新增子树里的候选 —— 无限滚动时每个 mutation 批次
+   * 不再对整页 `querySelectorAll` + 逐个 `getComputedStyle`（ADR 0071 性能优化）。
+   * 不传时仍是整页全量扫描（首屏 / 选项变化 / 撤销标记都走全量）。
    */
-  const candidates = doc.querySelectorAll<HTMLElement>(`body ${PRESCREEN}`);
+  let candidates: HTMLElement[];
+  if (roots && roots.length > 0) {
+    const list: HTMLElement[] = [];
+    const seen = new Set<Element>();
+    for (const el of collectIncrementalRoots(roots)) {
+      try {
+        if (typeof el.matches === 'function' && el.matches(PRESCREEN) && !seen.has(el)) {
+          seen.add(el);
+          list.push(el as HTMLElement);
+        }
+        if (typeof el.querySelectorAll === 'function') {
+          for (const child of Array.from(el.querySelectorAll<HTMLElement>(PRESCREEN))) {
+            if (!seen.has(child)) {
+              seen.add(child);
+              list.push(child);
+            }
+          }
+        }
+      } catch {
+        // 极端节点（如非元素命名空间）：跳过
+      }
+    }
+    candidates = list;
+  } else {
+    candidates = Array.from(doc.querySelectorAll<HTMLElement>(`body ${PRESCREEN}`));
+  }
 
   /**
    * ## ⚠️ 标记必须能**撤销**（2026-10-31 verifier 实测抓出的真 bug）
@@ -97,19 +174,18 @@ export function markAdElements(doc: Document = document, win: Window = window): 
    *   - 命中 → 打标记
    *   - 不再命中 → **摘掉标记**
    */
-  let changed = 0;
+  const changes: { el: HTMLElement; shouldMark: boolean }[] = [];
   for (const el of candidates) {
     const probe = win.getComputedStyle(el).getPropertyValue('--pluma-ad-card').trim();
     const shouldMark = probe === '1';
     const isMarked = el.getAttribute(AD_MARK_ATTR) === '1';
-
-    if (shouldMark && !isMarked) {
-      el.setAttribute(AD_MARK_ATTR, '1');
-      changed += 1;
-    } else if (!shouldMark && isMarked) {
-      el.removeAttribute(AD_MARK_ATTR);
-      changed += 1;
-    }
+    if (shouldMark !== isMarked) changes.push({ el, shouldMark });
+  }
+  let changed = 0;
+  for (const { el, shouldMark } of changes) {
+    if (shouldMark) el.setAttribute(AD_MARK_ATTR, '1');
+    else el.removeAttribute(AD_MARK_ATTR);
+    changed += 1;
   }
   return changed;
 }
@@ -133,10 +209,12 @@ export function markAdElements(doc: Document = document, win: Window = window): 
  */
 export function applyAdClean(options: CleanOptions, doc: Document = document): boolean {
   ensureAdStyle(doc);
-  markAdElements(doc, doc.defaultView ?? window);
 
   if (doc.body) {
+    // 先切 body 类名再标记：判据 CSS 的受控规则依赖 body 类名（如保留活动横幅 / 推广卡），
+    // 反过来会拿旧类名算 `--pluma-ad-card`，导致刚切换的开关不生效 / 需要二次全扫（ADR 0073）
     applyBodyClasses(options, doc.body);
+    markAdElements(doc, doc.defaultView ?? window);
     return true;
   }
 
@@ -167,76 +245,74 @@ export function applyAdClean(options: CleanOptions, doc: Document = document): b
  *
  * @param onGiveUp 15 秒仍找不到任何已知容器时回调（ADR 0031：失效不许静默）
  */
+export interface AdObserverOptions {
+  /**
+   * 安装时是否立刻做一次整页全量标记（默认 `true`）。
+   * 入口在调用前刚跑过 `applyAdClean()`（其中已全量 `markAdElements`）→ 传 `false` 省掉重复全扫（ADR 0072）。
+   */
+  initialScan?: boolean;
+}
+
 export function installAdObserver(
   doc: Document = document,
   onGiveUp?: () => void,
+  options: AdObserverOptions = {},
 ): { stop: () => void } {
   const win = doc.defaultView ?? window;
 
-  /** 只在需要时重扫，避免每次 DOM 变动都全量跑 */
-  let pending = false;
-  const schedule = (): void => {
-    if (pending) return;
-    pending = true;
-    queueMicrotask(() => {
-      pending = false;
-      /**
-       * ## ⚠️ 这里**绝不能**因为 `adDebug` 而跳过（2026-10-31 verifier 抓出的严重 bug）
-       *
-       * 曾有一行：
-       *
-       * ```ts
-       * if (getOptions().adDebug) return; // "调试态不需要标记变化"
-       * ```
-       *
-       * **完全错了。** 调试模式的整个用途是"把命中的元素用红框标出来"，
-       * 而红框的选择器就是 `body.mode-debug [data-pluma-ad="1"]` ——
-       * **没有标记就没有红框**。
-       *
-       * 更糟的是：`applyAdClean()` 的首扫发生在 `document_start`，
-       * 那时广告元素还没渲染，标记数为 0；
-       * 之后每次 DOM 变化的重扫都被这行跳过 → **标记永远是 0**。
-       *
-       * 后果：用户一开调试模式，**广告清理和调试模式同时失效** ——
-       * 表现为"开了删除广告但广告还在"（用户报的正是这个）。
-       *
-       * 性能考虑若确实需要，只能跳过**撤销分支**，不能跳过整个函数。
-       */
-      markAdElements(doc, win);
-    });
+  /**
+   * 增量扫描（ADR 0071 / 0072）：只收 observer 报上来的**新增元素节点**，用 rAF（无则 16ms 定时）
+   * 合并成一批，再只在这些新增子树里找预筛候选。
+   *
+   * 旧实现每个 mutation 批次都对整页 `body ${PRESCREEN}` 跑一遍 `querySelectorAll` 并对每个候选
+   * 读 `getComputedStyle` —— 首页无限滚动时每帧都在做全页扫描与样式计算，是滚动卡顿的主因之一。
+   * 撤销标记只在选项变化 / 显式调用 `markAdElements()`（全量）时发生，增量路径只补新标记。
+   */
+  let pendingRoots: Node[] = [];
+  let scheduled = false;
+  const flush = (): void => {
+    scheduled = false;
+    if (pendingRoots.length === 0) return;
+    const batch = pendingRoots;
+    pendingRoots = [];
+    markAdElements(doc, win, batch);
   };
-
-  // 首页推荐流容器 / 视频页右栏，两处都可能承载广告
-  const CONTAINERS = [
-    'main > .feed2 > .recommended-container_floor-aside > .container',
-    '#reco_list',
-    '.video-page-container',
-    '.right-container',
-  ];
+  const schedule = (): void => {
+    if (scheduled) return;
+    scheduled = true;
+    const raf = win.requestAnimationFrame;
+    if (typeof raf === 'function') {
+      try {
+        raf.call(win, flush);
+        return;
+      } catch {
+        // 继续走定时兜底
+      }
+    }
+    setTimeout(flush, 16);
+  };
 
   const observers: MutationObserver[] = [];
-
-  const attachTo = (root: Element): void => {
-    const ob = new MutationObserver(schedule);
+  const root = doc.body ?? doc.documentElement;
+  if (root && typeof MutationObserver !== 'undefined') {
+    const ob = new MutationObserver((records) => {
+      for (const rec of records) {
+        const added = rec.addedNodes;
+        for (let i = 0; i < added.length; i++) {
+          const node = added[i];
+          if (!node || node.nodeType !== 1) continue;
+          if (isOwnUiElement(node as Element)) continue;
+          pendingRoots.push(node);
+        }
+      }
+      if (pendingRoots.length > 0) schedule();
+    });
     ob.observe(root, { childList: true, subtree: true });
     observers.push(ob);
-  };
-
-  let attached = 0;
-  for (const sel of CONTAINERS) {
-    const el = doc.querySelector(sel);
-    if (el) {
-      attachTo(el);
-      attached += 1;
-    }
   }
 
-  // 无论如何都挂一个 body 级兜底（容器尚未渲染的情况）
-  const body = doc.body ?? doc.documentElement;
-  if (body) attachTo(body);
-
-  // 初扫
-  markAdElements(doc, win);
+  // 初扫（整页全量）；入口已先 applyAdClean 时可传 initialScan:false 省掉重复扫描
+  if (options.initialScan !== false) markAdElements(doc, win);
 
   /**
    * 超时兜底：body 级 observer 已能覆盖慢加载，
@@ -257,8 +333,15 @@ export function installAdObserver(
    * 清掉它等于抹掉一次真实的观测。诊断页文案说的是"页面结构与预期不符"，
    * 不是"现在坏了"，所以不会误导。
    */
+  // 首页推荐流容器 / 视频页右栏，两处都可能承载广告
+  const CONTAINERS = [
+    'main > .feed2 > .recommended-container_floor-aside > .container',
+    '#reco_list',
+    '.video-page-container',
+    '.right-container',
+  ];
   let timer: ReturnType<typeof setTimeout> | null = null;
-  if (attached === 0) {
+  if (!CONTAINERS.some((s) => doc.querySelector(s))) {
     timer = setTimeout(() => {
       const still = CONTAINERS.some((s) => doc.querySelector(s));
       if (!still) {
@@ -276,6 +359,8 @@ export function installAdObserver(
     stop: () => {
       for (const ob of observers) ob.disconnect();
       if (timer) clearTimeout(timer);
+      pendingRoots = [];
+      scheduled = true;
     },
   };
 }

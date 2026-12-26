@@ -23,7 +23,7 @@
  *
  * ## 滑块受控（P4 修复）
  * 旧实现 `onInput` 用 ref 直改 `output.textContent`，Preact 的 vnode 仍指向被丢弃的文本节点 →
- * 「恢复默认」把 props 改回 16 时 `<output>` 仍显示旧值（QA 实测 8px）。现改为本地 state：
+ * 「恢复默认」把 props 改回 18 时 `<output>` 仍显示旧值（QA 实测 8px）。现改为本地 state：
  * `useState(value)` + `useLayoutEffect(() => setLocal(value), [value])`（提交时同步，避免首帧 rAF
  * 之前拖动被初始值回写），`input.value` 与 `output` 文本都由 state 渲染 —— props 更新（含恢复默认）会同步回显。
  *
