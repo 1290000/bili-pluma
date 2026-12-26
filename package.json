@@ -2,7 +2,7 @@
   "name": "bili-pluma",
   "private": true,
   "version": "1.7.0",
-  "description": "画质 · 净化 · 线路诊断 —— B站 网页扩展（Chrome / Edge）",
+  "description": "画质 · 净化 · 美化 · 线路诊断 —— B站 网页扩展（Chrome / Edge）",
   "license": "GPL-3.0-only",
   "repository": {
     "type": "git",

@@ -216,7 +216,7 @@ async function releaseNotes(version) {
 
   return `## Pluma ${version}
 
-画质 · 净化 · 线路诊断 —— B站 网页扩展（Chrome / Edge）。
+画质 · 净化 · 美化 · 线路诊断 —— B站 网页扩展（Chrome / Edge）。
 
 ### 本版内容
 

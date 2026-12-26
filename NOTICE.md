@@ -93,6 +93,34 @@ Bilibili-Evolved 的 `LICENCE.md` 在 MIT 之外还有两条限制，但**适用
 
 ---
 
+## BewlyCat / bilibili-margin（**设计思路参考，未使用代码**）
+
+- 来源：<https://github.com/keleus/BewlyCat>（v1.8.10）、<https://github.com/jiuyang5354/bilibili-margin>（v0.70.60）
+- 许可：见上游仓库
+- 美化启动防闪烁与性能优化参考了它们的公开实现思路：`localStorage` 设置镜像 + `document_start` 同步换皮、先藏后显、Shadow 样式分块、空闲任务与观察器收敛
+  （[ADR 0071](./docs/decisions/0071-beautify-boot-and-performance.md)）。
+- **未使用其任何源代码**；未采用全页接管 / 拦截原版脚本 / 按路由拆包等方案。
+
+---
+
+## extension.js《扩展性能手册》（**公开实践参考，未使用代码**）
+
+- 来源：<https://extension.js.org/zh-Hans/docs/workflows/performance-playbook>
+- 美化运行时优化参考其 content script 性能检查表（入口保持小巧、非关键工作延后、observer 缩小作用域并合并、避免 `document_start` 重扫描），
+  见 [ADR 0072](./docs/decisions/0072-beautify-runtime-and-io-optimization.md)。
+- **未使用其任何源代码。**
+
+---
+
+## MIUIX / Xiaomi HyperOS（**视觉规范参考，未使用代码**）
+
+- 来源：<https://github.com/compose-miuix-ui/miuix>
+- 页内 UI 与美化页面的视觉语言（柔光玻璃、令牌、组件风格与动效）对齐 MIUIX OS4 / Xiaomi HyperOS 设计规范
+  （[ADR 0056](./docs/decisions/0056-ui-kit-and-preact-in-page-ui.md)、[ADR 0075](./docs/decisions/0075-badge-redesign-and-adaptive-position.md)）。
+- **未使用其任何源代码**，令牌与样式均为自研实现。
+
+---
+
 ## Bettbox（**界面形态参考，未使用代码**）
 
 - 来源：<https://github.com/appshubcc/Bettbox>
