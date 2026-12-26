@@ -41,9 +41,11 @@ export default defineConfig({
      * `0.9.0` 曾表示「v1 范围已落地但仍在观察期」。
      * `1.4.0` = MINOR：新增活动专区页与屏蔽 PCDN，番剧改用回调接管取流
      * （ADR 0041）。权限与白名单**零变化**，所以不是 MAJOR。
+     * `1.7.0` = MINOR：全站美化、环境光、树状楼中楼、搜索联想与悬停浮层，
+     * 界面整体重做；权限与白名单零变化，默认设置调整均可在面板改回。
      * 与白名单修订号（`ROUTES_REVISION`）**是两个号，不同步变化**。
      */
-    version: '1.6.0',
+    version: '1.7.0',
     minimum_chrome_version: '120',
     // ⚠️ 声明 action 是必须的，否则工具栏图标不绑定任何行为、点了毫无反应也不报错。
     // P2 起加了 default_popup：**有 popup 时 `chrome.action.onClicked` 不再触发**，
