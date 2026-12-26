@@ -71,6 +71,8 @@ desktop.ini
 # 在下面加 `!.workbuddy/skills/` 单独放行，别整体取消忽略。
 .workbuddy/
 .wbapp_*
+# Miora 工具生成的本地记录（读取文档等），属本地产物，不入库
+*.miora
 # playwright-cli 的页面快照缓存，属本地排查产物
 .playwright-cli/
 
