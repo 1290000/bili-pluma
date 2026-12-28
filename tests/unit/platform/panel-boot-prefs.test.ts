@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 
 /**
- * 面板启动期偏好批量读取（ADR 0072）：`readPanelBootPrefs()` 一次 `storage.get` 取齐 9 项。
+ * 面板启动期偏好批量读取（ADR 0072）：`readPanelBootPrefs()` 一次 `storage.get` 取齐 11 项。
  *
- * 反例：改回 9 次单项 `get` → 「只调用一次 get 且传入 9 个键」必红；
+ * 反例：改回 11 次单项 `get` → 「只调用一次 get 且传入 11 个键」必红；
  * 漏掉某个默认值/归一化 → 对应字段断言必红。
  */
 
@@ -33,12 +33,14 @@ function stubGet(bag: Record<string, unknown>): ReturnType<typeof vi.fn> {
 }
 
 describe('readPanelBootPrefs', () => {
-  it('一次 storage.get 取齐 9 个键，并按各自口径归一化', async () => {
+  it('一次 storage.get 取齐 11 个键，并按各自口径归一化', async () => {
     const get = stubGet({
       'pluma:panel-entry-enabled': false,
       'pluma:feed-account-enabled': true,
       'pluma:comment-ip-enabled': true,
       'pluma:comment-tree-enabled': true,
+      'pluma:live-auto-quality-enabled': true,
+      'pluma:live-shortcuts-enabled': false,
       [AMBILIGHT_ENABLED_KEY]: true,
       [AMBILIGHT_DIFFUSION_KEY]: 'poisson',
       [HOME_BEAUTIFY_ENABLED_KEY]: true,
@@ -51,13 +53,15 @@ describe('readPanelBootPrefs', () => {
     expect(get).toHaveBeenCalledTimes(1);
     const keys = get.mock.calls[0]?.[0] as string[];
     expect(Array.isArray(keys)).toBe(true);
-    expect(keys).toHaveLength(9);
+    expect(keys).toHaveLength(11);
     expect(keys).toEqual(
       expect.arrayContaining([
         'pluma:panel-entry-enabled',
         'pluma:feed-account-enabled',
         'pluma:comment-ip-enabled',
         'pluma:comment-tree-enabled',
+        'pluma:live-auto-quality-enabled',
+        'pluma:live-shortcuts-enabled',
         AMBILIGHT_ENABLED_KEY,
         AMBILIGHT_DIFFUSION_KEY,
         HOME_BEAUTIFY_ENABLED_KEY,
@@ -71,6 +75,8 @@ describe('readPanelBootPrefs', () => {
       feedAccountEnabled: true,
       commentIpEnabled: true,
       commentTreeEnabled: true,
+      liveAutoQualityEnabled: true,
+      liveShortcutsEnabled: false,
       ambilightEnabled: true,
       ambilightDiffusion: 'poisson',
       homeBeautifyEnabled: true,
@@ -90,6 +96,8 @@ describe('readPanelBootPrefs', () => {
     expect(prefs.feedAccountEnabled).toBe(false);
     expect(prefs.commentIpEnabled).toBe(true);
     expect(prefs.commentTreeEnabled).toBe(true);
+    expect(prefs.liveAutoQualityEnabled).toBe(false);
+    expect(prefs.liveShortcutsEnabled).toBe(true);
     expect(prefs.ambilightEnabled).toBe(true);
     expect(prefs.ambilightDiffusion).toBe('poisson');
     expect(prefs.homeBeautifyEnabled).toBe(true);
@@ -106,6 +114,8 @@ describe('readPanelBootPrefs', () => {
       feedAccountEnabled: false,
       commentIpEnabled: true,
       commentTreeEnabled: true,
+      liveAutoQualityEnabled: false,
+      liveShortcutsEnabled: true,
       ambilightEnabled: true,
       ambilightDiffusion: 'poisson',
       homeBeautifyEnabled: true,

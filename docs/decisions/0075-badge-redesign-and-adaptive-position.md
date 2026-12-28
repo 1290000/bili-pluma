@@ -52,3 +52,4 @@
 
 - 避让只识别当前 B站 小窗与右侧按钮列选择器（并兼容旧版 `.palette-button-wrap`）；若 B站 改版选择器变化会退回默认位置（不会报错）；
 - 深色主题未真机复测（沿用同一套令牌）。
+- 2026-12-26 补充：视频页评论区打开图片查看器（PhotoSwipe `.pswp.pswp--open`，z-index 100000）时，角标宿主与顶栏宿主由 `bindViewerOcclusion` 临时降到查看器 z-index − 1，被查看器 80% 暗幕压暗且不可点击，查看器移除后恢复原值；详见 [ADR 0059](./0059-video-page-beautify.md) 修订说明。

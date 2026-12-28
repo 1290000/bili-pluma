@@ -51,6 +51,12 @@ const TOKENS_CSS = [
   '',
 ].join('\n');
 
+// 顶栏未读主动轮询会调用 fetch；单测不发真实网络请求（失败 → 回退 DOM 读取，不影响断言）
+vi.stubGlobal(
+  'fetch',
+  vi.fn(async () => ({ ok: false, json: async () => ({}) })),
+);
+
 const STYLE_ID = 'pluma-home-beautify-style';
 const TOPBAR_HOST_ID = 'pluma-home-topbar-host';
 
@@ -177,6 +183,32 @@ describe('apply(enabled:true)：注入 style / 根属性 / Shadow 顶栏 / resul
 
     expect(warn).not.toHaveBeenCalled();
 
+    controller.dispose();
+  });
+
+  it('图片查看器打开时顶栏宿主压到查看器暗幕之下，关闭后恢复（ADR 0079）', async () => {
+    setupHomeDom();
+    const controller = createHomeBeautifyController({
+      doc: document,
+      tokensCss: TOKENS_CSS,
+      warn: vi.fn(),
+    });
+    controller.apply(makeState());
+    const host = topbarHost();
+    expect(host?.style.zIndex).toBe('2147483646');
+
+    const viewer = document.createElement('div');
+    viewer.className = 'pswp pswp--open';
+    viewer.style.zIndex = '100000';
+    document.body.appendChild(viewer);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(host?.style.zIndex).toBe('99999');
+    expect(host?.dataset.plumaViewer).toBe('open');
+
+    viewer.remove();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(host?.style.zIndex).toBe('2147483646');
+    expect(host?.dataset.plumaViewer).toBeUndefined();
     controller.dispose();
   });
 
@@ -1532,24 +1564,6 @@ describe('ADR 0071：提前注入与启动期细节', () => {
     await new Promise((r) => setTimeout(r, 0));
 
     expect(document.head.lastElementChild).toBe(style);
-    controller.dispose();
-  });
-
-  it('setZoom：更新宿主 zoom 反向补偿，恢复 1 时移除', () => {
-    setupHomeDom();
-    const controller = createHomeBeautifyController({
-      doc: document,
-      tokensCss: TOKENS_CSS,
-      warn: vi.fn(),
-    });
-    controller.apply(makeState());
-    const host = topbarHost();
-    expect(host).not.toBeNull();
-
-    controller.setZoom(1.1);
-    expect(Number(host?.style.getPropertyValue('zoom'))).toBeCloseTo(1 / 1.1, 3);
-    controller.setZoom(1);
-    expect(host?.style.getPropertyValue('zoom')).toBe('');
     controller.dispose();
   });
 

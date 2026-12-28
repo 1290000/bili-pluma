@@ -216,3 +216,14 @@ describe('消息中心页美化：动效 / 回退', () => {
     expect(rules).toContain('--pluma-home-card-bg: var(--pluma-home-page-surface);');
   });
 });
+
+describe('消息中心页美化：hoverFx 覆盖（2026-12-27 审查补齐）', () => {
+  it('系统通知独立卡 hover 抬升 + 阴影；hoverFx 关闭时整段不生成', () => {
+    const on = buildRules({ hoverFx: true });
+    expect(on).toContain(
+      `${SCOPE} .notify-item:hover,\n${SCOPE} .notify-item:focus-within {\n  transform: translateY(var(--pluma-home-hover-lift));\n  box-shadow: var(--pluma-home-card-edge), var(--pluma-home-hover-shadow);`,
+    );
+    const off = buildRules({ hoverFx: false });
+    expect(off).not.toContain(`${SCOPE} .notify-item:hover,`);
+  });
+});

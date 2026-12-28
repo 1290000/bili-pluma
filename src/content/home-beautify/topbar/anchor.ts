@@ -5,9 +5,9 @@
  * 仅当弹窗比按钮到视口边缘的距离更宽、居中会溢出时，才 clamp 到 `[8, 视口宽 − 弹窗宽 − 8]`
  * （左右两侧实在放不下的入口）。
  *
- * 坐标换算：宿主为补偿 B站页面缩放设了 `zoom`（实测 1/1.1），`getBoundingClientRect()`
- * 返回缩放后的物理像素，而 `style.left` 是宿主内部逻辑像素 → 用 `offsetWidth / rect.width`
- * 把物理坐标归一到逻辑坐标系，避免右侧入口弹窗偏左 ~9%。
+ * 坐标换算：宿主若被 CSS `zoom` 缩放，`getBoundingClientRect()` 返回缩放后的物理像素，
+ * 而 `style.left` 是宿主内部逻辑像素 → 用 `offsetWidth / rect.width` 把物理坐标归一到
+ * 逻辑坐标系，避免右侧入口弹窗偏左。
  */
 export function computeAnchoredLeft(
   nav: HTMLElement,

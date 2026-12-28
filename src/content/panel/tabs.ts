@@ -483,12 +483,14 @@ const AD_OPTION_KEYS = new Set<CleanOptionKey>([
   'adEnabled',
   'adPreserveEventBanner',
   'adPreserveDynamicPromo',
+  'adPreserveLiveBanner',
   'adDebug',
 ]);
-/** 这三项是 `adEnabled` 的子项（总开关关着时置灰） */
+/** 这四项是 `adEnabled` 的子项（总开关关着时置灰） */
 const AD_SUB_OPTION_KEYS = new Set<CleanOptionKey>([
   'adPreserveEventBanner',
   'adPreserveDynamicPromo',
+  'adPreserveLiveBanner',
   'adDebug',
 ]);
 
@@ -728,6 +730,16 @@ export function displayTab(
     commentTreeEnabled?: boolean;
     toggleCommentTree?: (next: boolean) => void;
     /**
+     * ── 直播间开关（2026-12-26）──
+     *
+     * 自动最高画质默认关（`=== true`）、快捷键默认开（`!== false`）；可选字段
+     * 与 commentTree 同纪律，面板缺它也能渲染。
+     */
+    liveAutoQualityEnabled?: boolean;
+    toggleLiveAutoQuality?: (next: boolean) => void;
+    liveShortcutsEnabled?: boolean;
+    toggleLiveShortcuts?: (next: boolean) => void;
+    /**
      * ── 视频环境光（BewlyCat 移植）──
      *
      * 只有这两项可写：总开关 + 算法二选一。影院预设与 30fps 全锁死，
@@ -738,8 +750,6 @@ export function displayTab(
     toggleAmbilight: (next: boolean) => void;
     ambilightDiffusion: AmbilightDiffusion;
     setAmbilightDiffusion: (next: AmbilightDiffusion) => void;
-    /** 非播放页置灰（守卫在面板入口/编排层；值保留，不谎报成"关"） */
-    ambilightDisabled?: boolean | undefined;
   },
 ): HTMLElement {
   const box = el('div', 'tab-pane');
@@ -802,7 +812,6 @@ export function displayTab(
       label: '视频环境光',
       hint: '影院预设 · 高斯柔化 / 泊松扩散 · 30fps 固定',
       checked: actions.ambilightEnabled !== false,
-      disabled: actions.ambilightDisabled === true,
       onToggle: actions.toggleAmbilight,
     }),
   );
@@ -815,8 +824,33 @@ export function displayTab(
         { value: 'poisson', label: '泊松扩散' },
       ],
       value: actions.ambilightDiffusion,
-      disabled: actions.ambilightDisabled === true || actions.ambilightEnabled === false,
+      disabled: actions.ambilightEnabled === false,
       onSelect: (value) => actions.setAmbilightDiffusion(value as AmbilightDiffusion),
+    }),
+  );
+
+  /**
+   * ── 直播间（2026-12-26）──
+   *
+   * 两个开关都只在直播播放页（`live.bilibili.com/<房间号>`）生效：
+   * - 自动最高画质：进入房间后把画质切到当前直播间可选最高一档（默认关）；
+   * - 直播快捷键：F 全屏 / D 弹幕 / ↑↓ 音量（默认开，对齐视频详情页原生键位）。
+   */
+  box.appendChild(el('p', 'diag-section', '直播间'));
+  box.appendChild(
+    switchRow({
+      label: '自动切换最高画质',
+      hint: '进入直播间后自动切换到当前直播间的最高画质',
+      checked: actions.liveAutoQualityEnabled === true,
+      onToggle: actions.toggleLiveAutoQuality ?? (() => undefined),
+    }),
+  );
+  box.appendChild(
+    switchRow({
+      label: '直播快捷键',
+      hint: 'F 切换全屏 · D 开关弹幕 · ↑↓ 调节音量',
+      checked: actions.liveShortcutsEnabled !== false,
+      onToggle: actions.toggleLiveShortcuts ?? (() => undefined),
     }),
   );
 

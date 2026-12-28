@@ -435,11 +435,14 @@ function buildDetailToolbarRules(): string {
   ].join('\n');
 }
 
-/** hoverFx：t 站详情主卡悬浮抬升 + 阴影（与首页 / 搜索页 / 视频页 / 动态首页同一套） */
+/** hoverFx：t 站详情主卡 + www opus 正文卡悬浮抬升 + 阴影（与首页 / 搜索页 / 视频页 / 动态首页同一套） */
 function buildDetailHoverRules(settings: HomeBeautifySettings): string {
   if (!settings.hoverFx) return '';
   return [
-    `${DP} > .content .bili-dyn-item:hover {`,
+    `${DP} > .content .bili-dyn-item:hover,`,
+    `${DP} > .content .bili-dyn-item:focus-within,`,
+    `${DP} .bili-opus-view:hover,`,
+    `${DP} .bili-opus-view:focus-within {`,
     `  transform: translateY(var(--pluma-home-hover-lift));`,
     `  box-shadow: var(--pluma-home-card-edge), var(--pluma-home-hover-shadow);`,
     `}`,
@@ -455,6 +458,7 @@ function detailMotionSelectors(): string[] {
     `${DP} .reaction-item`,
     `${DP} .reaction-item__follow .bili-follow-button__action`,
     `${DP} > .content .bili-dyn-item`,
+    `${DP} .bili-opus-view`,
     `${DP} .bili-dyn-content .bili-dyn-card-link-common__action button`,
     `${DP} .opus-module-content .bili-dyn-card-link-common__action button`,
     `${DP} .opus-module-author__more .opus-more__btn`,

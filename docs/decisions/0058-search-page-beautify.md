@@ -1,7 +1,7 @@
 # ADR 0058：美化扩展到搜索结果页（复用首页规格 / MIUIX OS4 组件重构 / 面板改名「美化」）
 
 - 日期：2026-12-24
-- 状态：**已采纳**（用户 2026-12-24 凌晨要求：按首页美化规格美化搜索结果页、面板「首页美化」改名「美化」、不得小修小补而是复用首页组件/参照组件展示页与 MIUIX OS4 重构；随后逐条反馈 UP 主卡 / 顶栏统一 / 搜索联想 / 封面溢出 / 更多筛选收起 / 头像占位 / 名字裁切）
+- 状态：**已采纳**（用户 2026-12-24 凌晨要求：按首页美化规格美化搜索结果页、面板「首页美化」改名「美化」、不得小修小补而是复用首页组件/参照组件展示页与 MIUIX OS4 重构；随后逐条反馈 UP 主卡 / 顶栏统一 / 搜索联想 / 封面溢出 / 更多筛选收起 / 头像占位 / 名字裁切）；**2026-12-26 修订**：取消顶栏缩放反向补偿，顶栏改为跟随页面缩放（不同安装 / 访问顺序下的大小不一致不再出现）
 - 相关：[ADR 0052](./0052-home-beautify-integration.md)（接入与存储键）、[ADR 0055](./0055-home-beautify-v3.md)（v3 规格）、[ADR 0056](./0056-ui-kit-and-preact-in-page-ui.md)（令牌桥 / Preact）、[ADR 0057](./0057-home-beautify-v3-1-polish.md)（v3.1 打磨）
 - 影响面：`src/content/home-beautify/{search-css,controller,search-proxy,selectors,css,topbar-data,topbar-css}.ts`、`src/content/home-beautify/topbar/{index,TopbarApp}.tsx`、
   `entrypoints/content-home.content.ts`、`src/content/panel/preact/BeautifyTab.tsx`、`src/content/panel/panel.ts`、`scripts/check-page-gate.mjs`、
@@ -37,14 +37,14 @@
 
 ## 四、顶栏跨页统一 / 头像 / 搜索联想修复
 
-- **跨页统一**：用户 Edge 给 `www.bilibili.com` 设过 110% 站点缩放（`search` 为 100%）→ 同一窗口下顶栏 CSS 尺寸差 10%。修法：入口读 `devicePixelRatio` 与 `chrome.storage.local` 基准（取见过的最小 dpr，换屏重置）得相对缩放，宿主 `zoom: 1/zoom` 反向补偿；顶栏 compact 阈值 `1319 → 1200`、`.pt-shell` 40px gutter 断点 `1280 → 1200`（补偿后首页/搜索页顶栏 logo 像素级一致）。
+- **跨页统一（2026-12-26 已取消）**：用户 Edge 给 `www.bilibili.com` 设过 110% 站点缩放（`search` 为 100%）→ 同一窗口下顶栏 CSS 尺寸差 10%。原修法：入口读 `devicePixelRatio` 与 `chrome.storage.local` 基准（取见过的最小 dpr，换屏重置）得相对缩放，宿主 `zoom: 1/zoom` 反向补偿；顶栏 compact 阈值 `1319 → 1200`、`.pt-shell` 40px gutter 断点 `1280 → 1200`。因基准按扩展存储历史取值，新老安装与访问顺序会造成顶栏大小不一致，现改为顶栏跟随页面缩放（保留阈值与断点调整）。
 - **头像占位**：`readTopbarData` 读头像兼容懒加载 `data-src` 并优先 `.bili-avatar-face`；控制器首读无头像时 5s 有界观察 DOM，拿到后 `topbar.setData` 补上。
 - **搜索联想卡住**：搜索页同时存在 mini header 的 `.center-search-container input`（连空的 `nav-search-panel`）与页面搜索框 `.search-input-el`（连 `search-panel-popover`）→ `findOriginalSearchInput` 改为 **优先 `.search-input-el`**，面板优先 `.search-panel.search-panel-popover`；修复「首页搜完进搜索页再改词，联想一直是旧内容」。
 - **重载脚本**：`poc/probe/reload-extension.mjs` 默认打开 `https://www.bilibili.com/`（不再打开固定视频页）；校验条件兼容首页（`window.__PLUMA_MAIN__` 或 `#pluma-panel-host`）。
 
 ## 五、边界与不变量
 
-- 仍为纯 MV3 / 无新权限、依赖、消息类型（`chrome.storage.local` 基准键 `pluma:beautify-baseline-dpr` 仅存 dpr + 屏宽，不含凭据）；默认关、严格 `=== true`、关闭零残留；页面级令牌仍只在 `tokens.css`；新增 `!important` 仅用于压 B站 搜索页 scoped / 工具类 / 内联样式（tabs padding、chip margin、more button、`.live-tab`、live room 间距、media badge、头像尺寸、`.tag` 描边、`.bili-footer` 背景、rcmd-label / 封面角标 inline 颜色、`.text2/.text3` 工具类、`.bd_radius`、日期弹层 today / active）。
+- 仍为纯 MV3 / 无新权限、依赖、消息类型（`chrome.storage.local` 基准键 `pluma:beautify-baseline-dpr` 已于 2026-12-26 取消读取，仅存 dpr + 屏宽、不含凭据）；默认关、严格 `=== true`、关闭零残留；页面级令牌仍只在 `tokens.css`；新增 `!important` 仅用于压 B站 搜索页 scoped / 工具类 / 内联样式（tabs padding、chip margin、more button、`.live-tab`、live room 间距、media badge、头像尺寸、`.tag` 描边、`.bili-footer` 背景、rcmd-label / 封面角标 inline 颜色、`.text2/.text3` 工具类、`.bd_radius`、日期弹层 today / active）。
 - 首页行为不变（共享构建器仅参数化卡片选择器 / 导出；首页测试 354 测保持绿）。
 
 ## 六、验证
@@ -84,5 +84,5 @@
 ## 八、已知限制
 
 - 依赖 B站 搜索页类名（`.bili-video-card` / `.b-user-info-card` / `.media-card` / `.b-article-card` / `.bili-live-card` 等）；改版时对应规则失效但不报错（控制器只在 `.bili-header` / `.search-layout` 缺失时 warn + abort）。
-- 顶栏缩放补偿以「见过的最小 dpr」为基准；若用户只在缩放 110% 的站点首次打开，首次顶栏保持该缩放，访问 100% 页面后基准更新，下次打开即统一。
+- ~~顶栏缩放补偿以「见过的最小 dpr」为基准；若用户只在缩放 110% 的站点首次打开，首次顶栏保持该缩放，访问 100% 页面后基准更新，下次打开即统一。~~（2026-12-26 起已取消缩放补偿，此限制不再适用）
 - 深色主题沿用 `--pluma-*` 深色令牌，未逐页真机截图核对。

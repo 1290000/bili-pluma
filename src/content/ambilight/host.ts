@@ -48,6 +48,8 @@ const VIEWPORT_LOCKED_CLASS = 'is-viewport-locked';
 let hostElement: HTMLDivElement | null = null;
 let shadowRoot: ShadowRoot | null = null;
 let heightObserver: ResizeObserver | null = null;
+/** 宿主当前 z-index（直播页需要 2 才能压过 `#room-background-vm`，默认 0 与视频页一致） */
+let hostZIndex = 0;
 
 /** 文档高度口径：滚动高度与视口高度的较大值，与引擎 `resizeHostToDocument()` 一致 */
 function measureDocumentHeight(): number {
@@ -55,10 +57,10 @@ function measureDocumentHeight(): number {
 }
 
 /**
- * 外层宿主的定位样式：文档流 absolute + 撑满当前文档高度 + z-index:0。
+ * 外层宿主的定位样式：文档流 absolute + 撑满当前文档高度 + z-index（默认 0）。
  */
-function hostPositionStyle(height: number): string {
-  return `position:absolute;left:0;top:0;width:100%;height:${height}px;z-index:0;pointer-events:none;overflow:hidden;`;
+function hostPositionStyle(height: number, zIndex = 0): string {
+  return `position:absolute;left:0;top:0;width:100%;height:${height}px;z-index:${zIndex};pointer-events:none;overflow:hidden;`;
 }
 
 /**
@@ -84,7 +86,7 @@ export function syncAmbilightHostHeight(): void {
   if (!host?.isConnected) return;
   host.style.height = '0px';
   const height = measureDocumentHeight();
-  host.style.cssText = hostPositionStyle(height);
+  host.style.cssText = hostPositionStyle(height, hostZIndex);
   syncInnerHostHeight(height);
 }
 
@@ -101,14 +103,31 @@ function startHostHeightObserver(): void {
   heightObserver.observe(target);
 }
 
+export interface AmbilightHostOptions {
+  /**
+   * 追加到 `body` 末尾（而不是首子节点）。直播页专用：
+   * `.live-room-app` 是 `position: relative` 且默认不透明白底，宿主作为首子节点
+   * （z-index 0）会被它整层盖住；追加到末尾后宿主绘制在它之上，
+   * 同时仍低于 `.app-body`（z-index 5）等正层级内容。
+   */
+  appendToBody?: boolean;
+  /** 宿主 z-index；默认 0（与视频页一致） */
+  zIndex?: number;
+}
+
 /**
  * 确保光晕宿主已挂载，返回其 **closed** shadow root。
  *
  * @param tokensCss `tokens.css?raw` 原文；空串直接抛错（构建/注入配置回归要早暴露）
  * @param css `AMBILIGHT_CSS` 光晕样式
+ * @param options 宿主插入位置与层级（默认 body 首子节点 + z-index 0）
  * @returns shadow root；`document.body` 还不存在时返回 `null`（调用方稍后重试）
  */
-export function ensureAmbilightHost(tokensCss: string, css: string): ShadowRoot | null {
+export function ensureAmbilightHost(
+  tokensCss: string,
+  css: string,
+  options?: AmbilightHostOptions,
+): ShadowRoot | null {
   if (!tokensCss) {
     throw new Error('[Pluma] 环境光缺少 tokens.css 原文，无法注入 shadow root');
   }
@@ -160,7 +179,8 @@ export function ensureAmbilightHost(tokensCss: string, css: string): ShadowRoot 
    *
    * 不写 transform / filter / will-change，避免改变 position:fixed 的 containing block。
    */
-  host.style.cssText = hostPositionStyle(measureDocumentHeight());
+  hostZIndex = options?.zIndex ?? 0;
+  host.style.cssText = hostPositionStyle(measureDocumentHeight(), hostZIndex);
 
   const shadow = host.attachShadow({ mode: 'closed' });
 
@@ -172,7 +192,8 @@ export function ensureAmbilightHost(tokensCss: string, css: string): ShadowRoot 
   ambilightStyle.textContent = css;
   shadow.appendChild(ambilightStyle);
 
-  body.insertBefore(host, body.firstChild);
+  if (options?.appendToBody) body.appendChild(host);
+  else body.insertBefore(host, body.firstChild);
   hostElement = host;
   shadowRoot = shadow;
   startHostHeightObserver();
@@ -191,4 +212,5 @@ export function removeAmbilightHost(): void {
   hostElement?.remove();
   hostElement = null;
   shadowRoot = null;
+  hostZIndex = 0;
 }

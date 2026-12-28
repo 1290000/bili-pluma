@@ -359,6 +359,17 @@ export interface PanelActions {
   toggleCommentTree?: (next: boolean) => void;
 
   /**
+   * ── 直播间开关（2026-12-26）──
+   *
+   * 自动最高画质默认关（`=== true`）、快捷键默认开（`!== false`）；两个开关互相独立，
+   * 各写各的 `storage.local` 键。做成可选的理由同 commentTree：面板缺它也能渲染。
+   */
+  liveAutoQualityEnabled?: boolean;
+  toggleLiveAutoQuality?: (next: boolean) => void;
+  liveShortcutsEnabled?: boolean;
+  toggleLiveShortcuts?: (next: boolean) => void;
+
+  /**
    * ── 视频环境光（BewlyCat 移植）──
    *
    * 做成可选：与 `commentIpEnabled` 同纪律，面板缺它也能渲染（当"关"处理），
@@ -1002,6 +1013,39 @@ export function mountPanelBody(actions: PanelActions): PanelController {
       commentTreeEnabled = prev;
       render();
       showNotice('树状楼中楼开关没保存成功 —— 稍后再拨一次', false);
+    }
+  };
+
+  /**
+   * ── 直播间两个开关的本地副本（2026-12-26）──
+   *
+   * 自动最高画质默认关、快捷键默认开；与评论开关同构：乐观更新、失败回滚并提示。
+   */
+  let liveAutoQualityEnabled = actions.liveAutoQualityEnabled === true;
+
+  const toggleLiveAutoQuality = async (next: boolean): Promise<void> => {
+    const prev = liveAutoQualityEnabled;
+    liveAutoQualityEnabled = next;
+    try {
+      await actions.toggleLiveAutoQuality?.(next);
+    } catch {
+      liveAutoQualityEnabled = prev;
+      render();
+      showNotice('直播间自动最高画质开关没保存成功 —— 稍后再拨一次', false);
+    }
+  };
+
+  let liveShortcutsEnabled = actions.liveShortcutsEnabled !== false;
+
+  const toggleLiveShortcuts = async (next: boolean): Promise<void> => {
+    const prev = liveShortcutsEnabled;
+    liveShortcutsEnabled = next;
+    try {
+      await actions.toggleLiveShortcuts?.(next);
+    } catch {
+      liveShortcutsEnabled = prev;
+      render();
+      showNotice('直播间快捷键开关没保存成功 —— 稍后再拨一次', false);
     }
   };
 
@@ -2524,13 +2568,16 @@ export function mountPanelBody(actions: PanelActions): PanelController {
             /** 树状楼中楼（2026-12-17）：传本地镜像，乐观更新见 `toggleCommentTree` */
             commentTreeEnabled,
             toggleCommentTree: (n) => void toggleCommentTree(n),
+            /** 直播间开关（2026-12-26）：传本地镜像，乐观更新见上方两个函数 */
+            liveAutoQualityEnabled,
+            toggleLiveAutoQuality: (n) => void toggleLiveAutoQuality(n),
+            liveShortcutsEnabled,
+            toggleLiveShortcuts: (n) => void toggleLiveShortcuts(n),
             /** 视频环境光：传本地镜像，乐观更新 / 失败回滚见上方两个函数 */
             ambilightEnabled,
             toggleAmbilight: (n) => void toggleAmbilight(n),
             ambilightDiffusion,
             setAmbilightDiffusion: (n) => void setAmbilightDiffusion(n),
-            /** 非播放页置灰；判据来自本轮取数现解析的 `pageKind`，不在 popup 判页面 */
-            ambilightDisabled: model?.pageKind !== 'play',
           }),
         ]);
         break;

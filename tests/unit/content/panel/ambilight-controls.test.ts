@@ -123,14 +123,13 @@ describe('★★ 显示 Tab：一个总开关 + 一个算法二选一', () => {
     expect(checkedDiffusion(box)).toBe('poisson');
   });
 
-  it('★★ 非播放页 → 总开关与算法组都置灰，值仍保留', () => {
-    const box = displayTab(
-      null,
-      acts({ ambilightDisabled: true, ambilightEnabled: true, ambilightDiffusion: 'poisson' }),
-    );
-    expect(ambilightSwitch(box)?.disabled).toBe(true);
+  it('★★ 任何页面都能开关：总开关与算法组不因页面置灰（用户 2026-12-27）', () => {
+    // 🔁 反向验证：把 tabs.ts 的 `disabled: actions.ambilightDisabled === true` 改回来
+    //（panel.ts 曾传 `model?.pageKind !== 'play'`）→ 非播放页总开关被置灰，本条必红。
+    const box = displayTab(null, acts({ ambilightEnabled: true, ambilightDiffusion: 'poisson' }));
+    expect(ambilightSwitch(box)?.disabled).toBe(false);
     expect(ambilightSwitch(box)?.checked).toBe(true);
-    expect(diffusionRadios(box).every((r) => r.disabled)).toBe(true);
+    expect(diffusionRadios(box).every((r) => r.disabled)).toBe(false);
     expect(checkedDiffusion(box)).toBe('poisson');
   });
 
@@ -194,8 +193,8 @@ vi.mock('../../../../src/content/site-clean/home-clean', () => ({
   applyHomeClean: () => undefined,
 }));
 
-/** 播放页模型 —— 环境光控件只在播放页可点 */
-function playModel(): PanelModel {
+/** 面板模型：默认播放页；可传 'other' 模拟非播放页（环境光开关在所有页面都可点） */
+function playModel(pageKind: 'play' | 'other' = 'play'): PanelModel {
   return {
     quality: {
       pill: '已接管',
@@ -203,7 +202,7 @@ function playModel(): PanelModel {
       line: null,
       unlock: null,
       proxyEnabled: true,
-      pageKind: 'play',
+      pageKind,
       bv: { kind: 'ready', bvid: 'BV1xx411c7mD' },
     },
     clean: { options: { ...DEFAULT_CLEAN_OPTIONS }, hideCategories: [] },
@@ -215,7 +214,7 @@ function playModel(): PanelModel {
       needsLogin: false,
       proxyEnabled: true,
     },
-    pageKind: 'play',
+    pageKind,
     pageStateKind: 'ok',
     pageView: null,
     bv: { kind: 'ready', bvid: 'BV1xx411c7mD' },
@@ -224,7 +223,7 @@ function playModel(): PanelModel {
 
 type Panel = ReturnType<typeof mountPanelBody>;
 
-function mountDisplay(): Panel {
+function mountDisplay(pageKind: 'play' | 'other' = 'play'): Panel {
   const controller = mountPanelBody({
     login: () => undefined,
     logout: async () => ({ ok: true }),
@@ -240,7 +239,7 @@ function mountDisplay(): Panel {
     setAmbilightDiffusion: (next: AmbilightDiffusion) =>
       orchestrationMocks.setAmbilightDiffusion(next),
   });
-  controller.setModel(playModel());
+  controller.setModel(playModel(pageKind));
   controller.showTab('display');
   return controller;
 }
@@ -319,6 +318,23 @@ describe('★★★ 乐观更新失败：回滚 + 提示（不是静默）', () 
 
     expect(checkedDiffusion(panel.root)).toBe('poisson');
     expect(noticeText(panel)).not.toContain('没保存成功');
+    panel.dispose();
+  });
+
+  it('★★ 非播放页（pageKind=other）：总开关仍可点，点击照常写入并翻转', async () => {
+    // 🔁 反向验证：panel.ts 把 `ambilightDisabled: model?.pageKind !== 'play'` 加回来 → 必红。
+    const panel = mountDisplay('other');
+    await flushMicrotasks();
+
+    const sw = ambilightSwitch(panel.root);
+    if (!sw) throw new Error('用例前提：必须有环境光总开关');
+    expect(sw.disabled, '非播放页也不应置灰').toBe(false);
+    expect(sw.checked).toBe(true);
+
+    sw.checked = false;
+    sw.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(orchestrationMocks.toggleAmbilight).toHaveBeenCalledWith(false);
+    expect(ambilightSwitch(panel.root)?.checked).toBe(false);
     panel.dispose();
   });
 });

@@ -211,8 +211,8 @@ describe('搜索页美化：组件（MIUIX OS4）', () => {
     // 直播主播卡
     const live = `${SCOPE} .search-page-live`;
     expect(blockOf(rules, `${live} .b-user-live-card`)).toContain('margin: 0 !important;');
-    expect(blockOf(rules, `${live} .b-user-live-card .live-tab`)).toContain(
-      'background: var(--pluma-home-accent-fill-text) !important;',
+    expect(blockOf(rules, `${live} .b-user-live-card .search-user-avatar .live-tab`)).toContain(
+      'background: var(--pluma-home-brand-pink) !important;',
     );
   });
 
@@ -617,6 +617,24 @@ describe('ADR 0073：搜索头像缩放 / 角标修复', () => {
     expect(badges).toContain('width: 20px !important;');
     expect(badges).toContain('right: -7px !important;');
     expect(badges).toContain('bottom: -7px !important;');
+  });
+
+  it('头像直播中角标：B站 86px 粉块改为头像底部居中胶囊，装饰环缩到头像尺寸', () => {
+    const rules = buildRules();
+    const prefix = `${SCOPE} .user-list .b-user-video-card .search-user-avatar`;
+    const live = blockOf(rules, `${prefix} .live-tab`);
+    expect(live).toContain('left: 50% !important;');
+    expect(live).toContain('bottom: -6px !important;');
+    expect(live).toContain('width: auto !important;');
+    expect(live).toContain('height: 18px !important;');
+    expect(live).toContain('border-radius: var(--pluma-radius-pill) !important;');
+    expect(live).toContain('background: var(--pluma-home-brand-pink) !important;');
+    expect(live).toContain('color: var(--pluma-home-badge-surface) !important;');
+    expect(live).toContain('transform: translateX(-50%) !important;');
+    expect(blockOf(rules, `${prefix} .live-tab .live-gif`)).toContain('width: 12px !important;');
+    const ring = blockOf(rules, `${prefix} .a-cycle`);
+    expect(ring).toContain('width: 64px !important;');
+    expect(ring).toContain('height: 64px !important;');
   });
 });
 

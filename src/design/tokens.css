@@ -189,6 +189,8 @@
   /* 时长角标（深色同值，不重复） */
   --pluma-home-badge-bg: rgba(0, 0, 0, 0.62);
   --pluma-home-badge-text: #ffffff;
+  /* B站 原版品牌粉（搜索结果页「直播中」角标保留原站识别色；深色同值，不重复） */
+  --pluma-home-brand-pink: #ff6699;
   --pluma-home-hover-lift: -2px;
   --pluma-home-hover-shadow: 0 6px 18px rgba(0, 0, 0, 0.1);
   --pluma-home-duration: 150ms;

@@ -531,7 +531,9 @@ function buildMessageSystemRules(): string {
     `  border-radius: var(--pluma-radius-float);`,
     `  background: var(--pluma-home-card-bg);`,
     `  box-shadow: var(--pluma-home-card-edge), var(--pluma-elevation-glow);`,
-    `  transition: background-color var(--pluma-home-motion-duration) var(--pluma-ease);`,
+    `  transition: background-color var(--pluma-home-motion-duration) var(--pluma-ease),`,
+    `    transform var(--pluma-home-motion-duration) var(--pluma-ease),`,
+    `    box-shadow var(--pluma-home-motion-duration) var(--pluma-ease);`,
     `}`,
     `${notify}:hover {`,
     `  background: var(--pluma-home-accent-soft);`,
@@ -1148,6 +1150,19 @@ function buildMessageWhisperRules(): string {
   ].join('\n');
 }
 
+/** hoverFx：系统通知卡片悬浮抬升 + 阴影（与首页 / 搜索页 / 视频页同一套 `--pluma-home-hover-*`） */
+function buildMessageHoverRules(settings: HomeBeautifySettings): string {
+  if (!settings.hoverFx) return '';
+  const notify = `${SCOPE} ${MESSAGE_NOTIFY_ITEM_SELECTOR}`;
+  return [
+    `${notify}:hover,`,
+    `${notify}:focus-within {`,
+    `  transform: translateY(var(--pluma-home-hover-lift));`,
+    `  box-shadow: var(--pluma-home-card-edge), var(--pluma-home-hover-shadow);`,
+    `}`,
+  ].join('\n');
+}
+
 /** motion 关 / prefers-reduced-motion：过渡时长归零 */
 function buildMessageMotionRules(settings: HomeBeautifySettings): string {
   const selectors = [
@@ -1222,6 +1237,7 @@ export function buildMessageBeautifyCss(
     buildMessageSystemRules(),
     buildMessageConfigRules(),
     buildMessageWhisperRules(),
+    buildMessageHoverRules(safeSettings),
     buildMessageMotionRules(safeSettings),
     buildMessageFallbackRules(),
   ];

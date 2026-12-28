@@ -35,6 +35,8 @@ export const CLEAN_OPTION_KEYS = [
   'adDebug',
   /** 保留动态页推广卡（反向语义：默认删除，开启才保留；受 `adEnabled` 控制） */
   'adPreserveDynamicPromo',
+  /** 保留直播间横幅（反向语义：默认删除，开启才保留；受 `adEnabled` 控制） */
+  'adPreserveLiveBanner',
   /** 隐藏顶部大图推荐位（首页净化） */
   'homeHideSwipe',
 ] as const;
@@ -85,6 +87,11 @@ export const DEFAULT_CLEAN_OPTIONS: CleanOptions = {
    * 与 `adPreserveEventBanner` 同为反向语义子项：只有打开它，动态页广告才不被删除。
    */
   adPreserveDynamicPromo: false,
+  /**
+   * **保留**直播间横幅（默认 `false` = 随「删除广告」一起隐藏；用户 2026-12-27 要求，默认关闭）。
+   * 指直播播放页播放器下方的活动横幅轮播（`#sections-vm .left-container > .flip-view`）。
+   */
+  adPreserveLiveBanner: false,
   /**
    * 隐藏首页顶部大图推荐位 —— **默认 `false`**。
    *
@@ -152,7 +159,12 @@ export const CLEAN_OPTION_META: readonly CleanOptionMeta[] = [
   {
     key: 'adPreserveDynamicPromo',
     label: '保留动态页推广卡',
-    hint: '开启后保留动态首页右侧栏推广卡；关闭且「删除广告」开启时一并隐藏',
+    hint: '开启后保留动态首页右侧栏推广卡',
+  },
+  {
+    key: 'adPreserveLiveBanner',
+    label: '保留直播间横幅',
+    hint: '开启后保留直播间播放器下方的活动横幅',
   },
   {
     key: 'adDebug',

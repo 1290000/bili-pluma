@@ -110,6 +110,8 @@ import {
   writeCommentTreeEnabled,
   writeHomeBeautifyEnabled,
   writeHomeBeautifySettings,
+  writeLiveAutoQualityEnabled,
+  writeLiveShortcutsEnabled,
   writePanelFloatPos,
 } from '@platform/storage/ui-prefs-store';
 /**
@@ -777,6 +779,16 @@ export default defineContentScript({
     let commentTreeCache = true;
 
     /**
+     * ── 直播间两个开关的缓存（2026-12-26）──
+     *
+     * 自动最高画质默认 `false`（新增行为，显式 `true` 才开）；
+     * 快捷键默认 `true`（对齐视频页原生键位，显式 `false` 才关）。
+     * 两者互相独立，镜像属性由 `content-live` 负责。
+     */
+    let liveAutoQualityCache = false;
+    let liveShortcutsCache = true;
+
+    /**
      * ── 视频环境光的两个缓存（2026-12，BewlyCat 移植）──
      *
      * 与 IP 属地 / 树状楼中楼同形状：默认 `true` / `'poisson'`（用户 2026-12-26 调整），
@@ -1025,6 +1037,8 @@ export default defineContentScript({
       feedAccountCache = prefs.feedAccountEnabled;
       commentIpCache = prefs.commentIpEnabled;
       commentTreeCache = prefs.commentTreeEnabled;
+      liveAutoQualityCache = prefs.liveAutoQualityEnabled;
+      liveShortcutsCache = prefs.liveShortcutsEnabled;
       ambilightEnabledCache = prefs.ambilightEnabled;
       ambilightDiffusionCache = prefs.ambilightDiffusion;
       homeBeautifyEnabledCache = prefs.homeBeautifyEnabled;
@@ -1173,6 +1187,23 @@ export default defineContentScript({
             const writing = writeCommentTreeEnabled(next);
             void writing.then(() => {
               commentTreeCache = next;
+            });
+            return writing;
+          },
+          /** 直播间自动最高画质 / 快捷键（2026-12-26）：各写各的键，返回 Promise 供面板回滚 */
+          liveAutoQualityEnabled: liveAutoQualityCache,
+          toggleLiveAutoQuality: (next) => {
+            const writing = writeLiveAutoQualityEnabled(next);
+            void writing.then(() => {
+              liveAutoQualityCache = next;
+            });
+            return writing;
+          },
+          liveShortcutsEnabled: liveShortcutsCache,
+          toggleLiveShortcuts: (next) => {
+            const writing = writeLiveShortcutsEnabled(next);
+            void writing.then(() => {
+              liveShortcutsCache = next;
             });
             return writing;
           },

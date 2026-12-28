@@ -98,7 +98,7 @@ describe('直播播放页美化：顶栏胶囊', () => {
     expect(nav).toContain('background: var(--pluma-home-card-bg);');
     expect(nav).toContain('-webkit-backdrop-filter: var(--pluma-home-glass-filter);');
     expect(nav).toContain(
-      'box-shadow: var(--pluma-home-card-edge), var(--pluma-home-elevation-glow);',
+      'box-shadow: var(--pluma-home-card-edge), var(--pluma-elevation-glow) !important;',
     );
     expect(blockOf(rules, `${HDR} .flex-block,\n${HDR} .nav-items-ctnr`)).toContain(
       'height: 52px;',
@@ -215,20 +215,18 @@ describe('直播播放页美化：顶栏胶囊', () => {
 });
 
 describe('直播播放页美化：播放器卡 / 礼物栏 / 标题条', () => {
-  it('播放器整卡与标题条：ID + !important 压回 B站 皮肤白底与圆角', () => {
+  it('播放器整卡与标题条：透明外壳 + 独立透明标题条（让环境光透出，2026-12-27）', () => {
     const rules = buildRules();
     const player = blockOf(rules, `${L} .player-ctnr,\n${SCOPE} #player-ctnr`);
-    expect(player).toContain('border-radius: var(--pluma-home-card-radius) !important;');
-    expect(player).toContain('background: var(--pluma-home-card-bg);');
-    expect(player).toContain(
-      'box-shadow: var(--pluma-home-card-edge), var(--pluma-home-elevation-glow);',
-    );
+    expect(player).toContain('background: transparent;');
+    expect(player).toContain('box-shadow: none;');
+    expect(player).toContain('overflow: visible;');
 
     const info = blockOf(rules, `${SCOPE} #head-info-vm`);
-    expect(info).toContain('background: var(--pluma-home-card-bg) !important;');
-    expect(info).toContain(
-      'border-radius: var(--pluma-home-card-radius) var(--pluma-home-card-radius) 0 0 !important;',
-    );
+    expect(info).toContain('height: 44px;');
+    expect(info).toContain('margin-bottom: 8px;');
+    expect(info).toContain('background: transparent !important;');
+    expect(info).toContain('box-shadow: none !important;');
     expect(blockOf(rules, `${SCOPE} #head-info-vm .title-text`)).toContain('font-weight: 600;');
     expect(blockOf(rules, `${SCOPE} #head-info-vm .status-tag`)).toContain(
       'background: var(--pluma-home-accent-soft);',
@@ -251,18 +249,43 @@ describe('直播播放页美化：播放器卡 / 礼物栏 / 标题条', () => {
     expect(key).toContain('color: var(--pluma-home-badge-surface);');
   });
 
-  it('视频壳清掉白色渐隐层；礼物栏玻璃底 + 圆角压回；礼物文字令牌化', () => {
+  it('视频壳清掉白色渐隐层；礼物栏与视频无缝（无间距 / 顶部无圆角）+ 圆角压回；礼物文字令牌化', () => {
     const rules = buildRules();
     expect(
       blockOf(rules, `${L} .fullscreen-container-paddingbox,\n${L} .has-first-frame-bg`),
     ).toContain('background-image: none !important;');
-    const gift = blockOf(rules, `${SCOPE} #gift-control-vm`);
-    expect(gift).toContain('background: var(--pluma-home-card-bg) !important;');
-    expect(gift).toContain(
-      'border-radius: 0 0 var(--pluma-home-card-radius) var(--pluma-home-card-radius) !important;',
+    expect(
+      blockOf(rules, `${L} .fullscreen-container-paddingbox,\n${L} .has-first-frame-bg`),
+    ).toContain('border-radius: var(--pluma-home-card-radius) !important;');
+    // 首帧占位图（::before data:image/jpeg）会从半透明礼物栏下透出 → 隐藏，否则礼物栏变深灰
+    expect(blockOf(rules, `${L} .has-first-frame-bg::before`)).toContain(
+      'display: none !important;',
     );
+    const gift = blockOf(rules, `${SCOPE} #gift-control-vm`);
+    expect(gift).toContain(
+      'background: color-mix(in srgb, var(--pluma-home-card-bg) 62%, transparent) !important;',
+    );
+    expect(gift).toContain('margin-top: 0 !important;');
+    expect(gift).toContain('border-radius: 0 !important;');
     expect(blockOf(rules, `${SCOPE} #gift-control-vm .gift-label`)).toContain(
       'color: var(--pluma-home-card-title);',
+    );
+    // 展开键：24×40 半透明玻璃小胶囊 + 强调色箭头（svg path 写死 fill=#000 → currentColor 覆盖）
+    const sw = blockOf(rules, `${SCOPE} #gift-control-vm .gift-panel-switch`);
+    expect(sw).toContain('height: 40px;');
+    expect(sw).toContain('border-radius: var(--pluma-radius-pill);');
+    expect(sw).toContain(
+      'background: color-mix(in srgb, var(--pluma-home-card-bg) 72%, transparent);',
+    );
+    expect(sw).toContain('color: var(--pluma-home-accent-soft-text);');
+    expect(blockOf(rules, `${SCOPE} #gift-control-vm .gift-panel-switch svg path`)).toContain(
+      'fill: currentColor;',
+    );
+    expect(blockOf(rules, `${SCOPE} #gift-control-vm .gift-panel-switch:hover`)).toContain(
+      'background: var(--pluma-home-accent-soft);',
+    );
+    expect(blockOf(rules, `${SCOPE} #gift-control-vm .more-gift-section`)).toContain(
+      'align-items: center;',
     );
   });
 });
@@ -274,11 +297,84 @@ describe('直播播放页美化：右侧栏（弹幕）', () => {
     expect(aside).toContain('border-radius: var(--pluma-home-card-radius);');
     expect(aside).toContain('background: var(--pluma-home-card-bg);');
     expect(aside).toContain(
-      'box-shadow: var(--pluma-home-card-edge), var(--pluma-home-elevation-glow);',
+      'box-shadow: var(--pluma-home-card-edge), var(--pluma-elevation-glow);',
     );
     expect(rules).toContain(
       `${SCOPE} #rank-list-vm,\n${SCOPE} #rank-list-ctnr-box,\n${SCOPE} #aside-area-vm .chat-history-panel,\n${SCOPE} #chat-history-list,\n${SCOPE} #chat-control-panel-vm,\n${SCOPE} #chat-control-panel-vm .control-panel-ctnr {\n  background: transparent !important;\n}`,
     );
+  });
+
+  it('展开态榜单盖在弹幕历史之上：section 提到 z-index 11 + box 实色页表面 / 底部圆角 / 柔光阴影', () => {
+    const rules = buildRules();
+    // 房间观众 tab 展开判据：`.list-cntr` 内联 `opacity: 1; z-index: 1;`（收起是 `z-index: -1`）
+    // 大航海 tab 展开判据：`.guard-rank-cntr.open`（收起无 `.open`）
+    const expanded = '.list-cntr[style*="z-index: 1"], .guard-rank-cntr.open';
+    const section = blockOf(rules, `${SCOPE} #rank-list-vm:has(${expanded})`);
+    expect(section).toContain('z-index: 11;');
+    const box = blockOf(rules, `${SCOPE} #rank-list-ctnr-box:has(${expanded})`);
+    expect(box).toContain('background: var(--pluma-home-page-surface) !important;');
+    expect(box).toContain(
+      'border-radius: 0 0 var(--pluma-home-card-radius) var(--pluma-home-card-radius);',
+    );
+    expect(box).toContain(
+      'box-shadow: var(--pluma-home-glass-topbar-shadow), var(--pluma-home-card-edge);',
+    );
+    // 收起态（透明）规则仍在，展开态只靠 :has 覆盖
+    expect(blockOf(rules, `${SCOPE} #rank-list-ctnr-box`)).toContain(
+      'background: transparent !important;',
+    );
+  });
+
+  it('展开态榜单弹窗 MIUIX 重绘：分段胶囊 tab + 数字 chip 名次 + 白环头像 + 大航海上船胶囊', () => {
+    const rules = buildRules();
+    const popup = `${SCOPE} #rank-list-vm:has(.tab-list) #rank-list-ctnr-box`;
+    const gift = `${popup} .gift-rank-cntr`;
+    const guard = `${popup} .guard-rank-cntr`;
+
+    // 房间观众：二级 tab 改分段胶囊（隐藏 B站 粉色高亮底，选中软强调底）
+    expect(blockOf(rules, `${gift} .sub-tab-item-bg`)).toContain('display: none !important;');
+    expect(blockOf(rules, `${gift} .sub-tab-item.active`)).toContain(
+      'background: var(--pluma-home-accent-soft) !important;',
+    );
+    expect(blockOf(rules, `${gift} .sub-tab-item.active .sub-tab-item-text`)).toContain(
+      'color: var(--pluma-home-accent-soft-text) !important;',
+    );
+    // 名次：去 B站 皇冠位图 → 数字 chip（前三名强调色）
+    expect(blockOf(rules, `${gift} .gift-rank-list-item .rank`)).toContain(
+      'background-image: none !important;',
+    );
+    expect(blockOf(rules, `${gift} .gift-rank-list-item:nth-child(1) .rank::before`)).toContain(
+      "content: '1';",
+    );
+    expect(blockOf(rules, `${gift} .gift-rank-list-item:nth-child(3) .rank::before`)).toContain(
+      "content: '3';",
+    );
+    // 头像：30px 圆 + 白环，隐藏大航海装饰框
+    expect(blockOf(rules, `${gift} .gift-rank-list-item .face`)).toContain('width: 30px;');
+    expect(blockOf(rules, `${gift} .gift-rank-list-item .guard-frame`)).toContain(
+      'display: none !important;',
+    );
+    // 昵称标题色 / 分数等宽数字
+    expect(blockOf(rules, `${gift} .gift-rank-list-item .name`)).toContain(
+      'color: var(--pluma-home-card-title) !important;',
+    );
+    expect(blockOf(rules, `${gift} .gift-rank-list-item .score`)).toContain(
+      'font-variant-numeric: tabular-nums;',
+    );
+
+    // 大航海：周榜 / 月榜 / 陪伴榜 → 分段胶囊；上周 TOP1 浅底条；上船按钮强调胶囊
+    expect(blockOf(rules, `${guard} .guard-type-btn.selected`)).toContain(
+      'background: var(--pluma-home-accent-soft) !important;',
+    );
+    expect(blockOf(rules, `${guard} .guard-extop`)).toContain('background-image: none !important;');
+    expect(blockOf(rules, `${guard} .guard-extop .guard-border`)).toContain(
+      'display: none !important;',
+    );
+    expect(blockOf(rules, `${guard} .go-board-btn`)).toContain(
+      'background-color: var(--pluma-home-accent-fill-text) !important;',
+    );
+    // 列表宿主占满整行（条目内部样式在 shadow root，由 live-rank-shadow.ts 注入）
+    expect(blockOf(rules, `${guard} webcomponent-userinfo`)).toContain('width: 100%;');
   });
 
   it('房间观众条：旧版 31px 单胶囊 + 新版 `.new` 左对齐分段胶囊 + 三列榜单（名次 chip / 昵称 meta / 大航海令牌化）', () => {
@@ -292,52 +388,68 @@ describe('直播播放页美化：右侧栏（弹幕）', () => {
     );
 
     // tabs：左对齐（B站 默认居中）+ 36 行高 + 26 pill
-    const tabList = blockOf(rules, `${SCOPE} #rank-list-vm.new .tab-list`);
+    const tabList = blockOf(rules, `${SCOPE} #rank-list-vm:has(.tab-list) .tab-list`);
     expect(tabList).toContain('justify-content: flex-start;');
     expect(tabList).toContain('height: 36px;');
     expect(tabList).toContain('gap: 6px;');
-    expect(blockOf(rules, `${SCOPE} #rank-list-vm.new .tab-item`)).toContain('height: 26px;');
-    expect(blockOf(rules, `${SCOPE} #rank-list-vm.new .tab-item`)).toContain(
+    expect(blockOf(rules, `${SCOPE} #rank-list-vm:has(.tab-list) .tab-item`)).toContain(
+      'height: 26px;',
+    );
+    expect(blockOf(rules, `${SCOPE} #rank-list-vm:has(.tab-list) .tab-item`)).toContain(
       'color: var(--pluma-home-card-meta) !important;',
     );
-    expect(blockOf(rules, `${SCOPE} #rank-list-vm.new .tab-item.active`)).toContain(
+    expect(blockOf(rules, `${SCOPE} #rank-list-vm:has(.tab-list) .tab-item.active`)).toContain(
       'background: var(--pluma-home-accent-soft);',
     );
     // 内容区 60 高（B站 min-height: 85px → 必须压 min-height，与 36 tabs 合计 96，去掉下方 21px 空白）
-    const tabContent = blockOf(rules, `${SCOPE} #rank-list-vm.new .tab-content`);
+    const tabContent = blockOf(rules, `${SCOPE} #rank-list-vm:has(.tab-list) .tab-content`);
     expect(tabContent).toContain('height: 60px;');
     expect(tabContent).toContain('min-height: 0;');
     // 榜单：三列等宽 / 头像 26 圆 / 名次位图换软强调数字 chip / 昵称截断
-    expect(blockOf(rules, `${SCOPE} #rank-list-vm.new .top3`)).toContain('width: 100%;');
-    expect(blockOf(rules, `${SCOPE} #rank-list-vm.new .top3-item`)).toContain('flex: 1 1 0;');
-    expect(blockOf(rules, `${SCOPE} #rank-list-vm.new .top3-item`)).toContain('overflow: hidden;');
-    expect(blockOf(rules, `${SCOPE} #rank-list-vm.new .top3-face`)).toContain('width: 26px;');
-    expect(blockOf(rules, `${SCOPE} #rank-list-vm.new .top3-face`)).toContain(
+    expect(blockOf(rules, `${SCOPE} #rank-list-vm:has(.tab-list) .top3`)).toContain('width: 100%;');
+    expect(blockOf(rules, `${SCOPE} #rank-list-vm:has(.tab-list) .top3-item`)).toContain(
+      'flex: 1 1 0;',
+    );
+    expect(blockOf(rules, `${SCOPE} #rank-list-vm:has(.tab-list) .top3-item`)).toContain(
+      'overflow: hidden;',
+    );
+    expect(blockOf(rules, `${SCOPE} #rank-list-vm:has(.tab-list) .top3-face`)).toContain(
+      'width: 26px;',
+    );
+    expect(blockOf(rules, `${SCOPE} #rank-list-vm:has(.tab-list) .top3-face`)).toContain(
       'border-radius: 50%;',
     );
-    const chip = blockOf(rules, `${SCOPE} #rank-list-vm.new .top3-rank-icon`);
+    const chip = blockOf(rules, `${SCOPE} #rank-list-vm:has(.tab-list) .top3-rank-icon`);
     expect(chip).toContain('background-image: none !important;');
     expect(chip).toContain('background-color: var(--pluma-home-accent-soft);');
     expect(
-      blockOf(rules, `${SCOPE} #rank-list-vm.new .top3-item:nth-child(1) .top3-rank-icon::before`),
+      blockOf(
+        rules,
+        `${SCOPE} #rank-list-vm:has(.tab-list) .top3-item:nth-child(1) .top3-rank-icon::before`,
+      ),
     ).toContain("content: '1';");
-    expect(blockOf(rules, `${SCOPE} #rank-list-vm.new .top3-name`)).toContain(
+    expect(blockOf(rules, `${SCOPE} #rank-list-vm:has(.tab-list) .top3-name`)).toContain(
       'color: var(--pluma-home-card-meta) !important;',
     );
-    expect(blockOf(rules, `${SCOPE} #rank-list-vm.new .top3-name`)).toContain('max-width: 62px;');
+    expect(blockOf(rules, `${SCOPE} #rank-list-vm:has(.tab-list) .top3-name`)).toContain(
+      'max-width: 62px;',
+    );
     // 大航海 tab：白字昵称压回 meta + 名次位图换软强调数字 chip（::before 写 1/2/3）+ 三列等宽
-    expect(blockOf(rules, `${SCOPE} #rank-list-vm.new .guard-rank-cntr .uname a`)).toContain(
-      'color: var(--pluma-home-card-meta) !important;',
+    expect(
+      blockOf(rules, `${SCOPE} #rank-list-vm:has(.tab-list) .guard-rank-cntr .uname a`),
+    ).toContain('color: var(--pluma-home-card-meta) !important;');
+    const guardRank = blockOf(
+      rules,
+      `${SCOPE} #rank-list-vm:has(.tab-list) .guard-rank-cntr .rank`,
     );
-    const guardRank = blockOf(rules, `${SCOPE} #rank-list-vm.new .guard-rank-cntr .rank`);
     expect(guardRank).toContain('background-image: none !important;');
     expect(guardRank).toContain('background-color: var(--pluma-home-accent-soft);');
-    expect(blockOf(rules, `${SCOPE} #rank-list-vm.new .guard-rank-cntr .rank-1::before`)).toContain(
-      "content: '1';",
-    );
-    expect(blockOf(rules, `${SCOPE} #rank-list-vm.new .guard-rank-cntr .item`)).toContain(
-      'flex: 1 1 0;',
-    );
+    expect(
+      blockOf(rules, `${SCOPE} #rank-list-vm:has(.tab-list) .guard-rank-cntr .rank-1::before`),
+    ).toContain("content: '1';");
+    expect(
+      blockOf(rules, `${SCOPE} #rank-list-vm:has(.tab-list) .guard-rank-cntr .item`),
+    ).toContain('flex: 1 1 0;');
   });
 
   it('弹幕：文字 / 昵称令牌化；粉丝团气泡改软强调底 + 10 圆角（去位图描边）', () => {
@@ -366,7 +478,7 @@ describe('直播播放页美化：右侧栏（弹幕）', () => {
       'background: var(--pluma-home-page-surface);',
     );
     expect(blockOf(rules, `${SCOPE} #chat-control-panel-vm .chat-input-ctnr`)).toContain(
-      'border-radius: 12px;',
+      'border-radius: var(--pluma-radius-pill);',
     );
     expect(blockOf(rules, `${SCOPE} #chat-control-panel-vm .chat-input`)).toContain(
       'color: var(--pluma-home-card-title);',
@@ -398,29 +510,48 @@ describe('直播播放页美化：TA的动态 / 主播信息卡 / 悬浮钮 / �
     );
   });
 
-  it('主播信息卡：玻璃卡 + tabs 分段胶囊（隐藏粉色下划线）+ 空态提示', () => {
+  it('主播信息卡：玻璃卡 + 整行等分分段胶囊 + 内容拉回文档流 + 空态提示', () => {
     const rules = buildRules();
     const detail = `${L} .room-detail-box`;
     expect(blockOf(rules, `${detail} .room-info-cntr`)).toContain(
-      'box-shadow: var(--pluma-home-card-edge), var(--pluma-home-elevation-glow);',
+      'box-shadow: var(--pluma-home-card-edge), var(--pluma-elevation-glow);',
     );
-    expect(blockOf(rules, `${detail} .tabs-ctnr`)).toContain('display: flex;');
-    expect(blockOf(rules, `${detail} .tabs-ctnr .tab-candidate`)).toContain('height: 30px;');
+    expect(blockOf(rules, `${detail} .room-info-cntr`)).toContain('overflow: hidden !important;');
+    const tabs = blockOf(rules, `${detail} .tabs-ctnr`);
+    expect(tabs).toContain('display: flex;');
+    expect(tabs).toContain('border-radius: var(--pluma-radius-pill);');
+    const tab = blockOf(rules, `${detail} .tabs-ctnr .tab-candidate`);
+    expect(tab).toContain('flex: 1 1 0;');
+    expect(tab).toContain('width: auto !important;');
+    expect(tab).toContain('height: 28px;');
+    expect(tab).toContain('border-radius: var(--pluma-radius-pill);');
     expect(blockOf(rules, `${detail} .tabs-ctnr .tab-candidate.active`)).toContain(
-      'background: var(--pluma-home-accent-soft);',
+      'background: var(--pluma-home-page-surface);',
     );
     expect(blockOf(rules, `${detail} .tabs-ctnr .tab-candidate span::after`)).toContain(
       'display: none;',
+    );
+    const content = blockOf(rules, `${detail} .content-wrapper`);
+    expect(content).toContain('width: 100% !important;');
+    expect(content).toContain('overflow: visible !important;');
+    expect(blockOf(rules, `${detail} .announce-cntr .a-content-text`)).toContain(
+      'height: auto !important;',
+    );
+    expect(blockOf(rules, `${detail} .button-edit .left`)).toContain(
+      'position: static !important;',
     );
     expect(blockOf(rules, `${detail} .room-announce-empty .txt`)).toContain(
       'color: var(--pluma-home-card-meta);',
     );
   });
 
-  it('右侧悬浮钮：44×48 柔光玻璃 + inline 文字色压回；页脚透明 + 内容 1301 居中', () => {
+  it('右侧悬浮钮：44×48 柔光玻璃 + inline 文字色压回；外层容器去边框 / 光晕；页脚透明 + 内容 1301 居中', () => {
     const rules = buildRules();
     const side = `${L} .side-bar-cntr`;
-    expect(blockOf(rules, side)).toContain('background: transparent;');
+    const cntr = blockOf(rules, side);
+    expect(cntr).toContain('background: transparent;');
+    expect(cntr).toContain('border: 0 !important;');
+    expect(cntr).toContain('box-shadow: none !important;');
     const btn = blockOf(rules, `${side} .side-bar-btn`);
     expect(btn).toContain('width: 44px;');
     expect(btn).toContain('height: 48px;');

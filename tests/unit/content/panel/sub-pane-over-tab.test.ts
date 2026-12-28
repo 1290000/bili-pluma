@@ -104,6 +104,7 @@ function model(): PanelModel {
         adPreserveEventBanner: false,
         adDebug: false,
         adPreserveDynamicPromo: false,
+        adPreserveLiveBanner: false,
         homeHideSwipe: false,
       },
       hideCategories: [],

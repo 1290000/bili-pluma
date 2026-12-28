@@ -139,6 +139,32 @@ describe('★★ ensureAmbilightHost：closed shadow + 双样式注入', () => {
     expect(isAmbilightHostMounted()).toBe(false);
     expect(() => removeAmbilightHost()).not.toThrow();
   });
+
+  it('★★ 直播页选项 appendToBody + zIndex：追加到 body 末尾、z-index 生效且高度同步不回退', () => {
+    const app = document.createElement('main');
+    app.id = 'live-room-app';
+    document.body.appendChild(app);
+
+    ensureAmbilightHost(TOKENS_CSS, AMBILIGHT_CSS, { appendToBody: true, zIndex: 2 });
+
+    const host = document.body.lastElementChild;
+    expect(host?.id).toBe(AMBILIGHT_HOST_ID);
+    const style = (host?.getAttribute('style') ?? '').replace(/\s/g, '');
+    expect(style).toContain('z-index:2');
+    // 🔁 反向验证：syncAmbilightHostHeight 若写死 z-index:0 → 高度同步后宿主掉回白底之下，本条必红
+    syncAmbilightHostHeight();
+    const after = (host?.getAttribute('style') ?? '').replace(/\s/g, '');
+    expect(after).toContain('z-index:2');
+
+    // 摘除后状态复位：下一次默认挂载回到 z-index:0
+    removeAmbilightHost();
+    ensureAmbilightHost(TOKENS_CSS, AMBILIGHT_CSS);
+    const resetStyle = (document.body.firstElementChild?.getAttribute('style') ?? '').replace(
+      /\s/g,
+      '',
+    );
+    expect(resetStyle).toContain('z-index:0');
+  });
 });
 
 /**

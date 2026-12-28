@@ -27,11 +27,9 @@
  */
 
 import {
-  computeZoomFromMirror,
   readBootMirror,
   sameHomeBeautifyState,
   writeBootMirror,
-  writeZoomMirror,
 } from '@/src/content/home-beautify/boot-mirror';
 import { applyAdClean, ensureAdStyle, installAdObserver } from '@/src/content/site-clean/ads';
 import { applyBodyClasses } from '@/src/content/site-clean/body-classes';
@@ -69,65 +67,21 @@ import kitButtonCss from '@/src/ui-kit/button.css?raw';
 
 const kitCss = [kitIconCss, kitBaseLiteCss, kitButtonCss].join('\n');
 
-/** 缩放基准存储键（与 `boot-mirror.ts` 的 `ZOOM_MIRROR_KEY` 对应：镜像只是它的本地快照） */
-const BEAUTIFY_BASELINE_DPR_KEY = 'pluma:beautify-baseline-dpr';
-
 /**
  * 一次 `chrome.storage.local.get(keys)` 取回本页启动所需的全部原始值（ADR 0072）。
  *
  * 旧实现拆成 `readHomeBeautifyState()`（2 次 get）+ `readRawCleanOptions()`（1 次）
- * + `readBeautifyZoom()`（1 次）并发发起，仍是 3–4 次独立 IPC；现在合并成 1 次。
- * `ok=false` 表示存储读取失败 —— 调用方据此避免把「读不到基准」误当成「没有基准」写回存储。
+ * 并发发起，仍是多次独立 IPC；现在合并成 1 次。
  */
-async function readBootStorage(
-  keys: readonly string[],
-): Promise<{ ok: boolean; bag: Record<string, unknown> }> {
+async function readBootStorage(keys: readonly string[]): Promise<Record<string, unknown>> {
   try {
     const raw = await chrome.storage.local.get([...keys]);
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-      return { ok: true, bag: raw as Record<string, unknown> };
+      return raw as Record<string, unknown>;
     }
-    return { ok: true, bag: {} };
+    return {};
   } catch {
-    return { ok: false, bag: {} };
-  }
-}
-
-/**
- * 算「当前页相对缩放比」（ADR 0058，与 `computeZoomFromMirror` 同一口径）：
- * 用户可能给 www 站设过独立缩放（如 110%），顶栏用 1/zoom 反向补偿。
- * 基准取同屏幕宽度下见过的最小 dpr；缺失 / 换屏 / 读取失败 → 以当前 dpr 为基准（返回 1）。
- * 基准需要更新时异步写回（不阻塞启动对齐），并同步刷新镜像。
- */
-function resolveBeautifyZoom(stored: unknown, storageOk: boolean): number {
-  try {
-    const dpr = window.devicePixelRatio || 1;
-    const screenW = window.screen?.width ?? 0;
-    const record =
-      stored && typeof stored === 'object'
-        ? (stored as { dpr?: unknown; screenW?: unknown })
-        : undefined;
-    let base =
-      storageOk &&
-      typeof record?.dpr === 'number' &&
-      Number.isFinite(record.dpr) &&
-      record.dpr > 0 &&
-      record.screenW === screenW
-        ? record.dpr
-        : 0;
-    if (base === 0 || dpr < base) {
-      base = dpr;
-      if (storageOk) {
-        void chrome.storage.local
-          .set({ [BEAUTIFY_BASELINE_DPR_KEY]: { dpr: base, screenW } })
-          .catch(() => undefined);
-      }
-    }
-    if (storageOk) writeZoomMirror(window, { base, screenW });
-    const ratio = dpr / base;
-    return Number.isFinite(ratio) && ratio > 0.5 && ratio < 2 ? ratio : 1;
-  } catch {
-    return 1;
+    return {};
   }
 }
 
@@ -283,14 +237,10 @@ export default defineContentScript({
       kind === 'message';
 
     /**
-     * 美化状态存储键（与缩放基准一起**一次批量读**，ADR 0072）。
+     * 美化状态存储键（**一次批量读**，ADR 0072）。
      * 纯美化页不读净化偏好；首页 / 视频页 / 动态页额外把 `CLEAN_OPTIONS_CHANGED_KEY` 并进同一批。
      */
-    const beautifyKeys = [
-      HOME_BEAUTIFY_ENABLED_KEY,
-      HOME_BEAUTIFY_SETTINGS_KEY,
-      BEAUTIFY_BASELINE_DPR_KEY,
-    ] as const;
+    const beautifyKeys = [HOME_BEAUTIFY_ENABLED_KEY, HOME_BEAUTIFY_SETTINGS_KEY] as const;
     const stateFromBag = (bag: Record<string, unknown>): HomeBeautifyState => ({
       enabled: bag[HOME_BEAUTIFY_ENABLED_KEY] !== false,
       settings: normalizeHomeBeautifySettings(bag[HOME_BEAUTIFY_SETTINGS_KEY]),
@@ -328,7 +278,6 @@ export default defineContentScript({
      * 美化开启时**立刻**注入（不等 storage 异步往返）→ 首帧即美化样式，不再先闪一遍原版。
      */
     const boot = readBootMirror(window);
-    const bootZoom = computeZoomFromMirror(window);
 
     /**
      * ## 搜索结果页（search.bilibili.com，ADR 0058）/ 个人空间页（space.bilibili.com，ADR 0060）/
@@ -340,7 +289,7 @@ export default defineContentScript({
      * - 复用同一个 `createHomeBeautifyController` → 同一份存储键 / 同一套令牌与视频卡规格；
      * - 与首页一致：默认开（仅显式 `false` 关闭）、关闭零残留、storage.onChanged 立即生效；
      * - 启动镜像命中时在首个 await 之前同步注入（ADR 0071）；
-     * - 美化状态 + 缩放基准（+ 动态页的净化偏好）合并成**一次**存储读取（ADR 0072）。
+     * - 美化状态（+ 动态页的净化偏好）合并成**一次**存储读取（ADR 0072）。
      */
     if (isBeautifyOnly) {
       const controller = createHomeBeautifyController({
@@ -349,25 +298,22 @@ export default defineContentScript({
         tokensCss,
         muiTokensCss,
         kitCss,
-        zoom: bootZoom,
         warn: (message) => console.warn(message),
       });
       if (boot && boot.enabled) controller.apply(boot);
       ctx.onInvalidated(() => controller.dispose());
 
       const needsClean = kind === 'dynamic' || kind === 'dynamic-detail';
-      const { ok, bag } = await readBootStorage(
+      const bag = await readBootStorage(
         needsClean ? [...beautifyKeys, CLEAN_OPTIONS_CHANGED_KEY] : beautifyKeys,
       );
       const real = stateFromBag(bag);
-      const zoom = resolveBeautifyZoom(bag[BEAUTIFY_BASELINE_DPR_KEY], ok);
       writeBootMirror(window, real);
       let state: HomeBeautifyState = real;
       if (!(boot && boot.enabled && sameHomeBeautifyState(boot, real))) {
         // 镜像缺失 / 被别处改旧 / 首次访问：用真实状态对齐（enabled=false 时由 apply 撤回）
         controller.apply(real);
       }
-      if (Math.abs(zoom - bootZoom) > 0.001) controller.setZoom(zoom);
 
       // 动态页不跑整套广告扫描，但净化面板的「保留动态页推广卡」开关需要样式 + body 类名
       if (needsClean) {
@@ -410,7 +356,6 @@ export default defineContentScript({
             tokensCss,
             muiTokensCss,
             kitCss,
-            zoom: bootZoom,
             warn: (message) => console.warn(message),
           })
         : null;
@@ -424,21 +369,19 @@ export default defineContentScript({
     }
 
     /**
-     * 一次批量读回：美化状态 + 缩放基准 + 净化偏好（ADR 0072，旧实现是 3–4 次独立 IPC）。
+     * 一次批量读回：美化状态 + 净化偏好（ADR 0072，旧实现是 3–4 次独立 IPC）。
      * 净化偏好用 `normalizeCleanPreferences` 完整归一化（首页净化需要 `{ options, hideCategories }`）。
      */
-    const { ok, bag } = await readBootStorage([...beautifyKeys, CLEAN_OPTIONS_CHANGED_KEY]);
+    const bag = await readBootStorage([...beautifyKeys, CLEAN_OPTIONS_CHANGED_KEY]);
     let prefs: CleanPreferences = normalizeCleanPreferences(bag[CLEAN_OPTIONS_CHANGED_KEY]);
 
     if (beautifyController) {
       const real = stateFromBag(bag);
-      const zoom = resolveBeautifyZoom(bag[BEAUTIFY_BASELINE_DPR_KEY], ok);
       writeBootMirror(window, real);
       if (!beautifyState || !sameHomeBeautifyState(beautifyState, real)) {
         beautifyState = real;
         beautifyController.apply(real);
       }
-      if (Math.abs(zoom - bootZoom) > 0.001) beautifyController.setZoom(zoom);
     }
 
     // 样式与 body 类名先就位（早于卡片渲染）

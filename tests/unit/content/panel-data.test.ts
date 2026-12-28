@@ -627,6 +627,7 @@ describe('patchCleanOption：只改一个键（读—改—写的"改"）', () =
       adPreserveEventBanner: true,
       adDebug: true,
       adPreserveDynamicPromo: true,
+      adPreserveLiveBanner: true,
       homeHideSwipe: true,
     };
     const next = patchCleanOption(current, 'adEnabled', true);

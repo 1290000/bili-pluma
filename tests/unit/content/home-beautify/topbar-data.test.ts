@@ -188,6 +188,18 @@ describe('readTopbarData：从原 header DOM 读取', () => {
     expect(data.dynamicUnread).toBe(true);
   });
 
+  it('消息 / 动态未读点：.red-point（纯红点、无文本，B站 红点模式 / 动态 firstTime）也算未读', () => {
+    document.body.innerHTML = [
+      '<div class="right-entry">',
+      '<div class="right-entry__item"><a href="//message.bilibili.com">消息</a><div class="red-point"></div></div>',
+      '<div class="right-entry__item"><a href="//t.bilibili.com/">动态</a><div class="red-point"></div></div>',
+      '</div>',
+    ].join('');
+    const data = readTopbarData(document);
+    expect(data.msgUnread).toBe(true);
+    expect(data.dynamicUnread).toBe(true);
+  });
+
   it('精确文本匹配：不会把「番剧 / 三国志 / 跨晚 / 下载客户端」当导航，也不会把消息子项当入口', () => {
     setupFixtureDom();
     const data = readTopbarData(document, { isVisible: isVisibleByAttr });

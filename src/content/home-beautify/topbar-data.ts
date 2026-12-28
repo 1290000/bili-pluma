@@ -276,11 +276,14 @@ function indexAnchorsByText(doc: Document, selector: string): Map<string, Elemen
   return map;
 }
 
-/** 入口所在 item 内是否存在非空 `.red-num, .num` */
+/** 入口所在 item 内是否存在未读角标 */
 function hasUnreadBadge(anchor: Element | null): boolean {
   if (!anchor) return false;
   const scope = anchor.closest('.right-entry__item') ?? anchor.parentElement ?? anchor;
-  for (const badge of Array.from(scope.querySelectorAll('.red-num, .num'))) {
+  // B站 未读有两种渲染：`.red-num` / `.num`（未读数字，文本非空）与 `.red-point`（纯红点，无文本）。
+  // 动态入口 `firstTime` 与消息入口「红点」提醒模式（type=1）只渲染 `.red-point`，必须按存在性判定。
+  for (const badge of Array.from(scope.querySelectorAll('.red-num, .num, .red-point'))) {
+    if (badge.classList.contains('red-point')) return true;
     if (textOf(badge) !== '') return true;
   }
   return false;

@@ -12,6 +12,7 @@
  */
 
 import { parsePlayPage } from '@shared/utils/video-page';
+import { isLiveRoomPath } from '../live/live-constants';
 import {
   AMBILIGHT_DIFFUSION_DEFAULT,
   AMBILIGHT_DIFFUSIONS,
@@ -30,6 +31,35 @@ import { mountLoadingGlow, removeLoadingGlow } from './loading-glow';
 import { buildEngineOptions } from './options';
 import { AmbilightEngine } from './upstream/ambilightEngine';
 import type { AmbilightDisplayMode } from './upstream/types';
+
+/**
+ * 直播间播放页判据：直播域 + 房间路径（`/<数字>`、`/blanc/<数字>`、`/h5/<数字>`）。
+ * 路径正则只在 `live-constants.ts` 一处，这里不写字面量。
+ */
+export function isLiveRoomUrl(href: string): boolean {
+  try {
+    const url = new URL(href);
+    return url.hostname === 'live.bilibili.com' && isLiveRoomPath(url.pathname);
+  } catch {
+    return false;
+  }
+}
+
+/** 直播页小窗态：`#live-player-ctnr` 带 `minimal`（B站 内部按该 class 判小窗） */
+function isLiveMiniActive(): boolean {
+  const ctnr = document.getElementById('live-player-ctnr');
+  return Boolean(ctnr && (ctnr.classList.contains('minimal') || ctnr.classList.contains('mini')));
+}
+
+/**
+ * 播放页 / 直播间判据。
+ *
+ * 兼容播放页（`parsePlayPage`）与直播房间页（`isLiveRoomUrl`）。
+ * 两者都受支持；路径判据字面量不在本文件出现（page-gate 守卫）。
+ */
+export function isAmbilightSupportedUrl(href: string): boolean {
+  return parsePlayPage(href) !== null || isLiveRoomUrl(href);
+}
 
 /** storage.onChanged 的入参形状（只关心 newValue，便于单测直接构造） */
 export interface AmbilightStorageChanges {
@@ -72,7 +102,8 @@ export function isMiniPlayerActive(
     return true;
   if (video?.isConnected && video.closest(MINI_PLAYER_SELECTOR)) return true;
   const bilibiliPlayer = document.getElementById('bilibili-player');
-  return bilibiliPlayer?.classList.contains('mini-player') === true;
+  if (bilibiliPlayer?.classList.contains('mini-player') === true) return true;
+  return isLiveMiniActive();
 }
 
 const MINI_PLAYER_SELECTOR =
@@ -84,6 +115,10 @@ export function findTargetVideo(): HTMLVideoElement | null {
     '.bpx-player-container video',
     '.bpx-player-video-wrap video',
     '#bilibili-player video',
+    // 直播页（`#live-player` / `.live-player-mounter` / `.player-section` 内的 video）
+    '#live-player video',
+    '.live-player-mounter video',
+    '.player-section video',
     'video',
   ];
   for (const selector of selectors) {
@@ -103,6 +138,9 @@ export function findVideoElement(): HTMLVideoElement | null {
     '.bpx-player-container video',
     '.bpx-player-video-wrap video',
     '#bilibili-player video',
+    '#live-player video',
+    '.live-player-mounter video',
+    '.player-section video',
     'video',
   ];
   for (const selector of selectors) {
@@ -148,13 +186,35 @@ export class AmbilightController {
   private fadeTimer: ReturnType<typeof setTimeout> | null = null;
   /** 加载期占位层当前是否已挂载（避免重复淡出/重复挂载） */
   private loadingGlowMounted = false;
+  /** 加载期兜底探测定时器：出帧后自动重试 sync 接管（防止事件已错过导致黑色占位层常驻） */
+  private loadingProbeTimer: ReturnType<typeof setTimeout> | null = null;
+  private loadingProbeCount = 0;
   private playerObserver: MutationObserver | null = null;
   private observedModeTargets: Element[] = [];
+  /** 最近一次 sync 解析出的显示模式（直播小窗切换要据此立即响应，不等 250ms 合并） */
+  private currentMode: AmbilightDisplayMode | null = null;
   private destroyed = false;
   private readonly tokensCss: string;
+  private readonly urlProvider: () => string;
 
-  constructor(tokensCss: string) {
+  constructor(tokensCss: string, urlProvider?: () => string) {
     this.tokensCss = tokensCss;
+    this.urlProvider = urlProvider ?? (() => location.href);
+  }
+
+  private currentUrl(): string {
+    return this.urlProvider();
+  }
+
+  private isLivePage(): boolean {
+    return isLiveRoomUrl(this.currentUrl());
+  }
+
+  /** 建/取光晕宿主：直播页追加到 body 末尾 + z-index 2，视频页保持首子节点 + 0 */
+  private ensureHost(): ShadowRoot | null {
+    return this.isLivePage()
+      ? ensureAmbilightHost(this.tokensCss, AMBILIGHT_CSS, { appendToBody: true, zIndex: 2 })
+      : ensureAmbilightHost(this.tokensCss, AMBILIGHT_CSS);
   }
 
   /** 读存储初值 + 注册发现监听 + 首次同步 */
@@ -220,19 +280,31 @@ export class AmbilightController {
   /** 同步一次：判页 → 判模式 → 探视频 → 建/更新引擎；全部失败路径静默 */
   sync(): void {
     if (this.destroyed) return;
-    if (!this.enabled || !parsePlayPage(location.href)) {
+    if (!this.enabled || !isAmbilightSupportedUrl(this.currentUrl())) {
       this.teardown();
       return;
     }
 
     const mode = this.resolveDisplayMode();
     if (!mode) {
+      this.currentMode = null;
       this.teardown();
       return;
     }
+    this.currentMode = mode;
 
     const target = findTargetVideo();
     if (!target || !canSampleVideoFrame(target)) {
+      // 引擎已存在：视频只是短暂不可采样（直播切清晰度 / 缓冲 / 切后台回来），
+      // 保留上一帧真实光晕，**不能**再挂黑色占位层——占位 canvas 后插入 shadow 会盖在引擎画布上，
+      // 视觉上光晕突然变黑 / 像「环境光消失」（2026-12-27 用户反馈「有些时候会失效消失」）。
+      // 同时取消可能进行中的淡出并唤醒引擎，避免淡出结束后被 hardTeardown 摘掉。
+      if (this.engine && this.shadow) {
+        this.cancelFade();
+        if (mode !== 'mini') this.engine.setSleeping(false);
+        this.observePlayerContainer();
+        return;
+      }
       // 视频还没解码出帧（加载期）：显示黑色占位光晕，避免「加载期空白 → 出帧突然出现」的跳变。
       // 几何优先取 video；video 元素还没创建时退化用播放器黑框（.bpx-player-container 等），
       // 这样「黑框一出现就有环境光」，不必等 video 元素或首帧（用户 2026-12-20 明确要求）。
@@ -245,17 +317,24 @@ export class AmbilightController {
       if (rectEl) {
         this.mountLoadingOverlay(rectEl, mode);
       }
-      // 已有的引擎/淡出流程不动：换集瞬间旧帧可能短暂不可采样，保留现状比 teardown 更平滑。
+      // 加载期也要观察模式相关节点：直播页网页全屏/窗口全屏只改 body class，没有
+      // fullscreenchange 事件；观察器让占位层在全屏切换时及时 teardown。
+      this.observePlayerContainer();
+      // 兜底：init 时视频已 playing 但还没出帧（loadedmetadata / play 已错过）时，
+      // 仅靠事件不会再有 sync → 黑色占位层会一直挂着、不随画面变化（2026-12-27 用户反馈
+      // 「有些时候进入直播间环境光不跟随画面内容变化」）。每 500ms 重试一次，最多 40 次。
+      this.ensureLoadingProbe();
       return;
     }
 
     // 视频已可采样：移除加载期占位层（淡出），让真实引擎接管。
+    this.stopLoadingProbe();
     this.unmountLoadingOverlay();
 
     if (!this.shadow || !this.engine) {
       // 已在淡出中但又被重新打开：取消待执行的销毁，复用现有引擎即可，不重建。
       this.cancelFade();
-      const shadow = ensureAmbilightHost(this.tokensCss, AMBILIGHT_CSS);
+      const shadow = this.ensureHost();
       if (!shadow) return; // body 尚未就绪，下一次事件再试
       this.shadow = shadow;
       this.engine = new AmbilightEngine(
@@ -292,8 +371,10 @@ export class AmbilightController {
       clearTimeout(this.syncTimer);
       this.syncTimer = null;
     }
+    this.currentMode = null;
     if (!this.engine || this.destroyed) {
       this.hardTeardown();
+      this.resumeModeObservation();
       return;
     }
     if (this.fadeTimer) return; // 已在淡出中
@@ -301,7 +382,19 @@ export class AmbilightController {
     this.fadeTimer = setTimeout(() => {
       this.fadeTimer = null;
       this.hardTeardown();
+      this.resumeModeObservation();
     }, AMBILIGHT_FADE_OUT_MS);
+  }
+
+  /**
+   * 卸载后仍保持模式观察：直播页退出网页全屏 / 窗口全屏只改 `body` class
+   * （不触发 `fullscreenchange`），不重新挂观察器的话环境光在全屏退出后永远不会恢复。
+   * 只在开关开启且当前页受支持时挂；关闭开关 / 离开播放页 / destroy 时不挂。
+   */
+  private resumeModeObservation(): void {
+    if (this.destroyed || !this.enabled) return;
+    if (!isAmbilightSupportedUrl(this.currentUrl())) return;
+    this.observePlayerContainer();
   }
 
   /** 取消待执行的淡出销毁（重新开启时调用） */
@@ -317,7 +410,7 @@ export class AmbilightController {
    * 宿主还没建好（body 未就绪）时返回，下一次事件重试。
    */
   private mountLoadingOverlay(anchor: HTMLElement, mode: AmbilightDisplayMode | null): void {
-    const shadow = this.shadow ?? ensureAmbilightHost(this.tokensCss, AMBILIGHT_CSS);
+    const shadow = this.shadow ?? this.ensureHost();
     if (!shadow) return;
     this.shadow = shadow;
     const r = anchor.getBoundingClientRect();
@@ -326,6 +419,25 @@ export class AmbilightController {
     if (mountLoadingGlow(shadow, rect, mode ?? 'normal')) {
       this.loadingGlowMounted = true;
     }
+  }
+
+  /** 加载期兜底探测：每 500ms 重试一次 sync（最多 40 次 ≈ 20s），出帧建引擎后自动停止 */
+  private ensureLoadingProbe(): void {
+    if (this.loadingProbeTimer || this.destroyed) return;
+    if (this.loadingProbeCount >= 40) return;
+    this.loadingProbeTimer = setTimeout(() => {
+      this.loadingProbeTimer = null;
+      this.loadingProbeCount += 1;
+      this.sync();
+    }, 500);
+  }
+
+  private stopLoadingProbe(): void {
+    if (this.loadingProbeTimer) {
+      clearTimeout(this.loadingProbeTimer);
+      this.loadingProbeTimer = null;
+    }
+    this.loadingProbeCount = 0;
   }
 
   /** 视频出帧后：淡出加载期占位层（若已挂载），交棒给真实引擎 */
@@ -338,6 +450,7 @@ export class AmbilightController {
   /** 硬销毁：真正释放引擎、rAF、监听器和宿主，不留任何光晕层 */
   private hardTeardown(): void {
     this.cancelFade();
+    this.stopLoadingProbe();
     this.engineLifetime?.abort();
     this.engineLifetime = null;
     this.playerObserver?.disconnect();
@@ -361,15 +474,22 @@ export class AmbilightController {
     this.detachDiscoveryListeners();
   }
 
-  /** 播放器容器发现（上游同顺序） */
+  /** 播放器容器发现（上游同顺序；直播页命中 `#live-player` / `.player-section`） */
   private findPlayerContainer(
     video: HTMLVideoElement | null = this.currentVideo,
   ): HTMLElement | null {
     return (
-      (video?.isConnected ? video.closest<HTMLElement>('.bpx-player-container') : null) ||
+      (video?.isConnected
+        ? video.closest<HTMLElement>(
+            '.bpx-player-container, #live-player, .live-player-mounter, .player-section',
+          )
+        : null) ||
       document.querySelector<HTMLElement>('.bpx-player-container') ||
       document.getElementById('playerWrap') ||
-      document.getElementById('bilibili-player-wrap')
+      document.getElementById('bilibili-player-wrap') ||
+      document.querySelector<HTMLElement>('#live-player') ||
+      document.querySelector<HTMLElement>('.live-player-mounter') ||
+      document.querySelector<HTMLElement>('.player-section')
     );
   }
 
@@ -379,7 +499,14 @@ export class AmbilightController {
     if (doc.fullscreenElement || doc.webkitFullscreenElement) return true;
     if (document.documentElement.classList.contains('fullscreen-fix')) return true;
 
-    if (parsePlayPage(location.href)?.kind === 'pgc') {
+    // 直播页全屏（B站 live-room 实现）：网页全屏 body 加 `player-full-win`，
+    // 窗口/浏览器全屏 body 加 `fullscreen-fix`（不依赖原生 fullscreenElement）。
+    if (this.isLivePage()) {
+      if (document.body?.classList.contains('player-full-win')) return true;
+      if (document.body?.classList.contains('fullscreen-fix')) return true;
+    }
+
+    if (parsePlayPage(this.currentUrl())?.kind === 'pgc') {
       if (document.getElementById('player_module')?.classList.contains('player-fullscreen-fix'))
         return true;
       const wrap = document.getElementById('bilibili-player-wrap');
@@ -409,13 +536,14 @@ export class AmbilightController {
   private resolveDisplayMode(): AmbilightDisplayMode | null {
     const container = this.findPlayerContainer();
     const video = this.currentVideo ?? findTargetVideo();
+    const live = this.isLivePage();
+    const playInfo = live ? null : parsePlayPage(this.currentUrl());
     return resolveAmbilightDisplayMode({
       fullscreen: this.isFullscreenOrWebFullscreen(container),
       mini: isMiniPlayerActive(container, video),
-      screen: container?.getAttribute('data-screen') ?? null,
-      pgcWide:
-        parsePlayPage(location.href)?.kind === 'pgc' &&
-        document.querySelector('.home-container.wide') !== null,
+      // 直播页没有 data-screen 宽屏态（网页全屏/窗口全屏走 body class，判为 fullscreen）
+      screen: live ? null : (container?.getAttribute('data-screen') ?? null),
+      pgcWide: playInfo?.kind === 'pgc' && document.querySelector('.home-container.wide') !== null,
     });
   }
 
@@ -426,7 +554,16 @@ export class AmbilightController {
     if (container) targets.add(container);
     const bilibiliPlayer = document.getElementById('bilibili-player');
     if (bilibiliPlayer) targets.add(bilibiliPlayer);
-    if (parsePlayPage(location.href)?.kind === 'pgc') {
+    const live = this.isLivePage();
+    if (live) {
+      // 直播页网页全屏 / 窗口全屏只改 body class（player-full-win / fullscreen-fix），
+      // 小窗态改 #live-player-ctnr 的 class（minimal）。
+      const liveCtnr = document.getElementById('live-player-ctnr');
+      if (liveCtnr) targets.add(liveCtnr);
+      if (document.body) targets.add(document.body);
+      if (document.documentElement) targets.add(document.documentElement);
+    }
+    if (!live && parsePlayPage(this.currentUrl())?.kind === 'pgc') {
       const home = document.querySelector('.home-container');
       if (home) targets.add(home);
       const module = document.getElementById('player_module');
@@ -445,7 +582,7 @@ export class AmbilightController {
     this.playerObserver?.disconnect();
     this.observedModeTargets = targets;
     if (!targets.length) return;
-    this.playerObserver = new MutationObserver(this.scheduleSync);
+    this.playerObserver = new MutationObserver(this.onModeMutation);
     for (const target of targets) {
       this.playerObserver.observe(target, {
         attributes: true,
@@ -453,6 +590,23 @@ export class AmbilightController {
       });
     }
   }
+
+  /**
+   * 模式节点变化：直播页小窗（`#live-player-ctnr.minimal`）切换必须**立即** sync，不走 250ms 合并。
+   *
+   * 2026-12-27 用户反馈「向下滑时环境光突然向下延伸一大段闪一下」：直播页向下滚动时 B站 把播放器
+   * 切成 fixed 右下角小窗；若等 250ms debounce，引擎的 scroll rAF 会先看到 video 祖先变成 fixed，
+   * 误判为吸顶并视口锁定，用原大视频的 glow 尺寸套小窗 rect 把画布甩到右下角向下铺开一大片再淡出。
+   * 在 MutationObserver 回调（microtask，早于下一帧 rAF）里立刻切到 mini 模式并休眠即可避免。
+   */
+  private readonly onModeMutation = (): void => {
+    if (this.destroyed) return;
+    if (this.isLivePage() && isLiveMiniActive() !== (this.currentMode === 'mini')) {
+      this.sync();
+      return;
+    }
+    this.scheduleSync();
+  };
 
   /** 250ms 合并换集 / 模式变化事件 */
   private readonly scheduleSync = (): void => {
@@ -470,7 +624,7 @@ export class AmbilightController {
     for (const name of ['pushstate', 'replacestate', 'popstate', 'hashchange']) {
       window.addEventListener(name, this.scheduleSync, { signal });
     }
-    for (const name of ['loadedmetadata', 'play']) {
+    for (const name of ['loadedmetadata', 'loadeddata', 'canplay', 'playing', 'play']) {
       document.addEventListener(name, this.scheduleSync, { capture: true, signal });
     }
     for (const name of ['fullscreenchange', 'webkitfullscreenchange']) {
@@ -493,8 +647,9 @@ export class AmbilightController {
     if (!root) return;
     const observer = new MutationObserver(() => {
       const hasTarget =
-        document.querySelector('.bpx-player-container, #playerWrap, #bilibili-player-wrap') ||
-        document.querySelector('video');
+        document.querySelector(
+          '.bpx-player-container, #playerWrap, #bilibili-player-wrap, #live-player, .live-player-mounter, .player-section',
+        ) || document.querySelector('video');
       if (hasTarget) {
         observer.disconnect();
         // 黑框首次出现立即同步（不走 250ms debounce），让占位光晕与黑框尽量同时出现
@@ -536,9 +691,21 @@ export class AmbilightController {
       },
       { passive: true, signal },
     );
-    window.addEventListener('scroll', () => this.engine?.handleScroll(), {
-      passive: true,
-      signal,
-    });
+    window.addEventListener(
+      'scroll',
+      () => {
+        // 兜底：直播小窗（fixed 右下角）出现时若模式观察器还没来得及切 mini，
+        // 不能让引擎先把 fixed 祖先当吸顶视口锁定（画布会甩到小窗位置向下铺开一大片再淡出）。
+        if (this.isLivePage() && isLiveMiniActive() && this.currentMode !== 'mini') {
+          this.sync();
+          return;
+        }
+        this.engine?.handleScroll();
+      },
+      {
+        passive: true,
+        signal,
+      },
+    );
   }
 }

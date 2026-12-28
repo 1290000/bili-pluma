@@ -10,9 +10,9 @@
  * ## 默认值口径（用户 2026-12-26 统一调整）
  *
  * - **默认开**（只有显式存过 `false` 才算关，`!== false`）：面板入口、屏蔽 PCDN 线路、
- *   评论 IP 属地、树状楼中楼、视频环境光、首页美化；
+ *   评论 IP 属地、树状楼中楼、视频环境光、首页美化、直播间快捷键；
  * - **默认关**（只有显式存过 `true` 才算开，`=== true`）：使用取流账号播放、首页推荐流、
- *   页内角标；净化选项（删除广告等）与分类默认值在 `clean-options.ts` 单一真相源；
+ *   页内角标、直播间自动最高画质；净化选项（删除广告等）与分类默认值在 `clean-options.ts` 单一真相源；
  * - 脏值 / 键不存在按各自默认值处理，不把非布尔 truthy 误当开关。
  */
 
@@ -232,6 +232,87 @@ export async function readCommentTreeEnabled(): Promise<boolean> {
 
 export async function writeCommentTreeEnabled(enabled: boolean): Promise<void> {
   await chrome.storage.local.set({ [COMMENT_TREE_KEY]: enabled });
+}
+
+/**
+ * 直播间自动最高画质开关（2026-12-26）。
+ *
+ * 进入直播间播放页后自动切到当前直播间可选画质里最高的一档（`qn` 数值最大，
+ * 排除 `-1` 自动）。**默认关**：这是新增行为，用户不打开就不改播放器画质。
+ * 语义 `=== true`。
+ */
+const LIVE_AUTO_QUALITY_KEY = 'pluma:live-auto-quality-enabled';
+
+/** 供 content / panel 监听 `storage.onChanged` 时比对键名 */
+export const LIVE_AUTO_QUALITY_ENABLED_KEY = LIVE_AUTO_QUALITY_KEY;
+
+/** 直播间是否自动切换最高画质。默认 `false` */
+export async function readLiveAutoQualityEnabled(): Promise<boolean> {
+  const bag = await chrome.storage.local
+    .get(LIVE_AUTO_QUALITY_KEY)
+    .catch(() => ({}) as Record<string, unknown>);
+  return bag[LIVE_AUTO_QUALITY_KEY] === true;
+}
+
+export async function writeLiveAutoQualityEnabled(enabled: boolean): Promise<void> {
+  await chrome.storage.local.set({ [LIVE_AUTO_QUALITY_KEY]: enabled });
+}
+
+/**
+ * 直播间快捷键开关（2026-12-26）：F 切换全屏、D 开关弹幕、↑↓ 调节音量。
+ *
+ * **默认开**（`!== false`）：对齐视频详情页的原生快捷键，用户不主动关就生效。
+ */
+const LIVE_SHORTCUTS_KEY = 'pluma:live-shortcuts-enabled';
+
+/** 供 content / panel 监听 `storage.onChanged` 时比对键名 */
+export const LIVE_SHORTCUTS_ENABLED_KEY = LIVE_SHORTCUTS_KEY;
+
+/** 直播间快捷键是否启用。默认 `true` */
+export async function readLiveShortcutsEnabled(): Promise<boolean> {
+  const bag = await chrome.storage.local
+    .get(LIVE_SHORTCUTS_KEY)
+    .catch(() => ({}) as Record<string, unknown>);
+  return bag[LIVE_SHORTCUTS_KEY] !== false;
+}
+
+export async function writeLiveShortcutsEnabled(enabled: boolean): Promise<void> {
+  await chrome.storage.local.set({ [LIVE_SHORTCUTS_KEY]: enabled });
+}
+
+/** 直播间两个开关一次读取（content-live 启动时用，少一次 IPC） */
+export async function readLivePrefs(): Promise<{
+  autoQuality: boolean;
+  shortcuts: boolean;
+}> {
+  const bag = await chrome.storage.local
+    .get([LIVE_AUTO_QUALITY_KEY, LIVE_SHORTCUTS_KEY])
+    .catch(() => ({}) as Record<string, unknown>);
+  return {
+    autoQuality: bag[LIVE_AUTO_QUALITY_KEY] === true,
+    shortcuts: bag[LIVE_SHORTCUTS_KEY] !== false,
+  };
+}
+
+/**
+ * 直播间启动批量读（2026-12-27）：两个直播开关 + 净化偏好原始值**一次 `storage.get`**。
+ *
+ * `content-live` 既要镜像直播开关，又要按「删除广告 / 保留直播间横幅」切换 body 类名，
+ * 合成一次读取避免启动时多一次 IPC；净化原始值由调用方过 `normalizeCleanPreferences()`。
+ */
+export async function readLiveBootPrefs(): Promise<{
+  autoQuality: boolean;
+  shortcuts: boolean;
+  rawCleanOptions: unknown;
+}> {
+  const bag = await chrome.storage.local
+    .get([LIVE_AUTO_QUALITY_KEY, LIVE_SHORTCUTS_KEY, CLEAN_OPTIONS_KEY])
+    .catch(() => ({}) as Record<string, unknown>);
+  return {
+    autoQuality: bag[LIVE_AUTO_QUALITY_KEY] === true,
+    shortcuts: bag[LIVE_SHORTCUTS_KEY] !== false,
+    rawCleanOptions: bag[CLEAN_OPTIONS_KEY],
+  };
 }
 
 /**
@@ -515,6 +596,10 @@ export interface PanelBootPrefs {
   commentIpEnabled: boolean;
   /** 树状楼中楼开关（`!== false`，默认开） */
   commentTreeEnabled: boolean;
+  /** 直播间自动最高画质开关（`=== true`，默认关） */
+  liveAutoQualityEnabled: boolean;
+  /** 直播间快捷键开关（`!== false`，默认开） */
+  liveShortcutsEnabled: boolean;
   /** 环境光总开关（`!== false`，默认开） */
   ambilightEnabled: boolean;
   /** 环境光算法（白名单收敛，默认 `'poisson'`） */
@@ -528,7 +613,7 @@ export interface PanelBootPrefs {
 }
 
 /**
- * 面板入口启动期的 9 项偏好**一次 `storage.get` 取齐**（ADR 0072）。
+ * 面板入口启动期的全部偏好**一次 `storage.get` 取齐**（ADR 0072）。
  *
  * 旧实现是 9 个独立 `read*()` 并行发起（ADR 0068）—— 虽然并行，但仍是 9 次
  * `chrome.storage.local.get` IPC 往返（每个标签页每次加载都跑）。这里合并成一次
@@ -542,6 +627,8 @@ export async function readPanelBootPrefs(): Promise<PanelBootPrefs> {
       FEED_ACCOUNT_KEY,
       COMMENT_IP_KEY,
       COMMENT_TREE_KEY,
+      LIVE_AUTO_QUALITY_KEY,
+      LIVE_SHORTCUTS_KEY,
       AMBILIGHT_ENABLED_KEY_RAW,
       AMBILIGHT_DIFFUSION_KEY_RAW,
       HOME_BEAUTIFY_ENABLED_KEY_RAW,
@@ -554,6 +641,8 @@ export async function readPanelBootPrefs(): Promise<PanelBootPrefs> {
     feedAccountEnabled: bag[FEED_ACCOUNT_KEY] === true,
     commentIpEnabled: bag[COMMENT_IP_KEY] !== false,
     commentTreeEnabled: bag[COMMENT_TREE_KEY] !== false,
+    liveAutoQualityEnabled: bag[LIVE_AUTO_QUALITY_KEY] === true,
+    liveShortcutsEnabled: bag[LIVE_SHORTCUTS_KEY] !== false,
     ambilightEnabled: bag[AMBILIGHT_ENABLED_KEY_RAW] !== false,
     ambilightDiffusion: normalizeAmbilightDiffusionValue(bag[AMBILIGHT_DIFFUSION_KEY_RAW]),
     homeBeautifyEnabled: bag[HOME_BEAUTIFY_ENABLED_KEY_RAW] !== false,

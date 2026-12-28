@@ -24,6 +24,8 @@ import {
   AmbilightController,
   canSampleVideoFrame,
   findTargetVideo,
+  isAmbilightSupportedUrl,
+  isLiveRoomUrl,
   isMiniPlayerActive,
   resolveAmbilightDisplayMode,
 } from '../../../../src/content/ambilight/controller';
@@ -61,7 +63,9 @@ const mocks = vi.hoisted(() => ({
     bvid: 'BV1xx411c7mD',
     p: 1,
   })),
-  ensureHost: vi.fn((_tokensCss: string, _css: string): ShadowRoot => ({}) as ShadowRoot),
+  ensureHost: vi.fn(
+    (_tokensCss: string, _css: string, _options?: unknown): ShadowRoot => ({}) as ShadowRoot,
+  ),
   removeHost: vi.fn(),
   mountLoadingGlow: vi.fn((_shadow?: unknown, _rect?: unknown, _mode?: unknown) => true),
   removeLoadingGlow: vi.fn(),
@@ -82,7 +86,10 @@ vi.mock('@platform/storage/ui-prefs-store', () => ({
 }));
 
 vi.mock('../../../../src/content/ambilight/host', () => ({
-  ensureAmbilightHost: (tokensCss: string, css: string) => mocks.ensureHost(tokensCss, css),
+  ensureAmbilightHost: (tokensCss: string, css: string, options?: unknown) =>
+    options === undefined
+      ? mocks.ensureHost(tokensCss, css)
+      : mocks.ensureHost(tokensCss, css, options),
   removeAmbilightHost: () => mocks.removeHost(),
   isAmbilightHostMounted: () => false,
 }));
@@ -596,5 +603,319 @@ describe('★★★ 消失路径一律淡出：is-sleeping-immediate 不得 tran
     // immediate 规则块里不允许出现 opacity/visibility 声明：隐藏语义仍由 is-sleeping 负责
     expect(immediateRuleBlock()).not.toMatch(/opacity\s*:/);
     expect(immediateRuleBlock()).not.toMatch(/visibility\s*:/);
+  });
+});
+
+/**
+ * 直播播放页（live.bilibili.com/<房间号>）环境光适配（2026-12-27）。
+ *
+ * 判据：
+ * - 页面：直播域 + 房间路径（`/<数字>`、`/blanc/<数字>`、`/h5/<数字>`）；直播首页不生效；
+ * - 视频 / 容器：`#live-player video`、`.live-player-mounter`、`.player-section`；
+ * - 宿主：直播页追加到 body 末尾 + z-index 2（否则被 `.live-room-app` 不透明白底盖住）；
+ * - 全屏：网页全屏 `body.player-full-win`、窗口全屏 `body.fullscreen-fix` → teardown；
+ * - 小窗：`#live-player-ctnr.minimal` → mini。
+ */
+describe('★★★ 直播播放页环境光适配', () => {
+  const LIVE_URL = 'https://live.bilibili.com/544843';
+
+  afterEach(() => {
+    document.body.className = '';
+    document.documentElement.className = '';
+  });
+
+  function mountLiveEnabled(): Promise<AmbilightController> {
+    mocks.parsePlayPage.mockReturnValue(null);
+    mocks.readEnabled.mockResolvedValue(true);
+    const controller = new AmbilightController(':root{--pluma-token:red;}', () => LIVE_URL);
+    return controller.init().then(() => controller);
+  }
+
+  function makeLivePlayer(options: { withVideo?: boolean; readyState?: number } = {}) {
+    const container = document.createElement('div');
+    container.id = 'live-player';
+    container.className = 'live-player-mounter';
+    container.getBoundingClientRect = () =>
+      ({
+        left: 40,
+        top: 100,
+        width: 800,
+        height: 450,
+        right: 840,
+        bottom: 550,
+        x: 40,
+        y: 100,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    document.body.appendChild(container);
+    if (options.withVideo === false) return { container, video: null };
+    const video = makeVideo({ readyState: options.readyState ?? 4, connected: false });
+    container.appendChild(video);
+    return { container, video };
+  }
+
+  it('★★ isLiveRoomUrl：直播房间路径 true，首页 / 分区 / 其它域 false', () => {
+    expect(isLiveRoomUrl('https://live.bilibili.com/544843')).toBe(true);
+    expect(isLiveRoomUrl('https://live.bilibili.com/544843?foo=1')).toBe(true);
+    expect(isLiveRoomUrl('https://live.bilibili.com/blanc/544843')).toBe(true);
+    expect(isLiveRoomUrl('https://live.bilibili.com/h5/544843')).toBe(true);
+    expect(isLiveRoomUrl('https://live.bilibili.com/')).toBe(false);
+    expect(isLiveRoomUrl('https://live.bilibili.com/p/eden/area-tags?areaId=1')).toBe(false);
+    expect(isLiveRoomUrl('https://www.bilibili.com/544843')).toBe(false);
+    expect(isLiveRoomUrl('not a url')).toBe(false);
+  });
+
+  it('★★ isAmbilightSupportedUrl：播放页与直播房间页都支持', () => {
+    mocks.parsePlayPage.mockImplementation((url: string) =>
+      url.includes('/video/') ? { kind: 'video', bvid: 'BV1xx411c7mD', p: 1 } : null,
+    );
+    expect(isAmbilightSupportedUrl('https://www.bilibili.com/video/BV1xx411c7mD')).toBe(true);
+    expect(isAmbilightSupportedUrl(LIVE_URL)).toBe(true);
+    expect(isAmbilightSupportedUrl('https://www.bilibili.com/')).toBe(false);
+    expect(isAmbilightSupportedUrl('https://live.bilibili.com/')).toBe(false);
+  });
+
+  it('★★★ 直播房间页有可采样视频 → 建引擎；宿主追加 body 末尾 + z-index 2', async () => {
+    makeLivePlayer();
+    const controller = await mountLiveEnabled();
+
+    expect(mocks.ensureHost).toHaveBeenCalledWith(':root{--pluma-token:red;}', AMBILIGHT_CSS, {
+      appendToBody: true,
+      zIndex: 2,
+    });
+    expect(mocks.engineCtor).toHaveBeenCalledTimes(1);
+    expect(firstEngine().bindVideo).toHaveBeenCalledTimes(1);
+    expect(firstEngine().setDisplayMode).toHaveBeenCalledWith('normal');
+    controller.destroy();
+  });
+
+  it('★★★ 直播房间页黑框已出现但无 video → 用 #live-player 几何挂加载期占位', async () => {
+    makeLivePlayer({ withVideo: false });
+    const controller = await mountLiveEnabled();
+
+    expect(mocks.mountLoadingGlow).toHaveBeenCalled();
+    const rectArg = mocks.mountLoadingGlow.mock.calls[0]?.[1] as { width: number } | undefined;
+    expect(rectArg?.width).toBe(800);
+    expect(mocks.engineCtor).not.toHaveBeenCalled();
+    controller.destroy();
+  });
+
+  it('★★★ 直播网页全屏（body.player-full-win）→ 不挂载', async () => {
+    makeLivePlayer();
+    document.body.classList.add('player-full-win');
+    const controller = await mountLiveEnabled();
+
+    expect(mocks.engineCtor).not.toHaveBeenCalled();
+    expect(mocks.mountLoadingGlow).not.toHaveBeenCalled();
+    controller.destroy();
+  });
+
+  it('★★★ 直播窗口全屏（body.fullscreen-fix）→ 不挂载；退出全屏后 sync 恢复', async () => {
+    makeLivePlayer();
+    document.body.classList.add('fullscreen-fix');
+    const controller = await mountLiveEnabled();
+    expect(mocks.engineCtor).not.toHaveBeenCalled();
+
+    document.body.classList.remove('fullscreen-fix');
+    controller.sync();
+    expect(mocks.engineCtor).toHaveBeenCalledTimes(1);
+    controller.destroy();
+  });
+
+  it('★★ 直播小窗（#live-player-ctnr.minimal）→ 模式 mini', async () => {
+    const ctnr = document.createElement('div');
+    ctnr.id = 'live-player-ctnr';
+    ctnr.className = 'live-player-ctnr minimal';
+    document.body.appendChild(ctnr);
+    makeLivePlayer();
+    const controller = await mountLiveEnabled();
+
+    expect(firstEngine().setDisplayMode).toHaveBeenCalledWith('mini');
+    controller.destroy();
+  });
+
+  it('★★ 直播页非房间路径（首页）→ 不挂载', async () => {
+    mocks.parsePlayPage.mockReturnValue(null);
+    mocks.readEnabled.mockResolvedValue(true);
+    makeLivePlayer();
+    const controller = new AmbilightController(
+      ':root{--pluma-token:red;}',
+      () => 'https://live.bilibili.com/',
+    );
+    await controller.init();
+
+    expect(mocks.ensureHost).not.toHaveBeenCalled();
+    expect(mocks.engineCtor).not.toHaveBeenCalled();
+    controller.destroy();
+  });
+
+  it('★★★ 直播网页全屏退出后能恢复：淡出卸载后仍重新挂模式观察器', async () => {
+    vi.useFakeTimers();
+    try {
+      makeLivePlayer();
+      const controller = await mountLiveEnabled();
+      expect(mocks.engineCtor).toHaveBeenCalledTimes(1);
+
+      const observeSpy = vi.spyOn(MutationObserver.prototype, 'observe');
+      observeSpy.mockClear();
+
+      // 进入网页全屏：只改 body class，没有 fullscreenchange
+      document.body.classList.add('player-full-win');
+      controller.sync();
+      expect(firstEngine().setSleeping).toHaveBeenCalledWith(true);
+
+      vi.advanceTimersByTime(AMBILIGHT_FADE_OUT_MS);
+      expect(firstEngine().destroy).toHaveBeenCalledTimes(1);
+      /**
+       * 🔁 反向验证：删掉 `resumeModeObservation()`（或不在 teardown 后重新挂观察器）→
+       * 直播页退出网页全屏只改 body class，没有任何事件触发 sync → 环境光永不恢复，本条必红。
+       */
+      expect(observeSpy, '全屏卸载后必须重新挂观察器').toHaveBeenCalled();
+
+      // 退出网页全屏 → 再 sync 重新建引擎
+      document.body.classList.remove('player-full-win');
+      controller.sync();
+      expect(mocks.engineCtor).toHaveBeenCalledTimes(2);
+      controller.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('★★★ 引擎已存在时视频短暂不可采样（直播切清晰度 / 缓冲）→ 不挂黑色占位层、保持唤醒', async () => {
+    const { video } = makeLivePlayer();
+    const controller = await mountLiveEnabled();
+    expect(mocks.engineCtor).toHaveBeenCalledTimes(1);
+    expect(mocks.mountLoadingGlow).not.toHaveBeenCalled();
+    const engine = firstEngine();
+    engine.setSleeping.mockClear();
+
+    // 直播切清晰度 / 缓冲：readyState 掉到 1（findTargetVideo 仍能发现，但 canSampleVideoFrame 为 false）
+    Object.defineProperty(video, 'readyState', { configurable: true, value: 1 });
+    controller.sync();
+
+    /**
+     * 🔁 反向验证：删掉「引擎已存在时不挂占位层」的分支 → 占位 canvas 会盖在引擎画布上，
+     * 光晕突然变黑 / 像消失（用户 2026-12-27 反馈「有些时候会失效消失」），本条必红。
+     */
+    expect(mocks.mountLoadingGlow).not.toHaveBeenCalled();
+    expect(engine.setSleeping).toHaveBeenCalledWith(false);
+    expect(engine.destroy).not.toHaveBeenCalled();
+    controller.destroy();
+  });
+
+  it('★★★ 加载期占位后出帧（loadeddata 事件）→ 淡出占位并建引擎接管', async () => {
+    vi.useFakeTimers();
+    try {
+      const { video } = makeLivePlayer({ readyState: 0 });
+      const controller = await mountLiveEnabled();
+      expect(mocks.mountLoadingGlow).toHaveBeenCalled();
+      expect(mocks.engineCtor).not.toHaveBeenCalled();
+
+      // 直播流出帧：readyState 4 + loadeddata（B站 播放器在 play/loadedmetadata 之后才出帧的常见路径）
+      Object.defineProperty(video, 'readyState', { configurable: true, value: 4 });
+      document.dispatchEvent(new Event('loadeddata'));
+      vi.advanceTimersByTime(250);
+
+      expect(mocks.engineCtor).toHaveBeenCalledTimes(1);
+      expect(mocks.removeLoadingGlow).toHaveBeenCalled();
+      controller.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('★★★ 加载期无事件（init 时已错过 play/loadedmetadata）→ 500ms 兜底探测自动重试并接管', async () => {
+    vi.useFakeTimers();
+    try {
+      const { video } = makeLivePlayer({ readyState: 0 });
+      const controller = await mountLiveEnabled();
+      expect(mocks.mountLoadingGlow).toHaveBeenCalled();
+      expect(mocks.engineCtor).not.toHaveBeenCalled();
+
+      // 没有任何事件派发，只把视频改成可采样；兜底定时器应自行重试 sync
+      Object.defineProperty(video, 'readyState', { configurable: true, value: 4 });
+      vi.advanceTimersByTime(500);
+
+      /**
+       * 🔁 反向验证：删掉 `ensureLoadingProbe()` → 黑色占位层永远不接管、不随画面变化，
+       * 用户 2026-12-27 反馈「有些时候进入直播间环境光不跟随画面内容变化」，本条必红。
+       */
+      expect(mocks.engineCtor).toHaveBeenCalledTimes(1);
+      expect(mocks.removeLoadingGlow).toHaveBeenCalled();
+      controller.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('★★★ 直播小窗（#live-player-ctnr.minimal）出现 → 立即切 mini，不等 250ms 合并', async () => {
+    vi.useFakeTimers();
+    try {
+      const ctnr = document.createElement('div');
+      ctnr.id = 'live-player-ctnr';
+      ctnr.className = 'live-player-ctnr';
+      document.body.appendChild(ctnr);
+      makeLivePlayer();
+      const controller = await mountLiveEnabled();
+      const engine = firstEngine();
+      expect(engine.setDisplayMode).toHaveBeenLastCalledWith('normal');
+      engine.setDisplayMode.mockClear();
+
+      ctnr.classList.add('minimal');
+      await vi.advanceTimersByTimeAsync(0);
+
+      /**
+       * 🔁 反向验证：onModeMutation 走 250ms scheduleSync（没有直播小窗快速通道）→
+       * 引擎 scroll rAF 会先按 fixed 祖先做视口锁定、把光晕甩到右下角向下铺开一大片
+       * （用户 2026-12-27 反馈「向下滑时环境光突然向下延伸一大段闪一下」），本条必红。
+       */
+      expect(engine.setDisplayMode).toHaveBeenCalledWith('mini');
+      controller.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('★★ 直播小窗退出（移除 minimal）→ 立即恢复 normal', async () => {
+    vi.useFakeTimers();
+    try {
+      const ctnr = document.createElement('div');
+      ctnr.id = 'live-player-ctnr';
+      ctnr.className = 'live-player-ctnr minimal';
+      document.body.appendChild(ctnr);
+      makeLivePlayer();
+      const controller = await mountLiveEnabled();
+      const engine = firstEngine();
+      expect(engine.setDisplayMode).toHaveBeenLastCalledWith('mini');
+      engine.setDisplayMode.mockClear();
+
+      ctnr.classList.remove('minimal');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(engine.setDisplayMode).toHaveBeenCalledWith('normal');
+      controller.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('★★★ 小窗已出现时滚动兜底：scroll 立即切 mini，不让引擎先 handleScroll（视口锁定）', async () => {
+    const ctnr = document.createElement('div');
+    ctnr.id = 'live-player-ctnr';
+    ctnr.className = 'live-player-ctnr';
+    document.body.appendChild(ctnr);
+    makeLivePlayer();
+    const controller = await mountLiveEnabled();
+    const engine = firstEngine();
+    engine.setDisplayMode.mockClear();
+    engine.handleScroll.mockClear();
+
+    // class 刚加上、观察器 microtask 还没跑时就来了一次 scroll
+    ctnr.classList.add('minimal');
+    window.dispatchEvent(new Event('scroll'));
+
+    expect(engine.setDisplayMode).toHaveBeenCalledWith('mini');
+    expect(engine.handleScroll).not.toHaveBeenCalled();
+    controller.destroy();
   });
 });

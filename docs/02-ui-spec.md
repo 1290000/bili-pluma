@@ -611,18 +611,18 @@ return { pill: '已接管', tone: 'good' };
 | Tab | 内容 | 数据来源 |
 | --- | --- | --- |
 | 画质 | 状态胶囊 + **线路速览行**（线路名 / 开局耗时 / 线路数，右侧「详情 ›」进二级浮层）+ 解锁画质卡（标题/徽章/锚点，**常驻**；未接管时报本页事实）+ **屏蔽 PCDN 开关** + 总开关 | `describePopup()` + `describeUnlock()` + `proxy/status` + 加载快照桥 + `pluma:pcdn-filter-enabled` |
-| 净化 | 删除广告 / 保留活动横幅 / 调试模式 + 二级入口（首页净化） | `clean-options` |
+| 净化 | 删除广告 / 保留活动横幅 / 保留动态页推广卡 / 保留直播间横幅 / 调试模式 + 二级入口（首页净化） | `clean-options` |
 | 美化 | 首页美化总开关 + 卡片圆角（默认 18px）/ 背景透明度（默认 0%，hint「100 不透出壁纸，越低壁纸越明显」）/ 悬浮效果（默认开）/ 动效（默认开）+ 恢复默认（关总开关时 4 子项置灰保值；恢复默认只复位 4 参数、不改总开关；v2 无材质分段）；**B-lite T03 起该 Tab 由 Preact `BeautifyTab.tsx` 渲染（试点），DOM 契约同 `dom.ts`，其余 5 Tab 仍原实现（分期表见 ADR 0056 §二-6）** | `pluma:home-beautify-enabled` + `pluma:home-beautify-settings` |
 
 > ⚠️ **番剧 / 国创页另有一条独立的 CSS**（2026-11-28，[ADR 0047](./decisions/0047-pgc-pay-tip-overlay-hidden.md)）：
 > 藏掉播放器左下角「本片是大会员专享内容」提示条（`.bpx-player-toast-item:has([class*="PromptBar_container"])`）。
 > 它由 `content-home` 的 `pgc` 窄分支注入，**不受**本表这些选项控制，只跟「删除广告」总开关 `adEnabled` 走；
 > **不扫 DOM、不装观察器、只注入一条 CSS**。
-| **显示** | **页内角标开关** + **首页推荐流开关** + **评论 IP 属地开关** | `ui-prefs-store` + `pluma:feed-account-enabled` + `pluma:comment-ip-enabled` |
+| **显示** | **页内角标开关** + **首页推荐流开关** + **评论 IP 属地开关** + **直播间组**（自动切换最高画质 / 直播快捷键） | `ui-prefs-store` + `pluma:feed-account-enabled` + `pluma:comment-ip-enabled` + `pluma:live-auto-quality-enabled` / `pluma:live-shortcuts-enabled` |
 | 账号 | A/B 双卡 + 取流身份胶囊 + 登录 / 退出；**未登录时多一张引导卡**（见下） | `account/summary` |
 | 关于 | 版本 / 更新 / 贡献者 | `update/state` + 构建期生成的 `contributors` |
 
-> **默认设置（2026-12-26 用户统一调整，ADR 0078）**：屏蔽 PCDN 线路**开**；使用取流账号播放**关**；删除广告**开**；保留活动横幅**关**；保留动态页推广卡**关**；调试模式**关**；隐藏顶部大图推荐**关**；首页 9 类专题（直播 / 番剧 / 国创 / 综艺 / 课堂 / 电影 / 电视剧 / 纪录片 / 漫画）**默认隐藏**；美化**开**（卡片圆角 **18px**、背景透明度 **0%**、悬浮效果**开**、动效**开**）；页内角标**关**；视频环境光**开**（扩散算法默认**泊松扩散**）；评论 IP 属地**开**；树状楼中楼**开**；自动检查更新**开**。
+> **默认设置（2026-12-26 用户统一调整，ADR 0078）**：屏蔽 PCDN 线路**开**；使用取流账号播放**关**；删除广告**开**；保留活动横幅**关**；保留动态页推广卡**关**；保留直播间横幅**关**；调试模式**关**；隐藏顶部大图推荐**关**；首页 9 类专题（直播 / 番剧 / 国创 / 综艺 / 课堂 / 电影 / 电视剧 / 纪录片 / 漫画）**默认隐藏**；美化**开**（卡片圆角 **18px**、背景透明度 **0%**、悬浮效果**开**、动效**开**）；页内角标**关**；视频环境光**开**（扩散算法默认**泊松扩散**）；评论 IP 属地**开**；树状楼中楼**开**；直播间自动最高画质**关**、直播快捷键**开**；自动检查更新**开**。
 
 > **「诊断」不在任何 Tab 里**（2026-11-21 入口重排）：它是 `sheet-head` 上的一颗
 > **全局图标按钮**（脉搏波形，`aria-label="诊断"`），与 `×` 同一行，**任何 Tab 都点得到**。
@@ -776,7 +776,7 @@ SPA 换页时面板不重挂：面板开着跨 SPA 时数据可能停在旧页�
 
 与首页美化同一套规格与令牌（`data-pluma-home-beautify='on'`、`--pluma-home-*`、壁纸 / `#app` 表面 / 网格断点 / 视频卡 / 骨架屏），作用域 `search.bilibili.com/*`（综合 / 视频 / 番剧 / 影视 / 直播 / 专栏 / 用户）：
 
-- **顶栏**：复用 Shadow `createTopbar`（`initialSearch` 预填关键词）；隐藏原 mini `.bili-header` 与 `.search-input` 行；宿主按站点缩放 `zoom: 1/zoom` 反向补偿（`pluma:beautify-baseline-dpr`），compact 阈值 1200 / gutter 40 断点 1200，跨页物理尺寸一致；头像兼容 `data-src` 懒加载 + 5s 补读。
+- **顶栏**：复用 Shadow `createTopbar`（`initialSearch` 预填关键词）；隐藏原 mini `.bili-header` 与 `.search-input` 行；顶栏跟随页面缩放，compact 阈值 1200 / gutter 40 断点 1200；头像兼容 `data-src` 懒加载 + 5s 补读。
 - **Tabs**：`.search-tabs .vui_tabs` 玻璃胶囊（圆角 16），tab 高 40 / 圆角 12，active 软强调色 + 计数 pill 反色，隐藏下划线滑块。
 - **筛选**：`.search-conditions` 玻璃 chip（高 34 / pill），active 填充强调色；「更多筛选」展开玻璃卡，收起态同时排除 `.hide` 与 `.ov_hidden`；兼容 `.condition-row`。
 - **结果流**：`.video-list` 全宽自适应网格（`--pluma-home-cols` + gap 16 + gutter）；视频卡复用首页规则（wrap `inset 4px + width/height auto`、骨架 info 69.9 / margin 8、标题固定两行、关键词强调色）。
@@ -802,6 +802,7 @@ SPA 换页时面板不重挂：面板开着跨 SPA 时数据可能停在旧页�
 - **弹幕列表**：只选 `.danmaku-box` 侧栏列表：`.danmaku-wrap` 玻璃卡、折叠头透明 44 高 15/600、展开体透明、行 `.dm-info-row` hover 软强调、时间 / 日期 meta、内容标题色；隐藏态（`overseas-hidden` / `outslide-player` / `.danmaku-wrap.hidden`）不留空隙。
 - **接下来播放**：标题 16/600；自动连播 34×20 开关（off 发丝灰、`.on` 强调填充、滑块 left 16）；推荐卡玻璃卡（padding 6 / 10 间距 / hover 抬升）、缩略图 141×80 封面圆角、时长 11/600 pill 18 高、标题 14/500 固定两行 `2.7em`、UP 主 / 播放信息 meta 12；`展开` 玻璃 pill 40 高。
 - **评论区**：`#commentapp` 玻璃卡（16/20/4）+ 宿主重映射 shadow 变量（`--text1/2/3/4`、`--bg1/2/3`、`--bg1_float`、`--brand_blue*`、`--brand_pink*`、`--graph_bg_*`、`--line_*`、`--text_link`、`--Ga1`、`--Or1/5`、`--bili-comments-font-size-*`、`--bili-comment-picutres-border-radius: 12px`）；零 JS / 零结构改动，树状楼中楼 / IP 属地零影响。
+- **图片查看器**：评论区点开图片后原站 PhotoSwipe（`.pswp.pswp--open`，z-index 100000）盖住整页；顶栏与页内角标宿主由 `bindViewerOcclusion` 临时降到查看器 z-index − 1，被查看器 80% 暗幕一并压暗且不可点击，关闭后恢复原值（`src/content/viewer-occlusion.ts`）。
 - **右下角悬浮栏**：`.fixed-sidenav-storage` 右 16 / 下 24 / gap 8；3 个 40×40 玻璃按钮（**页面级唯一 `backdrop-filter`**）复用首页右侧三按钮规格，图标 16 + 9px 标签。
 - **既有功能**：视频环境光（宿主 z-index 0 位于 `#app` 之上）、树状楼中楼、IP 属地、弹幕 / 播放 / 搜索联想 / hover 浮层 / 广告清理均零逻辑改动；真机验证播放中视频 16:9、10 个树宿主 / 30 条 IP 属地、环境光辉光可见。
 - **限制**：评论区内部布局 / 等级牌图片 / 部分硬编码白底不可改；播放器内部（弹幕发送栏 / 控件 / 菜单）与右侧栏弹幕列表表头按 ADR 0031 不触碰；深色未真机实测。
@@ -914,16 +915,17 @@ SPA 换页时面板不重挂：面板开着跨 SPA 时数据可能停在旧页�
 
 ### 5.2.13 美化启动性能与防闪烁（2026-12-26，[ADR 0071](./decisions/0071-beautify-boot-and-performance.md)）
 
-- **启动镜像**：`localStorage` 存 `pluma:beautify-boot:v1`（`{ enabled, settings }`）与 `pluma:beautify-zoom:v1`（`{ base, screenW }`）；`content-home` 在 `document_start` 同步读镜像，开启时**在首个 `await` 之前**就 `controller.apply(boot)`，随后并行读取 `chrome.storage.local` 真实状态对齐（不同则重放 / 撤回）并刷新镜像；
+- **启动镜像**：`localStorage` 存 `pluma:beautify-boot:v1`（`{ enabled, settings }`）；`content-home` 在 `document_start` 同步读镜像，开启时**在首个 `await` 之前**就 `controller.apply(boot)`，随后并行读取 `chrome.storage.local` 真实状态对齐（不同则重放 / 撤回）并刷新镜像；
 - **提前注入**：`apply()` 不再等 DOMContentLoaded / 锚点 —— 立即设根属性、写页面 CSS、挂 Shadow 顶栏（header 未解析时先用兜底数据渲染）；`<style>` 在解析期保持在 `<head>` 末尾（观察 head 子列表挪回），避免被后到的 B站 CSS 压过；
 - **解析期不插页面管理的 DOM**：`resultbar` 等 DCL 后再挂、直播入口等锚点（`.link-navbar` + `.live-room-app`）齐全后再挂，避免被 Vue / 直播页框架水合复用或覆盖；锚点只做 fail-closed 校验（CSR 10s 有界，超时 warn + 撤回全部注入）；
 - **数据补读**：顶栏数据 120ms 低频轮询直到头像 `src` 出现（上限 6s，header 换节点重挂观察器），观察范围仅原 header、microtask 合并、静默 900ms 自动断开；`defaultIsVisible` 改计算样式判定（隐藏 header 仍能区分 21 可见 / 18 隐藏分区）；
+- **未读红点（2026-12-27 二次修复 + 2026-12-28 实测补 offset）**：`topbar-unread-source.ts` 主动查询 B站 页面自己用的未读接口（`msgfeed/unread` + `single_unread` + `link_setting` + `dynamic/entrance`，只读 GET + `credentials: 'include'`，只解析计数，`msg_notify === 3` 不提醒时不显示）；动态未读按原站约定带 `alltype_offset / video_offset / article_offset`（`buildDynamicEntranceUrl()` 从 cookie `bp_t_offset_<uid>` / `bp_video_offset_<uid>` / `bp_article_offset_<uid>` 读，uid 取 `DedeUserID` cookie 或原 header 头像链接，缺省 0）；`topbar-unread-poller.ts` 在顶栏创建后 1.5s 首次查询、可见期间每 30s 轮询、`visibilitychange`（可见）/ `focus` / `pageshow` / `hashchange` / `popstate` 立即查询（3s 节流、隐藏页不发请求、在途不重发）；接口结果优先覆盖 DOM 读取值，失败 / 未登录字段为 `null` 时回退 DOM；原站角标变化时同时 `trigger()` 立即向接口确认。`topbar-unread-watch.ts` 在原 header 上挂长期 MutationObserver（childList / subtree / characterData / class / style，120ms 合并），并每 500ms 检查 header 身份——header 晚出现（CSR 页 / 启动早期）或被整块替换时自动重挂；`topbar-data.ts` 的 `hasUnreadBadge` 除 `.red-num` / `.num` 外也识别 `.red-point`（纯红点、无文本）；`clearInjected` 时全部 dispose 清理。
 - **运行时**：广告清理只扫新增子树（rAF 合并，不再每批次全页 `querySelectorAll` + `getComputedStyle`）；锚点 / 容器观察器 microtask 合并；头像浮层统计改观察隐藏 `.v-popover` 子树 + 少量兜底重读；
 - 真机各页样式注入均早于首帧（`tInject`：首页 ~480ms、视频 ~500ms、搜索 ~900ms、空间 ~300ms、动态 ~200ms、历史 ~180ms、消息 ~200ms、直播 ~400ms）。
 
 ### 5.2.14 美化运行时与启动 IO 二次优化（2026-12-26，[ADR 0072](./decisions/0072-beautify-runtime-and-io-optimization.md)）
 
-- **启动读取批量化**：`content-panel` 9 项偏好一次 `storage.get`（`readPanelBootPrefs`）与取流身份消息并行；`content-home` 按页一次批量读（美化状态 + 缩放基准 + 需要的净化偏好），纯美化页不再读净化偏好；视觉与行为不变；
+- **启动读取批量化**：`content-panel` 9 项偏好一次 `storage.get`（`readPanelBootPrefs`）与取流身份消息并行；`content-home` 按页一次批量读（美化状态 + 需要的净化偏好），纯美化页不再读净化偏好；视觉与行为不变；
 - **面板数据空闲预热**：挂载后不再立即 `loadOnce()`，改 `requestIdleCallback`（2.5s 超时兜底）/ `setTimeout(1200)`；后台标签页跳过，用户提前打开面板立即取数并取消后续预热；
 - **首页分类标记**：未勾选任何隐藏分类时观察器零标记工作；勾选后只对新增元素子树增量标记（rAF 合并）并切到 `.container` 范围，已有卡片在设置变化时补标一次；
 - **广告标记**：先读完候选判据再统一写 `data-pluma-ad`（不读写交错）；增量扫描只收元素节点、跳过自家 UI、去掉被父根包含的重复子节点；入口去掉重复的安装时全量扫描；
@@ -952,6 +954,19 @@ SPA 换页时面板不重挂：面板开着跨 SPA 时数据可能停在旧页�
 - **搜索 UP 主卡片**：`.user-info` 高度 auto（`min-height: 68px`）、`.info-card` / `.user-content` `flex: 1 1 auto`、`.i_card_title` nowrap、`.user-name` 可缩、`.user-actions` 不缩 —— 「+ 关注」与名字同行、简介不被卡片裁切；
 - **首页净化**：`applyHomeClean` 有隐藏分类时顺手 `markCategoryCards(doc)`（面板只调 `applyCleanNow` 不再依赖入口 `onChanged` 补标）；面板 `applyCleanNow` 两项独立 try/catch；
 - **首悬停提速**：`HOVER_OPEN_DELAY` 250 → 120ms；`enter()` 立即 `triggerHover` 预取与 intent delay 并行（离开只取消展示，结果进缓存）；`scheduleHoverPrewarm` 在 `load` 后空闲按序预取 10 个入口（独立观察、不占 `pending`、1s 重试最多 3 次、后台标签页跳过、销毁清理）；`topbar-data` 文本索引 / 头像候选排除 `.v-popover` 内链接。
+
+### 5.2.18 直播间控制、净化与榜单弹窗重绘（2026-12-27，[ADR 0079](./decisions/0079-live-controls-clean-and-rank-popup.md)）
+
+- **自动最高画质**（`pluma:live-auto-quality-enabled`，默认关）：`content-live` 把开关镜像成 `documentElement[data-pluma-live-auto-quality]`，MAIN 世界 `main-hook-live.content.ts` → `live-controls.ts` 读 `window.livePlayer`，等 `playingStatus === true` 后从 `qualityCandidates` 取 `qn` 数值最大且 > 0 的一档（排除 `-1` 自动）调 `switchQualityAsync`；每房间只切一次、失败重试有界（400ms × 50）、切房 / 重开开关重置；
+- **直播快捷键**（`pluma:live-shortcuts-enabled`，默认开）：仅直播房间路径生效，`F` 全屏 / 退出全屏（`setFullscreenStatus(2/0)`）、`D` 开关弹幕（`updateDMSetting({ display })`）、`↑↓` 音量 ±10（`volume(0..100)`，静音先解除并 `toast` 提示）；输入框 / 可编辑区 / 扩展面板与顶栏内不触发，带 Ctrl / Meta / Alt 不触发，F / D 长按不连发；
+- **净化直播间横幅**：`content-live` 启动一次 `readLiveBootPrefs()`（直播两开关 + 净化原始值）并给 `<body>` 挂模式类名；`LIVE_CLEAN_CSS` 在 `body.pluma-clean-mode-hide:not(.pluma-clean-preserve-live-banner)` 下隐藏播放器下方活动横幅轮播 `.left-container > .flip-view`；调试模式只加红框；新增子项「保留直播间横幅」（`adPreserveLiveBanner`，默认关，反向语义）；「保留动态页推广卡」「保留直播间横幅」的说明只保留「开启后保留…」，不再附带「关闭且删除广告开启时一并隐藏」；
+- **直播播放页环境光**：`content-live` 同时挂载 `AmbilightController`，判页走 `isLiveRoomUrl()`（`live.bilibili.com` + 房间路径，复用 `live-constants` 的 `isLiveRoomPath`）；视频 / 容器命中 `#live-player`、`.live-player-mounter`、`.player-section`；直播页宿主追加到 `body` 末尾且 `z-index: 2`（`.live-room-app` 是 relative 不透明白底，首子节点会被盖住；仍低于 `.app-body` 的 z-index 5）；网页全屏 `body.player-full-win`、窗口全屏 `body.fullscreen-fix` / `document.fullscreenElement` → 隐藏（teardown 后仍保持模式观察，退出全屏自动恢复）；小窗 `#live-player-ctnr.minimal` → `mini` 模式；
+- **环境光开关全页面可切**：面板「显示」Tab 的视频环境光总开关不再按 `pageKind !== 'play'` 置灰（`ambilightDisabled` 已删除），任意页面都能开关与切换扩散算法（算法组仅在总开关关闭时置灰）；
+- **榜单弹窗重绘**：展开态 `#rank-list-ctnr-box` 表面 + 底部圆角 + 柔光阴影；`#rank-list-vm` 在 `.list-cntr[style*="z-index: 1"]`（房间观众）或 `.guard-rank-cntr.open`（大航海）时提到 `z-index: 11` 盖在弹幕之上；房间观众二级 tab（在线榜 / 日榜 / 周榜 / 月榜）与大航海（周榜 / 月榜 / 陪伴榜）改分段胶囊；名次改软强调数字 chip（前三名强调色、去皇冠位图）；头像 30px 圆 + 白环、隐藏大航海装饰框；大航海条目（`webcomponent-userinfo` open shadow root）由 `live-rank-shadow.ts` 注入 shadow 样式与前三名 `data-pluma-rank`；上船按钮改强调胶囊。
+- **直播页材质重做与环境光通透化（2026-12-27 续）**：`.player-ctnr` 改透明外壳；`#head-info-vm` 透明标题区（44px + 8px 间距 = 原 52px，不移动下方布局）；视频 + 礼物栏外层独立 18px 圆角卡；礼物栏 62% 混合 + `margin-top: 0` + `border-radius: 0` 与视频无缝衔接（约 0.5 白度，让底部光晕透出）；榜单旧版 tab 修 `flex-direction: row` + `flex: 0 0 auto`（不再被压成 12px 居中），新版规则改 `:has(.tab-list)`；系统提示改浅底提示条、聊天输入框全圆角 pill + focus 环、右侧工具钮圆形 hover、发送钮改强调胶囊「发送」（`::after`）、弹幕历史细滚动条；主播信息卡去固定 340px 高度 + 整行等分分段胶囊 + 公告正文令牌化 + 更新时间静态右对齐；「TA的动态」标题条 `box-shadow !important` + tab pill + 动态宫格图片 14px 圆角。
+- **视频页弹幕发送栏（2026-12-27）**：唯一允许选择 `.bpx-player-*` 的例外（ADR 0059 §九）——`.bpx-player-sending-bar` 改 74% 半透明白玻璃 + `backdrop-filter: var(--pluma-home-glass-filter)` + 顶部发丝线；`.bpx-player-video-inputbar` 改 82% 半透页表面 pill + 发丝描边 + focus 环；`.bpx-player-dm-btn-send .bui-area` 改强调色胶囊「发送」；在线人数 / 弹幕礼仪 / 输入文字令牌化；减少透明 / 不支持 blur 时回退实色页表面。**仅非全屏生效**：选择器前缀带 `.bpx-player-container:not([data-screen="web"]):not([data-screen="full"])`，全屏 / 网页全屏后整段规则不匹配、恢复 B站 未美化前的原样式（透明底 + 原输入框 + 天蓝发送按钮），避免白玻璃在黑色全屏控制栏上形成显眼白色遮罩。
+- **直播页细节修复（2026-12-27 深夜）**：礼物栏 `#gift-control-vm` 改 `margin-top: 0 !important; border-radius: 0 !important` 与视频无缝衔接（外层 `.fullscreen-container-paddingbox` 圆角 `!important` 压回 18px 并裁切底部圆角）；`.has-first-frame-bg::before` 隐藏 B站 首帧占位图（`data:image/jpeg` 铺满视频 + 礼物栏区域，会从 50% 白礼物栏下透出导致材质变深灰；加载期已有 `.player-section` 深色底兜底）；标题栏右侧入口统一为 36px 玻璃胶囊（图片入口 pill + 发丝边 + 柔光阴影，`more-entry` 改横向胶囊：14px 网格图标 + 12px 文案、玻璃底、hover 强调填充）；主播信息卡 `.tabs-ctnr` 改整行等分分段胶囊槽（`flex: 1 1 0`、选中项页表面白胶囊），`.content-wrapper` 宽 100% + `overflow: visible`，`.a-content-text` 高度 auto / padding 0，`.button-edit` 改 flex 右对齐且 `.left` 静态定位；右侧悬浮钮外层 `.side-bar-cntr` 清 `border` / `box-shadow`（去外圈框与蓝光晕）；「TA的动态」`.new-tabs .item` 改 `width: auto !important` 贴合文字；直播页 `box-shadow` 令牌名修正为 `--pluma-elevation-glow`（原误写 `--pluma-home-elevation-glow` 导致多条阴影无效）；顶部导航 `box-shadow` 加 `!important` 压过 B站 的 `inset 0 -1px 0`；环境光 `sync()` 在引擎已存在且视频短暂不可采样时不再挂黑色占位层，保留上一帧真实光晕并取消淡出；`attachDiscoveryListeners` 补 `loadeddata` / `canplay` / `playing` 事件，并在加载期占位时加 500ms × 40 次兜底探测（`ensureLoadingProbe`），出帧后自动重试 sync 接管、防止黑色占位层常驻；礼物栏右侧展开键改 24×40 半透明玻璃小胶囊（`color-mix(card-bg 72%, transparent)` + 发丝边 + 柔光阴影）+ 强调色箭头（`svg path { fill: currentColor }` 覆盖写死的 `fill="#000000"`，hover 浅强调底 + 深强调箭头，`.more-gift-section` flex 居中）；直播页滚动出现小窗（`#live-player-ctnr.minimal`，fixed 右下角）时 `onModeMutation` 在 MutationObserver microtask 里立即 `sync()` 切 mini 休眠（不走 250ms 合并），scroll 监听同步兜底，避免引擎先把 fixed 祖先当吸顶做视口锁定、把原大视频 glow 尺寸套小窗 rect 甩到右下角向下铺开一大片再淡出。
+- **hoverFx 覆盖审查（2026-12-27）**：首页 / 搜索 / 视频 / 空间 / 动态首页 / 历史 / 直播（动态卡）原有覆盖保留；补齐消息中心 `.notify-item` 系统通知卡与动态详情 www 站 `.bili-opus-view` 正文卡的悬浮抬升 + 悬浮阴影（hoverFx 关闭不生成）。
 
 ### 5.3 「关于」Tab（2026-11-16，自动更新）
 

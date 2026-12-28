@@ -1,7 +1,7 @@
 # ADR 0059：美化扩展到视频详情页（播放页）（复用首页规格 / MIUIX OS4 组件重构 / 既有功能零影响）
 
 - 日期：2026-12-24
-- 状态：**已采纳**（用户 2026-12-24 要求：按首页美化规格美化视频详情页（视频播放页），不得小修小补而是复用首页组件或参照组件展示页 / MIUIX OS4 重构各组件各元素；注意柔光玻璃「不多不少，宁缺毋滥」；并确保视频环境光、树状楼中楼、IP 属地显示等功能正常生效）
+- 状态：**已采纳**（用户 2026-12-24 要求：按首页美化规格美化视频详情页（视频播放页），不得小修小补而是复用首页组件或参照组件展示页 / MIUIX OS4 重构各组件各元素；注意柔光玻璃「不多不少，宁缺毋滥」；并确保视频环境光、树状楼中楼、IP 属地显示等功能正常生效）；**2026-12-26 修订**：评论区图片查看器（PhotoSwipe）打开时，顶栏与页内角标宿主临时降到查看器 z-index − 1，被查看器暗幕压暗且不可点击，关闭后恢复（`src/content/viewer-occlusion.ts`）
 - 相关：[ADR 0031](./0031-page-level-visual-cleanup-boundary.md)（`content-home` 边界：不碰播放器内部）、[ADR 0052](./0052-home-beautify-integration.md)（接入与存储键）、[ADR 0055](./0055-home-beautify-v3.md)（v3 规格）、[ADR 0056](./0056-ui-kit-and-preact-in-page-ui.md)（令牌桥 / 体积预算）、[ADR 0057](./0057-home-beautify-v3-1-polish.md)（v3.1 打磨）、[ADR 0058](./0058-search-page-beautify.md)（搜索页先例）
 - 影响面：`src/content/home-beautify/{video-css,controller,selectors}.ts`、`entrypoints/content-home.content.ts`、`src/content/panel/preact/BeautifyTab.tsx`、`src/design/tokens.css`、
   `tests/unit/content/home-beautify/{video-css.test.ts,controller.test.ts}`、`tests/unit/content/panel-beautify-tab.test.ts`、`docs/decisions/0056-*.md`、`docs/02-ui-spec.md`、`docs/README.md`、`CHANGELOG.md`
@@ -73,7 +73,20 @@
 ## 八、已知限制
 
 - 评论区在 B站 `bili-comments` 的多层 open shadow 内：页面 CSS 只能通过继承变量 + 宿主卡片改配色 / 字号 / 图片圆角，无法改内部布局；等级牌（LV6 等）为图片、部分硬编码白底（如输入框下拉 / 图片上传阴影）未覆盖；评论树 / IP 属地相关节点完全未触碰。
-- 播放器内部（`.bpx-player-*`：弹幕发送栏 / 控件 / 菜单 / 结束推荐浮层）按 ADR 0031 不触碰，仍为 B站 原样式（含天蓝发送按钮）。
+- 播放器内部（`.bpx-player-*`：控件 / 菜单 / 结束推荐浮层）按 ADR 0031 不触碰，仍为 B站 原样式；**例外**见 §九（弹幕发送栏）。
 - 右侧栏弹幕列表只做了容器 / 折叠头 / 列表体 / 行配色，列表表头（`.bpx-player-dm-function`）仍用 B站 原 12px 灰色；为遵守「不选 `.bpx-player-*`」未覆盖。
 - 未覆盖模块：视频笔记侧栏、互动视频节点、AI 小助手、B站 自动小窗播放器（`.mini-player-window` 浮层本体）——均属播放器 / 独立业务浮层，保持原样。
 - 深色主题未真机实测（令牌与浅色同源，单测覆盖生成结果）。
+
+## 九、2026-12-27 修订：弹幕发送栏材质（唯一 `.bpx-player-*` 例外）
+
+- 用户反馈播放器底部弹幕发送栏「看着和其他地方的材质不一样，很突兀」：B站 给它纯白不透明底 + 直角 + `#f1f2f3` 方圆输入框 + 亮蓝方形发送钮。
+- 新增 `buildVideoSendingBarRules()`：仅改**材质与圆角**，不碰视频 / 弹幕层 / 控制条：
+  - `.bpx-player-sending-bar` → 74% 半透明白玻璃（`color-mix(in srgb, var(--pluma-home-card-bg) 74%, transparent)`）+ `backdrop-filter: var(--pluma-home-glass-filter)` + 顶部发丝分隔线；在线人数 / 弹幕礼仪 / 输入文字令牌化；
+  - `.bpx-player-video-inputbar` → 82% 半透页表面全圆角 pill + 发丝描边 + focus 强调环；
+  - `.bpx-player-dm-btn-send` / `.bui-area` → 强调色胶囊「发送」（`border-radius: var(--pluma-radius-pill)`、12px/600）；
+  - 弹幕开关 / 设置图标 hover 软强调圆底；
+  - 回退：`prefers-reduced-transparency: reduce` 或不支持 `backdrop-filter` 时发送栏退回实色页表面并关闭 blur（`buildVideoFallbackRules`）。
+- 守卫更新：`video-css.test.ts` 的 `.bpx-player-*` 断言从「一律禁止」改为**白名单**（只允许发送栏相关 10 个选择器）；`!important` 白名单与柔光玻璃克制断言同步补充（发送栏是固定条，允许 blur）。
+- 真机（BV1jt421t7XH，2026-12-27 复测）：发送栏 `color(srgb 1 1 1 / 0.607)` + `backdrop-filter: blur(20px) saturate(1.8)`、输入框 `color(srgb 1 1 1 / 0.82)` + `border-radius: 999px`、发送钮 `rgb(52,130,255)` 胶囊；首版仅 0.82 白底无 blur，在浅色壁纸上与纯白无异（用户质疑「真的应用上白玻璃了吗」），改为 74% + blur 后透出画面色彩。
+- **全屏例外（2026-12-27 晚）**：用户反馈视频全屏 / 网页全屏后发送栏白玻璃在黑色控制栏上形成显眼白色遮罩、影响沉浸感，要求全屏后恢复未美化前的样式。修复：`buildVideoSendingBarRules()` 与回退规则的选择器前缀改为 `#playerWrap .bpx-player-container:not([data-screen="web"]):not([data-screen="full"])`（网页全屏 `data-screen="web"`、原生全屏 `"full"`）→ 全屏时整段美化规则不匹配，B站 原样式自然生效（实测网页全屏：发送栏透明底 / 无 blur / 输入框 `rgba(255,255,255,0.3)` 圆角 8 / 发送钮 `rgb(0,174,236)` 方角；退出全屏恢复白玻璃）。`video-css.test.ts` 白名单加入 `.bpx-player-container`，发送栏测试改为新前缀并加「不存在不带 :not 限定的发送栏规则」反向断言。

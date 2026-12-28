@@ -102,9 +102,54 @@ describe('视频页美化：作用域 / 结构', () => {
     const player = blockOf(rules, `${page} #bilibili-player`);
     expect(player).toContain('width: 100%;');
     expect(player).toContain('height: 100%;');
-    // 不选择播放器内部节点（.bpx-player-* / video）
-    expect(rules).not.toContain('.bpx-player-');
+    // 不选择播放器内部节点（.bpx-player-* / video）——唯一例外是弹幕发送栏（2026-12-27 用户要求）
+    const allowed = new Set([
+      // 发送栏全屏判据容器（`:not([data-screen="web"]):not([data-screen="full"])`）
+      '.bpx-player-container',
+      '.bpx-player-sending-area',
+      '.bpx-player-sending-bar',
+      '.bpx-player-video-info',
+      '.bpx-player-video-info-online',
+      '.bpx-player-video-inputbar',
+      '.bpx-player-dm-input',
+      '.bpx-player-dm-hint',
+      '.bpx-player-dm-btn-send',
+      '.bpx-player-dm-switch',
+      '.bpx-player-dm-setting',
+    ]);
+    const bpx = [...rules.matchAll(/\.bpx-player-[a-z0-9-]+/g)].map((m) => m[0]);
+    expect(bpx.length, '弹幕发送栏规则应存在').toBeGreaterThan(0);
+    for (const selector of bpx) {
+      expect(allowed.has(selector), `未登记的播放器内部选择器 ${selector}`).toBe(true);
+    }
     expect(rules).not.toMatch(/(^|\s)video(\s|,|\{)/);
+  });
+
+  it('弹幕发送栏：白玻璃（74% 卡面 + backdrop blur）+ 发丝线，输入框 pill + 强调胶囊发送钮；全屏 / 网页全屏不应用（恢复原样式）', () => {
+    const rules = buildRules();
+    // 发送栏美化只在非全屏（data-screen 非 web/full）生效；全屏后 B站 原样式接管
+    const normal = `${SCOPE} #mirror-vdcon #playerWrap .bpx-player-container:not([data-screen="web"]):not([data-screen="full"])`;
+    const bar = blockOf(rules, `${normal} .bpx-player-sending-bar`);
+    expect(bar).toContain(
+      'background: color-mix(in srgb, var(--pluma-home-card-bg) 74%, transparent) !important;',
+    );
+    expect(bar).toContain('-webkit-backdrop-filter: var(--pluma-home-glass-filter);');
+    expect(bar).toContain('backdrop-filter: var(--pluma-home-glass-filter);');
+    expect(bar).toContain('box-shadow: inset 0 1px 0 var(--pluma-line);');
+    const input = blockOf(rules, `${normal} .bpx-player-video-inputbar`);
+    expect(input).toContain(
+      'background: color-mix(in srgb, var(--pluma-home-page-surface) 82%, transparent) !important;',
+    );
+    expect(input).toContain('border-radius: var(--pluma-radius-pill) !important;');
+    const send = blockOf(
+      rules,
+      `${normal} .bpx-player-sending-bar .bpx-player-dm-btn-send .bui-area`,
+    );
+    expect(send).toContain('background: var(--pluma-home-accent-fill) !important;');
+    expect(send).toContain('border-radius: var(--pluma-radius-pill) !important;');
+    // 不允许存在不带 :not 限定的发送栏规则（否则全屏时白玻璃仍会覆盖成白色遮罩）
+    expect(rules).not.toContain(`${SCOPE} #mirror-vdcon #playerWrap .bpx-player-sending-bar {`);
+    expect(rules).not.toContain(`${SCOPE} #mirror-vdcon #playerWrap .bpx-player-video-inputbar {`);
   });
 });
 
@@ -341,13 +386,15 @@ describe('视频页美化：组件（MIUIX OS4）', () => {
     expect(comments).toContain('--bili-comment-picutres-border-radius: 12px;');
   });
 
-  it('柔光玻璃克制：页面级 backdrop-filter 只有悬浮栏与瞬态弹层（标题展开 / 收藏夹弹窗 / UP 主悬浮卡）；其余表面无 blur', () => {
+  it('柔光玻璃克制：页面级 backdrop-filter 只有发送栏、悬浮栏与瞬态弹层（标题展开 / 收藏夹弹窗 / UP 主悬浮卡）；其余表面无 blur', () => {
     const rules = buildRules();
     const blur = rules
       .split('\n')
       .map((line) => line.trim())
       .filter((line) => line.startsWith('backdrop-filter:') && line !== 'backdrop-filter: none;');
     expect(blur).toEqual([
+      // 弹幕发送栏（2026-12-27：固定条，白玻璃）
+      'backdrop-filter: var(--pluma-home-glass-filter);',
       'backdrop-filter: var(--pluma-home-glass-filter-surface);',
       'backdrop-filter: var(--pluma-home-glass-filter);',
       'backdrop-filter: var(--pluma-home-glass-filter-surface);',
@@ -361,6 +408,7 @@ describe('视频页美化：组件（MIUIX OS4）', () => {
           line.startsWith('-webkit-backdrop-filter:') && line !== '-webkit-backdrop-filter: none;',
       );
     expect(webkit).toEqual([
+      '-webkit-backdrop-filter: var(--pluma-home-glass-filter);',
       '-webkit-backdrop-filter: var(--pluma-home-glass-filter-surface);',
       '-webkit-backdrop-filter: var(--pluma-home-glass-filter);',
       '-webkit-backdrop-filter: var(--pluma-home-glass-filter-surface);',
@@ -479,6 +527,23 @@ describe('视频页美化：动效 / hoverFx / 回退 / !important', () => {
       'color: inherit !important;',
       'color: var(--pluma-home-card-meta) !important;',
       'transition-duration: 0s !important;',
+      // 2026-12-27：弹幕发送栏（材质与圆角，压过 B站 播放器内联/高特异性样式）
+      'background: var(--pluma-home-card-bg) !important;',
+      'background: color-mix(in srgb, var(--pluma-home-card-bg) 74%, transparent) !important;',
+      'background: color-mix(in srgb, var(--pluma-home-page-surface) 82%, transparent) !important;',
+      'background: var(--pluma-home-page-surface) !important;',
+      'width: auto !important;',
+      'height: 26px !important;',
+      'margin: 3px 3px 3px 6px !important;',
+      'display: inline-flex !important;',
+      'height: 100% !important;',
+      'padding: 0 12px !important;',
+      'background: var(--pluma-home-accent-fill) !important;',
+      'color: var(--pluma-home-badge-surface) !important;',
+      'background: var(--pluma-home-accent-fill-text) !important;',
+      'font-size: 12px !important;',
+      'font-weight: 600 !important;',
+      'line-height: 1 !important;',
     ]);
     for (const line of buildRules({ motion: false })
       .split('\n')

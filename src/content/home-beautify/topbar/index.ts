@@ -18,6 +18,7 @@
 
 import { h, render } from 'preact';
 import { scopeKitTokensForShadow, stripCssComments } from '@ui-kit/scope';
+import { bindViewerOcclusion } from '../../viewer-occlusion';
 import { TOPBAR_CSS } from '../topbar-css';
 import type { TopbarData } from '../topbar-data';
 import { TopbarApp } from './TopbarApp';
@@ -65,8 +66,6 @@ export interface TopbarOptions {
   navigate?: ((url: string) => void) | undefined;
   /** 搜索框初始值（搜索结果页预填当前关键词；首页不传） */
   initialSearch?: string | undefined;
-  /** 当前标签页页面缩放（默认 1；非 1 时宿主 `zoom: 1/zoom` 反向补偿，使顶栏物理尺寸跨页一致） */
-  zoom?: number | undefined;
   /** 警告出口（controller 传 warn-once；hover 降级时调） */
   warn?: ((message: string) => void) | undefined;
 }
@@ -77,8 +76,6 @@ export interface TopbarHandle {
   root: ShadowRoot;
   setState(state: TopbarState): void;
   setData(data: TopbarData): void;
-  /** 缩放比异步对齐（启动镜像先给同步初值，真实基准读完后如有差异再修正） */
-  setZoom(zoom: number): void;
   destroy(): void;
 }
 
@@ -113,21 +110,6 @@ export function createTopbar(options: TopbarOptions): TopbarHandle {
   host.style.left = '0';
   host.style.pointerEvents = 'none';
   host.style.zIndex = '2147483646';
-  // 页面缩放反向补偿（ADR 0058）：zoom 110% 的站点上，顶栏 1 CSS px 会被放大 1.1 倍 →
-  // 宿主 zoom = 1/1.1 让顶栏回到 100% 缩放下的物理尺寸，与其它页面保持一致
-  let pageZoom =
-    typeof options.zoom === 'number' && Number.isFinite(options.zoom) && options.zoom > 0
-      ? options.zoom
-      : 1;
-  function applyZoom(zoom: number): void {
-    pageZoom = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
-    if (Math.abs(pageZoom - 1) > 0.001) {
-      host.style.setProperty('zoom', String(1 / pageZoom));
-    } else {
-      host.style.removeProperty('zoom');
-    }
-  }
-  applyZoom(pageZoom);
   host.dataset.motion = 'on';
   host.dataset.hoverFx = 'on';
 
@@ -185,6 +167,7 @@ export function createTopbar(options: TopbarOptions): TopbarHandle {
 
   doc.documentElement.appendChild(host);
   paint();
+  const unbindViewerOcclusion = bindViewerOcclusion(host);
 
   function setState(state: TopbarState): void {
     if (
@@ -206,14 +189,10 @@ export function createTopbar(options: TopbarOptions): TopbarHandle {
     paint();
   }
 
-  function setZoom(zoom: number): void {
-    if (destroyed) return;
-    applyZoom(zoom);
-  }
-
   function destroy(): void {
     if (destroyed) return;
     destroyed = true;
+    unbindViewerOcclusion();
     render(null, mountEl);
     try {
       mq?.removeEventListener?.('change', onSchemeChange);
@@ -224,5 +203,5 @@ export function createTopbar(options: TopbarOptions): TopbarHandle {
     host.remove();
   }
 
-  return { host, root, setState, setData, setZoom, destroy };
+  return { host, root, setState, setData, destroy };
 }

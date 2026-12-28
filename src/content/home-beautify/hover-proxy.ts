@@ -67,6 +67,14 @@ const cache = new Map<HoverKey, Element>();
 /** 进行中的触发（并发去重：同 key 第二次 hover 不再重复派发） */
 const pending = new Map<HoverKey, Promise<Element | null>>();
 /**
+ * 我们派发过 mouseenter 的原站入口目标（去重）。
+ *
+ * 原站 `.v-popover` 被打开后会一直留在「展开」状态（我们不派发 mouseleave 以保留 DOM 缓存）。
+ * 美化开启时原 header 被隐藏所以看不见；关闭美化后原 header 恢复，若不清掉这些打开态，
+ * 所有预取 / 悬停过的浮层会一次性全部弹出来（2026-12-26 真机问题）。
+ */
+const dispatchedTargets = new Set<Element>();
+/**
  * 头像浮层数字稳定性（原站关注 / 粉丝 / 动态是异步接口回填，首帧可能全是 0）：
  * 只有连续 `AVATAR_STABLE_MS` 内 stats 签名不变才算就绪，避免把 0 缓存住。
  */
@@ -113,6 +121,29 @@ export function resetHoverCache(): void {
   cache.clear();
   pending.clear();
   favFolderCache.clear();
+  dispatchedTargets.clear();
+}
+
+/**
+ * 关闭所有由我们派发 mouseenter 打开的原站浮层（关闭美化 / 顶栏销毁时调用）。
+ *
+ * 向同一派发目标补发 `mouseleave`(bubbles:false) + `mouseout`(bubbles:true) ——
+ * 与原站自己收起浮层的路径一致；不删除 `.v-popover` 节点，DOM 缓存保留。
+ */
+export function closeTriggeredHovers(): void {
+  for (const target of dispatchedTargets) {
+    try {
+      target.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }));
+      target.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+      // 立即隐藏：原站离场过渡需要过渡帧，隐藏标签页 / 关美化瞬间原 header 立刻恢复时会露出半帧
+      const wrap = target.closest('.v-popover-wrap') ?? target.parentElement;
+      const vpop = wrap?.querySelector<HTMLElement>('.v-popover');
+      if (vpop) vpop.style.display = 'none';
+    } catch {
+      // 受限环境：忽略
+    }
+  }
+  dispatchedTargets.clear();
 }
 
 /**
@@ -264,6 +295,7 @@ function dispatchHover(wrapper: Element, key: HoverKey): void {
   try {
     const selector = DISPATCH_SELECTORS[key];
     const target = (selector ? wrapper.querySelector(selector) : null) ?? wrapper;
+    dispatchedTargets.add(target);
     target.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
     target.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
   } catch {

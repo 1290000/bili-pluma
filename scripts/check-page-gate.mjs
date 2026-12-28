@@ -195,6 +195,20 @@ const NON_PLAY_PAGE_ENTRIES = [
       '若被改成覆盖全站，等于把注入面扩大到所有网站 —— 那是 ADR 0031 明确的越权',
   },
   /**
+   * 直播控制 MAIN 入口（2026-12-26）：自动最高画质 + F/D/↑↓ 快捷键。
+   *
+   * 与 `content-live.content.ts` 同一匹配域（只直播站）；缺它 = 两个功能静默不生效，
+   * 多一个域 = 无谓扩大注入面。
+   */
+  {
+    file: 'entrypoints/main-hook-live.content.ts',
+    match: '*://live.bilibili.com/*',
+    onlyMatch: true,
+    why:
+      '直播控制主世界入口（自动最高画质 + 快捷键）只服务直播间。缺它 = 两个功能静默失效；' +
+      '若被改成覆盖全站，等于把注入面扩大到所有网站',
+  },
+  /**
    * 视觉清理入口（ADR 0031 决定二：边界按**能力**划，不按站点划）。
    *
    * 它注入 `www.bilibili.com` 全站，**但不是"第二个播放页入口"**：

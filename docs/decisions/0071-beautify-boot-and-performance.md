@@ -1,7 +1,7 @@
 # ADR 0071：美化启动性能与防闪烁（同步镜像提前注入 + 运行时开销收敛）
 
 - 日期：2026-12-26
-- 状态：**已采纳**（用户 2026-12-25 夜：「优化开启美化之后各页面的流畅度以及加载速度并降低性能占用…以及切换到 B 站的各页面时总是会先闪一下未美化前的 B 站样式…深入挖掘 BewlyCat 与 bilibili-margin」）
+- 状态：**已采纳**（用户 2026-12-25 夜：「优化开启美化之后各页面的流畅度以及加载速度并降低性能占用…以及切换到 B 站的各页面时总是会先闪一下未美化前的 B 站样式…深入挖掘 BewlyCat 与 bilibili-margin」）；**2026-12-26 修订**：取消缩放基准镜像与顶栏反向补偿，顶栏跟随页面缩放
 - 相关：[ADR 0052](./0052-home-beautify-integration.md)（首页美化）、[ADR 0058](./0058-search-page-beautify.md) / [0060](./0060-space-page-beautify.md) / [0062](./0062-dynamic-page-beautify.md) / [0063](./0063-dynamic-detail-page-beautify.md) / [0064](./0064-history-page-beautify.md) / [0065](./0065-live-page-beautify.md) / [0070](./0070-message-center-page-beautify.md)（各页美化）、[ADR 0067](./0067-history-video-dynamic-polish-and-clean-option.md)（广告净化）
 - 影响面：`src/content/home-beautify/boot-mirror.ts`（新）、`controller.ts`、`topbar/index.ts`、`topbar-data.ts`、`topbar/useHoverIntent.ts`、`hover-proxy.ts`、`entrypoints/content-home.content.ts`、`src/content/site-clean/ads.ts`、`home-clean.ts`、对应单测
 
@@ -51,12 +51,12 @@
 
 | 手法 | 采用 | 说明 |
 | --- | --- | --- |
-| `localStorage` 启动镜像同步注入 | ✅ | 美化状态 + 缩放基准镜像；首帧前注入样式与根属性 |
+| `localStorage` 启动镜像同步注入 | ✅ | 美化状态镜像；首帧前注入样式与根属性 |
 | 解析期不插页面管理的 DOM | ✅ | 参考「先藏后显」的时序意识：顶栏宿主挂 `documentElement`（安全），`resultbar` / 直播入口等插进页面容器的节点等 DCL / 锚点齐全后再插 |
 | 保持 `<style>` 在 `<head>` 末尾 | ✅ | 提前注入后 B站 CSS 后到，解析期监听 head 子列表挪回末尾，维持原级联顺序 |
 | 观察器只扫新增子树 / 合并 / 缩范围 | ✅ | 广告增量扫描 + rAF；锚点 / 容器 / 数据观察器 microtask 合并、观察范围缩到原 header、静默自动断开 |
 | 轮询改事件驱动 | ✅ | 头像浮层统计 120ms×6s 轮询 → 观察隐藏 `.v-popover` 子树 + 少量兜底重读 |
-| 设置读取并行化 + 不阻塞无关页 | ✅ | `state` / `clean` / `zoom` 并行；纯美化页不等净化偏好；pgc 页不读美化状态 |
+| 设置读取并行化 + 不阻塞无关页 | ✅ | `state` / `clean` 并行；纯美化页不等净化偏好；pgc 页不读美化状态 |
 | 全页隐藏 + 拦截原版脚本（`muteNative`） | ❌ | 我们是「保留原站 DOM + CSS 覆盖」而不是接管式重写：B站 脚本仍负责数据与交互，拦掉会丢内容。`resultbar` 被 Vue 水合复用的教训也说明不能破坏原站节点结构 |
 | 按路由动态 `import` 拆包 | ❌（本轮不做） | 实测 `content-home` 模块求值仅 1–4ms（首帧瓶颈在存储等待与注入时序，不在包体求值）；拆包需要 WXT 产物 / web_accessible_resources 改造，收益与风险不匹配 |
 | 自建 `setInterval` 调度器 | ❌ | 美化侧无周期任务（唯一轮询已改事件驱动）；直播 / 播放器无关本 ADR |
@@ -66,12 +66,12 @@
 ### 1. 启动镜像 `boot-mirror.ts`（同步路径）
 
 - `pluma:beautify-boot:v1`：`{ enabled, settings }`；每次读到真实状态 / 收到 `storage.onChanged` 时写入当前 origin 的 `localStorage`（内容不变跳过写入）；所有访问 `try/catch`（隐私模式 / 禁用存储 → `null`，回落异步路径）。
-- `pluma:beautify-zoom:v1`：`{ base, screenW }` 缩放基准镜像；`computeZoomFromMirror()` 同步算缩放比，`readBeautifyZoom()` 异步算完后回写并 `controller.setZoom()` 对齐顶栏。
+- ~~`pluma:beautify-zoom:v1`：`{ base, screenW }` 缩放基准镜像；`computeZoomFromMirror()` 同步算缩放比，`readBeautifyZoom()` 异步算完后回写并 `controller.setZoom()` 对齐顶栏。~~（2026-12-26 取消）
 - 镜像只是加速提示，真实状态永远以 `chrome.storage.local` 为准：到达后 `sameHomeBeautifyState` 比较，不同则重放（或 `apply(disabled)` 撤回），并刷新镜像。
 
 ### 2. `content-home` 启动重排
 
-- `detectPage` 之后：pgc 页只读净化偏好；其它页先读镜像、**同步** `controller.apply(boot)`（美化开启时在第一个 `await` 之前完成注入）；随后 `statePromise` / `cleanPromise` / `zoomPromise` 并行发起，真实状态到达后对齐。
+- `detectPage` 之后：pgc 页只读净化偏好；其它页先读镜像、**同步** `controller.apply(boot)`（美化开启时在第一个 `await` 之前完成注入）；随后 `statePromise` / `cleanPromise` 并行发起，真实状态到达后对齐。
 - 纯美化页（search / space / dynamic / dynamic-detail / history / live / message）不再等净化偏好；动态页的 body 类名改 `applyBodyClassesWhenReady()`（`document_start` 时 body 可能未解析，等 body 出现立即补一次）。
 - 首页 / 视频页的美化控制器同样在 `await cleanPromise` 之前先按镜像注入；广告清理仍在同一条启动路径上（`ensureAdStyle` + `applyAdClean` + 观察器），不受影响。
 
@@ -83,7 +83,7 @@
 - **锚点校验 `validateAnchors()`**（fail-closed 保留）：锚点齐全 → 收手（直播页补挂入口）；CSR 页缺锚点 → 有界观察器等待 ≤10s（mutation 用 microtask 合并）；SSR 页按 `loading` → DCL → `interactive` → load 兜底；最终缺失 → `warnOnce` + `clearInjected()` 撤回全部注入（零残留）。
 - **顶栏数据补读 `startDataWait()`**：取代旧的「观察整个 body attributes+subtree、每次 mutation 整份重读」。新逻辑：120ms 低频轮询直到头像 `src` 出现（上限 6s），header 换节点时重挂观察器（实测视频页 header 晚渲染 / 头像走 `data-src`），观察范围缩到原 header 子树（`childList` + `src/data-src/href` 属性）、重读合并到 microtask、头像就绪后再等 900ms 静默自动断开（总上限 8s）。
 - **`defaultIsVisible`** 改为计算样式判定（`display` / `visibility` / `hidden`）：早期隐藏 header 后 `getBoundingClientRect()` 全为 0，旧 rect 判定会把 21 个可见分区全判成隐藏而退回静态兜底；B站 隐藏分区用自身 `display:none`，子元素计算样式不受祖先隐藏影响，仍能正确区分可见 21 / 隐藏 18。
-- `TopbarHandle.setZoom(zoom)` + `controller.setZoom(zoom)`：缩放基准异步对齐，不阻塞首帧。
+- ~~`TopbarHandle.setZoom(zoom)` + `controller.setZoom(zoom)`：缩放基准异步对齐，不阻塞首帧。~~（2026-12-26 取消）
 - 容器 / 锚点观察器统一 microtask 合并（`pending` 标志 + `queueMicrotask`），避免解析期每个 mutation 批次都跑 `querySelector`。
 
 ### 4. 运行时开销收敛
@@ -120,3 +120,39 @@
 - `content-home` 仍是单包（约 460KB raw / 90KB gzip）；模块求值实测 1–4ms，本轮不做路由拆包。若未来包体继续膨胀，可按 bilibili-margin 的方式把页面 CSS 构建器拆为 `web_accessible_resources` 动态 import。
 - 未采用 `muteNative` 类「拦截原版脚本」：我们的页面美化依赖原站脚本提供数据与交互，只做样式覆盖与代理读取。
 - 深色主题未在真机复测；逻辑与浅色共用同一套令牌与注入路径。
+
+## 六、2026-12-27 修订：顶栏未读红点长期跟随
+
+- 用户反馈：顶栏「消息 / 动态」入口的未读红点，有些时候浏览完消息后仍不消失。
+- 根因：顶栏未读状态来自隐藏的原站 header DOM（`.red-num` / `.num` 角标）；`startDataWait()` 的数据观察器是**有界退出**的（头像就绪后 900ms 收手），且仅在「头像未就绪 / header 缺失」时才启动。之后原站角标变化（看完消息清零、新消息到来、消息中心内 hash 路由切换、新标签看完返回）不会再重读 → 红点残留；正常页面（SSR 头像已就绪）甚至连观察器都不会挂。
+- 修复：新增 `src/content/home-beautify/topbar-unread-watch.ts`：
+  - 在原 header 上挂长期 MutationObserver（childList / subtree / characterData / attributes: class / style），角标增删 / 文本 / class 变化 120ms 合并后调用 `onRefresh`（controller 里 `refreshTopbarData()`：重读 + `sameTopbarData` 比较 + `setData`）；
+  - `visibilitychange`（可见时）/ `focus` / `pageshow` / `popstate` / `hashchange` / `pushstate` / `replacestate` 立即重读一次（覆盖切回标签页、消息中心内路由切换）；
+  - 原 header 被整块替换时在下次刷新自动重挂观察器；
+  - `inject()` 创建顶栏后无条件安装，`clearInjected()` 时 dispose（abort 监听 + disconnect + clearTimeout）。
+- 单测：新增 `topbar-unread-watch.test.ts` 5 例（角标增删 / 合并防抖 / 可见性与路由事件 / header 替换重挂 / dispose 静默）。
+- 真机（首页）：注入 `.red-num` 到原 header 消息入口 → 约 120ms 后顶栏消息图标右上角出现红点；移除 → 红点消失；截图确认。
+
+## 七、2026-12-27 深夜修订（二次修复）：顶栏未读改为接口优先 + 观察器可靠挂载
+
+- 用户反馈：未读红点「还是存在这个问题，并没有被真正的修复」。
+- 实测定位到的两个根因：
+  1. **原站 DOM 角标本身更新滞后 / 不更新**：动态入口未读只在页面加载时拉一次 `x/web-interface/dynamic/entrance`（看完动态回首页原 DOM 红点不会消失，除非悬停面板关闭或刷新）；消息入口靠 iframe localStorage 握手 + 60s 定时器（消息页上 `__IM_V2__` 走推送分支时定时器还会跳过），且 `window.onmessage` 被覆盖时不会刷新。只跟随 DOM 无法做到「看完消息红点消失」。
+  2. **观察器挂载盲区**：`installTopbarUnreadWatch` 在 `inject()`（document_start / CSR 页）时 `doc.querySelector(headerSelector)` 多半是 null → 观察器没挂上，之后只能等偶然的页面事件才重挂；另外 `hasUnreadBadge` 只认 `.red-num` / `.num`，B站 的 `.red-point`（纯红点、无文本；动态 `firstTime` 与消息「红点」提醒模式）读不到。
+- 修复：
+  - 新增 `topbar-unread-source.ts`：并发只读 GET 4 个页面自己用的接口（`x/im/web/msgfeed/unread`、`session_svr/.../single_unread`、`link_setting/.../get`、`x/web-interface/dynamic/entrance`），`credentials: 'include'`，只解析计数；`msg_notify === 3`（不提醒）→ 消息红点 false；未登录 / 请求失败字段为 `null`。
+  - 新增 `topbar-unread-poller.ts`：顶栏创建后 1.5s 首次查询；可见期间每 30s 轮询；`visibilitychange`（可见）/ `focus` / `pageshow` / `hashchange` / `popstate` 立即查询；3s 节流、隐藏页不发请求、在途不重发；暴露 `trigger()` 供原站角标变化时立即确认；`dispose` 清理全部定时器与监听并丢弃在途结果。
+  - `controller.ts`：`refreshTopbarData()` 用接口结果覆盖 DOM 读取值（字段 `null` 回退 DOM）；`startDataWait` 的 `readNow` 改走同一合并逻辑；`installTopbarUnreadWatch` 的 `onRefresh` 同时 `unreadPoller.trigger()`；`clearInjected` 清理 poller 与 `unreadCounts`。
+  - `topbar-unread-watch.ts`：每 500ms 检查 header 身份（一次 `querySelector`），header 出现 / 被替换时挂上观察器并 120ms 后补读一次；`topbar-data.ts` 的 `hasUnreadBadge` 支持 `.red-point`（存在即未读）。
+- 单测：新增 `topbar-unread-source.test.ts` 8 例、`topbar-unread-poller.test.ts` 6 例；`topbar-unread-watch.test.ts` 加 2 例（header 晚出现 / 无事件替换自动重挂）；`topbar-data.test.ts` 加 `.red-point` 用例；`controller.test.ts` stub 全局 fetch 防真实网络请求。
+- 真机（首页 / 消息中心页）：页面 resource entries 出现扩展发出的 4 个未读接口请求；往原 header 消息入口注入 `.red-num`、动态入口注入 `.red-point` 后，顶栏对应图标**不出现**红点（接口返回 0 覆盖 DOM 旧值）——证明接口成功且优先生效；注入已清理。
+- 限制：接口字段若改版 / 风控失败，字段为 `null` 回退 DOM 读取（与上一轮行为一致，不误报）。
+
+## 八、2026-12-28 实测修订：动态未读接口补 offset 参数
+
+- 用户反馈「现在未读不为零了，你实测一下」。
+- 实测（14:23 首页）：原站 header 动态入口有 `.red-num` = 5；原站页面加载时请求 `dynamic/entrance?alltype_offset=1286567366301319168&video_offset=0&article_offset=0&web_location=333.1007&...`；而扩展轮询请求的 `dynamic/entrance` **不带 offset 参数**、返回 `count: 0`，把顶栏动态红点覆盖成了无未读。
+- 修复：`topbar-unread-source.ts` 新增 `buildDynamicEntranceUrl(doc)`：从 cookie 读 `DedeUserID`（或原 header 头像 `space.bilibili.com/<uid>` 兜底）与 `bp_t_offset_<uid>` / `bp_video_offset_<uid>` / `bp_article_offset_<uid>`（缺省 `0`），拼成与原站一致的 `alltype_offset / video_offset / article_offset` 参数；`fetchUnreadCounts` 改为 `{ doc, fetchImpl }` 入参，poller 默认传 `doc`。
+- 后续确认：14:27 复查时所有未读接口（msgfeed / single / dynamic）均返回 0、新开首页原站 header 也无角标，且 cookie `bp_t_offset_<uid>` 已从 `1286567366301319168` 更新到 `1286775947093082112`（只有点击动态入口才会更新）→ 期间用户已读过动态，未读清零；扩展轮询请求本身不消费未读（带/不带 offset、旧/新 cookie 均返回 0，未登录时返回 `code: -101` → 字段 `null` 回退 DOM）。
+- 单测：`topbar-unread-source.test.ts` 加 `buildDynamicEntranceUrl` 3 例（cookie offset 拼接 / 无 cookie 全 0 / `fetchUnreadCounts` 传带 offset URL）。
+- 真机：重建重载后首页当前无未读（接口 0）→ 顶栏无红点；注入 `.red-num` 后仍被接口 `false` 覆盖（不显示红点），证明扩展 fetch 带登录 cookie 且优先生效；注入已清理。

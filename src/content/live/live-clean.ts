@@ -24,12 +24,28 @@
  * **未实测**，登记在 `docs/03-open-questions.md` Q18。
  */
 
+import { BODY_CLASS } from '../site-clean/body-classes';
+
 export const LIVE_CLEAN_CSS = `
 /* 删除直播水印 —— 与上游 Bilibili-Evolved 的三个选择器逐字一致 */
 .player-ctnr .web-player-icon-roomStatus,
 .live-player-ctnr .web-player-icon-roomStatus,
 .bilibili-live-player-video-logo {
   display: none !important;
+}
+
+/*
+ * 直播间横幅（播放器下方活动横幅轮播 .flip-view，2026-12-27 用户要求纳入净化）：
+ * - 随「删除广告」总开关：body 挂 mode-hide 且未开「保留直播间横幅」→ 隐藏；
+ * - 调试模式（mode-debug）→ 不隐藏，红框标出命中项（与全站广告清理同一语义）；
+ * - 关闭「删除广告」或打开「保留直播间横幅」→ 保持原样。
+ */
+body.${BODY_CLASS.modeHide}:not(.${BODY_CLASS.preserveLiveBanner}) .left-container > .flip-view {
+  display: none !important;
+}
+body.${BODY_CLASS.modeDebug}:not(.${BODY_CLASS.preserveLiveBanner}) .left-container > .flip-view {
+  outline: 2px solid red !important;
+  outline-offset: -2px !important;
 }
 `;
 

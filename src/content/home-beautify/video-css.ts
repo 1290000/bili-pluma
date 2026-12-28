@@ -41,7 +41,9 @@
  *
  * - 不出现 hex / rgb() / rgba() / hsl() 字面量，不出现 `url(`；
  * - 不选择 `#bilibili-player` 内部节点（`.bpx-player-*` / `video`）——只动 `#playerWrap` 外壳与
- *   `#bilibili-player` 根节点的宽高；右侧栏弹幕列表只选 `.danmaku-box` 内的 `.bui-*` / `.dm-info-*`；
+ *   `#bilibili-player` 根节点的宽高；**唯一例外**是播放器底部弹幕发送栏
+ *   （`buildVideoSendingBarRules`：`.bpx-player-sending-*` / `.bpx-player-video-inputbar` /
+ *   `.bpx-player-dm-*`，仅材质与圆角，2026-12-27 用户要求）；右侧栏弹幕列表只选 `.danmaku-box` 内的 `.bui-*` / `.dm-info-*`；
  * - 所有规则挂在 `html[data-pluma-home-beautify='on']` 下，关闭零残留。
  */
 
@@ -165,6 +167,103 @@ function buildVideoLayoutRules(): string {
     `${PAGE} ${VIDEO_PLAYER_SELECTOR} {`,
     `  width: 100%;`,
     `  height: 100%;`,
+    `}`,
+  ].join('\n');
+}
+
+/**
+ * 弹幕发送栏（播放器底部 `.bpx-player-sending-area`）—— 2026-12-27 用户反馈「材质与其他地方不一样，很突兀」。
+ *
+ * ## 为什么是唯一一处选择 `.bpx-player-*` 的例外
+ *
+ * 原先约定「不选择 `#bilibili-player` 内部节点」；但发送栏不是播放控制层，而是贴在视频下方、
+ * 占据整行 46px 的输入区：B站 给它铺了纯白不透明底 + 直角 + `#f1f2f3` 方圆输入框 + 亮蓝方形发送钮，
+ * 在柔光玻璃卡片与渐变壁纸之间显得像一块贴上去的白板。这里只改**材质与圆角**（不改布局、不碰
+ * 视频 / 弹幕层 / 控制条）：
+ * - 栏底改 0.82 白玻璃 tint + 顶部发丝分隔线（与整页卡片同一材质）；
+ * - 输入框改页表面全圆角 pill + 发丝描边；发送钮改强调色胶囊；
+ * - 在线人数 / 弹幕礼仪 / 输入文字全部令牌化。
+ *
+ * ⚠️ 其余 `.bpx-player-*` 仍不得出现在本文件（video-css.test.ts 有白名单断言）。
+ */
+function buildVideoSendingBarRules(): string {
+  // 只作用于非全屏 / 非网页全屏：全屏后发送栏恢复 B站 未美化前的原样式（2026-12-27 用户要求）——
+  // 白玻璃在黑色全屏控制栏上会变成一块显眼的白色遮罩，影响沉浸感。
+  // 全屏判据：B站 播放器容器 data-screen="web"（网页全屏）/ "full"（原生全屏）。
+  const normal = `${PAGE} ${VIDEO_PLAYER_WRAP_SELECTOR} .bpx-player-container:not([data-screen="web"]):not([data-screen="full"])`;
+  const bar = `${normal} .bpx-player-sending-bar`;
+  const inputbar = `${normal} .bpx-player-video-inputbar`;
+  return [
+    `${normal} .bpx-player-sending-area {`,
+    `  background: transparent !important;`,
+    `}`,
+    `${bar} {`,
+    `  background: color-mix(in srgb, var(--pluma-home-card-bg) 74%, transparent) !important;`,
+    `  color: var(--pluma-home-card-meta);`,
+    `  -webkit-backdrop-filter: var(--pluma-home-glass-filter);`,
+    `  backdrop-filter: var(--pluma-home-glass-filter);`,
+    `  box-shadow: inset 0 1px 0 var(--pluma-line);`,
+    `}`,
+    `${bar} .bpx-player-video-info,`,
+    `${bar} .bpx-player-video-info-online {`,
+    `  color: var(--pluma-home-card-meta) !important;`,
+    `}`,
+    `${inputbar} {`,
+    `  background: color-mix(in srgb, var(--pluma-home-page-surface) 82%, transparent) !important;`,
+    `  border-radius: var(--pluma-radius-pill) !important;`,
+    `  box-shadow: inset 0 0 0 1px var(--pluma-line);`,
+    `  padding: 0 2px 0 4px;`,
+    `  transition: box-shadow var(--pluma-home-motion-duration) var(--pluma-ease);`,
+    `}`,
+    `${inputbar}:focus-within {`,
+    `  box-shadow: inset 0 0 0 1px var(--pluma-line), 0 0 0 2px var(--pluma-home-accent-fill);`,
+    `}`,
+    `${bar} .bpx-player-dm-input {`,
+    `  color: var(--pluma-home-card-title) !important;`,
+    `}`,
+    `${bar} .bpx-player-dm-input::placeholder {`,
+    `  color: var(--pluma-home-card-meta) !important;`,
+    `  opacity: 0.72;`,
+    `}`,
+    `${bar} .bpx-player-dm-hint,`,
+    `${bar} .bpx-player-dm-hint a {`,
+    `  color: var(--pluma-home-card-meta) !important;`,
+    `  font-size: 12px;`,
+    `}`,
+    `${bar} .bpx-player-dm-btn-send {`,
+    `  width: auto !important;`,
+    `  height: 26px !important;`,
+    `  margin: 3px 3px 3px 6px !important;`,
+    `  border-radius: var(--pluma-radius-pill) !important;`,
+    `  overflow: hidden;`,
+    `  background: transparent !important;`,
+    `}`,
+    `${bar} .bpx-player-dm-btn-send .bui-area {`,
+    `  display: inline-flex !important;`,
+    `  align-items: center;`,
+    `  justify-content: center;`,
+    `  width: auto !important;`,
+    `  height: 100% !important;`,
+    `  padding: 0 12px !important;`,
+    `  border-radius: var(--pluma-radius-pill) !important;`,
+    `  background: var(--pluma-home-accent-fill) !important;`,
+    `  color: var(--pluma-home-badge-surface) !important;`,
+    `  font-size: 12px !important;`,
+    `  font-weight: 600 !important;`,
+    `  line-height: 1 !important;`,
+    `  transition: background-color var(--pluma-home-motion-duration) var(--pluma-ease);`,
+    `}`,
+    `${bar} .bpx-player-dm-btn-send:hover .bui-area {`,
+    `  background: var(--pluma-home-accent-fill-text) !important;`,
+    `}`,
+    `${bar} .bpx-player-dm-switch,`,
+    `${bar} .bpx-player-dm-setting {`,
+    `  border-radius: 50%;`,
+    `  transition: background-color var(--pluma-home-motion-duration) var(--pluma-ease);`,
+    `}`,
+    `${bar} .bpx-player-dm-switch:hover,`,
+    `${bar} .bpx-player-dm-setting:hover {`,
+    `  background: var(--pluma-home-accent-soft);`,
     `}`,
   ].join('\n');
 }
@@ -1759,6 +1858,13 @@ function buildVideoFallbackRules(): string {
     `    -webkit-backdrop-filter: none;`,
     `    backdrop-filter: none;`,
     `  }`,
+    // 弹幕发送栏：减少透明 / 不支持 blur → 退回实色页表面（否则 74% 白底叠在视频上会透出画面）；
+    // 与美化规则同口径，只作用于非全屏（全屏保持 B站 原样）
+    `  ${PAGE} ${VIDEO_PLAYER_WRAP_SELECTOR} .bpx-player-container:not([data-screen="web"]):not([data-screen="full"]) .bpx-player-sending-bar {`,
+    `    background: var(--pluma-home-page-surface) !important;`,
+    `    -webkit-backdrop-filter: none;`,
+    `    backdrop-filter: none;`,
+    `  }`,
     `  ${SCOPE} .bili-dialog-m .bili-dialog-bomb {`,
     `    -webkit-backdrop-filter: none;`,
     `    backdrop-filter: none;`,
@@ -1805,6 +1911,7 @@ export function buildVideoBeautifyCss(
     buildVideoHideRules(),
     buildPageRules(),
     buildVideoLayoutRules(),
+    buildVideoSendingBarRules(),
     buildVideoInfoRules(),
     buildVideoTitlePanelRules(),
     buildVideoToolbarRules(),

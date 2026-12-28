@@ -188,6 +188,25 @@ describe('renderBadge 挂载点', () => {
     removeBadge();
     expect(document.getElementById(HOST_ID)).toBeNull();
   });
+
+  it('图片查看器打开时角标降到查看器暗幕之下，关闭后恢复（ADR 0079）', async () => {
+    renderBadge(TOKENS, input());
+    const host = document.getElementById(HOST_ID);
+    expect(host?.style.zIndex).toBe('2147483000');
+
+    const viewer = document.createElement('div');
+    viewer.className = 'pswp pswp--open';
+    viewer.style.zIndex = '100000';
+    document.body.appendChild(viewer);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(host?.style.zIndex).toBe('99999');
+    expect(host?.dataset.plumaViewer).toBe('open');
+
+    viewer.remove();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(host?.style.zIndex).toBe('2147483000');
+    expect(host?.dataset.plumaViewer).toBeUndefined();
+  });
 });
 
 describe('ADR 0075：角标避让右下角小窗与按钮列', () => {

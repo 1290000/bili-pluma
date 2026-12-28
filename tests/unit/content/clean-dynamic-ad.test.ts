@@ -30,9 +30,11 @@ describe('净化子项：保留动态页推广卡', () => {
   it('选项表 / 默认值 / meta / 归一化白名单齐全，默认关（随删除广告一起删除）', () => {
     expect(CLEAN_OPTION_KEYS).toContain('adPreserveDynamicPromo');
     expect(DEFAULT_CLEAN_OPTIONS.adPreserveDynamicPromo).toBe(false);
-    expect(CLEAN_OPTION_META.find((m) => m.key === 'adPreserveDynamicPromo')?.label).toBe(
-      '保留动态页推广卡',
-    );
+    const meta = CLEAN_OPTION_META.find((m) => m.key === 'adPreserveDynamicPromo');
+    expect(meta?.label).toBe('保留动态页推广卡');
+    // 用户 2026-12-27：描述只保留「开启后保留…」，不再附带「关闭且删除广告开启时一并隐藏」
+    expect(meta?.hint).toBe('开启后保留动态首页右侧栏推广卡');
+    expect(meta?.hint).not.toContain('关闭且');
     expect(normalizeCleanOptions({ adPreserveDynamicPromo: true }).adPreserveDynamicPromo).toBe(
       true,
     );

@@ -27,6 +27,7 @@ import {
   HOVER_PREWARM_KEYS,
   HOVER_WAIT_MS,
   ORIG_HOVER_WRAPPERS,
+  closeTriggeredHovers,
   normalizeVpopProtocols,
   readFavFolderCache,
   readHoverModel,
@@ -200,6 +201,29 @@ describe('P1 vip：只在自身 wrapper 内取 .v-popover', () => {
     expect(vpop?.textContent).toContain('大会员特权');
     expect(vpop?.textContent).not.toContain('回复我的');
     expect(msgVp.isConnected, '消息 vpop 不受影响').toBe(true);
+  });
+});
+
+describe('关闭美化时收起原站浮层（closeTriggeredHovers）', () => {
+  it('向已派发 mouseenter 的目标补发 mouseleave + mouseout', async () => {
+    const wrap = makeLazyWrapper('game-entry-popover-wrap');
+    let leave = 0;
+    let out = 0;
+    wrap.addEventListener('mouseleave', () => {
+      leave += 1;
+    });
+    wrap.addEventListener('mouseout', () => {
+      out += 1;
+    });
+    const vpop = await triggerHover(document, 'game', { timeoutMs: 300 });
+    expect(vpop).not.toBeNull();
+    closeTriggeredHovers();
+    expect(leave).toBe(1);
+    expect(out).toBe(1);
+    expect((vpop as HTMLElement).style.display).toBe('none');
+    // 再调一次不重复派发（集合已清空）
+    closeTriggeredHovers();
+    expect(leave).toBe(1);
   });
 });
 

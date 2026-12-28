@@ -22,6 +22,7 @@
  */
 
 import { buildBadge, type BadgeContent, type BadgeInput } from './badge-content';
+import { bindViewerOcclusion } from '../viewer-occlusion';
 
 /** 角标宿主元素的 id，用于幂等注入与查找 */
 const HOST_ID = 'pluma-badge-host';
@@ -141,6 +142,8 @@ export function updateBadgePosition(): void {
 
 /** 停止定位监听（移除角标 / 关闭角标 / 测试重置时调用） */
 let stopPositionWatch: (() => void) | null = null;
+/** 图片查看器打开时把角标压到暗幕之下（移除角标时解除） */
+let stopViewerOcclusion: (() => void) | null = null;
 
 /**
  * 监听滚动 / 视口变化 / 点击 / 全屏切换与障碍物尺寸变化（ADR 0075）。
@@ -446,6 +449,8 @@ export function renderBadge(tokensCss: string, input: BadgeInput): void {
     shadowRef = null;
     stopPositionWatch?.();
     stopPositionWatch = null;
+    stopViewerOcclusion?.();
+    stopViewerOcclusion = null;
     return;
   }
 
@@ -517,6 +522,7 @@ export function renderBadge(tokensCss: string, input: BadgeInput): void {
   }
 
   if (!stopPositionWatch) startPositionWatch();
+  if (!stopViewerOcclusion) stopViewerOcclusion = bindViewerOcclusion(host);
   if (!shadowRef) return;
 
   const rootEl = shadowRef.querySelector<HTMLElement>('.badge');
@@ -534,6 +540,8 @@ export function removeBadge(): void {
   expanded = false;
   stopPositionWatch?.();
   stopPositionWatch = null;
+  stopViewerOcclusion?.();
+  stopViewerOcclusion = null;
   /**
    * ⚠️ 这里**不清 `lastPaintedHeight`**。
    *
@@ -558,6 +566,8 @@ export function resetBadgeCache(): void {
   currentContent = null;
   stopPositionWatch?.();
   stopPositionWatch = null;
+  stopViewerOcclusion?.();
+  stopViewerOcclusion = null;
   try {
     sessionStorage.removeItem(SS_KEY);
   } catch {

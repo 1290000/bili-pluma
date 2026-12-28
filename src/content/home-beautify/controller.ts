@@ -33,10 +33,12 @@ import {
 } from '@shared/types/home-beautify';
 import { buildHomeBeautifyCss } from './css';
 import { buildDynamicBeautifyCss } from './dynamic-css';
+import { closeTriggeredHovers } from './hover-proxy';
 import { buildDynamicDetailBeautifyCss } from './dynamic-detail-css';
 import { buildHistoryBeautifyCss } from './history-css';
 import { mountLiveEntry, type LiveEntryHandle } from './live-entry';
 import { buildLiveBeautifyCss } from './live-css';
+import { installLiveRankShadow, type LiveRankShadowHandle } from './live-rank-shadow';
 import { buildMessageBeautifyCss } from './message-css';
 import { mountResultbar, type ResultbarHandle } from './resultbar';
 import { buildSearchBeautifyCss } from './search-css';
@@ -71,6 +73,9 @@ import {
   type TopbarData,
   type TopbarLink,
 } from './topbar-data';
+import { installTopbarUnreadWatch } from './topbar-unread-watch';
+import { installTopbarUnreadPoller, type TopbarUnreadPollerHandle } from './topbar-unread-poller';
+import type { UnreadCounts } from './topbar-unread-source';
 
 /** 美化作用页类型（ADR 0058 / 0059 / 0060 / 0062 / 0063 / 0064 / 0065）：首页 / 搜索结果页 / 视频详情页 / 个人空间页 / 动态首页 / 动态详情页 / 历史记录页 / 直播播放页 */
 export type BeautifyPage =
@@ -96,8 +101,6 @@ export interface HomeBeautifyControllerOptions {
   muiTokensCss?: string | undefined;
   /** kit CSS 子集（`icon.css` + `base-lite.css` + `button.css` 的 `?raw` 拼接） */
   kitCss?: string | undefined;
-  /** 当前标签页页面缩放（由入口向 background 查询；缺省 1 → 顶栏按 1/zoom 反向补偿，物理尺寸跨页统一） */
-  zoom?: number | undefined;
   /** 警告出口（默认 `console.warn`；单测传 spy） */
   warn?: ((message: string) => void) | undefined;
 }
@@ -107,8 +110,6 @@ export interface HomeBeautifyController {
   apply(state: HomeBeautifyState): void;
   revoke(): void;
   dispose(): void;
-  /** 缩放比异步对齐（启动镜像先给同步初值，真实基准读完后如有差异再修正；直播页无顶栏 → 空操作） */
-  setZoom(zoom: number): void;
 }
 
 /** 两组美化参数是否等价（用于跳过重复重建 CSS / 重渲染顶栏，ADR 0072） */
@@ -195,10 +196,6 @@ export function createHomeBeautifyController(
   const tokensCss = typeof options.tokensCss === 'string' ? options.tokensCss : '';
   const muiTokensCss = typeof options.muiTokensCss === 'string' ? options.muiTokensCss : '';
   const kitCss = typeof options.kitCss === 'string' ? options.kitCss : '';
-  const zoom =
-    typeof options.zoom === 'number' && Number.isFinite(options.zoom) && options.zoom > 0
-      ? options.zoom
-      : 1;
   const warn =
     options.warn ??
     ((message: string): void => {
@@ -227,7 +224,14 @@ export function createHomeBeautifyController(
   let anchorPending = false;
   let styleOrderObserver: MutationObserver | null = null;
   let lastTopbarData: TopbarData | null = null;
+  /** 顶栏未读红点长期跟随（原 header 角标变化 / 回到前台 / 路由切换 → 重读数据） */
+  let unreadWatchDispose: (() => void) | null = null;
+  /** 主动查询到的未读计数（接口结果优先于 DOM 读取；字段为 null 时回退 DOM） */
+  let unreadCounts: UnreadCounts | null = null;
+  /** 顶栏未读主动轮询（回到前台 / 定时查询未读接口） */
+  let unreadPoller: TopbarUnreadPollerHandle | null = null;
   let liveEntry: LiveEntryHandle | null = null;
+  let liveRankShadow: LiveRankShadowHandle | null = null;
   let spaceScroll: SpaceScrollHandle | null = null;
 
   function warnOnce(message: string): void {
@@ -407,7 +411,10 @@ export function createHomeBeautifyController(
         if (missingAnchors().length > 0) return;
         teardownAnchorWait();
         detachLoadCheckListener();
-        if (page === 'live' && !liveEntry) liveEntry = mountLiveEntry(doc);
+        if (page === 'live') {
+          if (!liveEntry) liveEntry = mountLiveEntry(doc);
+          if (!liveRankShadow) liveRankShadow = installLiveRankShadow(doc);
+        }
       });
     });
     try {
@@ -606,11 +613,7 @@ export function createHomeBeautifyController(
     };
     const readNow = (): void => {
       if (!active || !topbar || stopped) return;
-      const next = readTopbarDataSafe();
-      if (!sameTopbarData(lastTopbarData, next)) {
-        lastTopbarData = next;
-        topbar.setData(next);
-      }
+      refreshTopbarData();
     };
     const armQuietStop = (): void => {
       if (dataQuietTimer !== null) clearTimeout(dataQuietTimer);
@@ -722,7 +725,18 @@ export function createHomeBeautifyController(
     teardownAnchorWait();
     teardownContainerWait();
     teardownDataWait();
+    if (unreadWatchDispose) {
+      unreadWatchDispose();
+      unreadWatchDispose = null;
+    }
+    if (unreadPoller) {
+      unreadPoller.dispose();
+      unreadPoller = null;
+    }
+    unreadCounts = null;
     teardownStyleOrder();
+    // 原站被我们派发 hover 打开过的浮层先收起：否则关闭美化后原 header 恢复，浮层会全部弹出来
+    closeTriggeredHovers();
     if (resultbar) {
       resultbar.dispose();
       resultbar = null;
@@ -730,6 +744,10 @@ export function createHomeBeautifyController(
     if (liveEntry) {
       liveEntry.dispose();
       liveEntry = null;
+    }
+    if (liveRankShadow) {
+      liveRankShadow.dispose();
+      liveRankShadow = null;
     }
     if (spaceScroll) {
       spaceScroll.dispose();
@@ -758,6 +776,21 @@ export function createHomeBeautifyController(
     }
   }
 
+  /** 重读顶栏数据（未读红点等）并刷新；数据没变不触发重渲染 */
+  function refreshTopbarData(): void {
+    if (!active || !topbar) return;
+    const next = readTopbarDataSafe();
+    // 主动查询的未读计数优先（原站 DOM 红点更新滞后 / 不更新）；字段为 null 时保留 DOM 读取值
+    if (unreadCounts) {
+      if (unreadCounts.msgUnread !== null) next.msgUnread = unreadCounts.msgUnread;
+      if (unreadCounts.dynamicUnread !== null) next.dynamicUnread = unreadCounts.dynamicUnread;
+    }
+    if (!sameTopbarData(lastTopbarData, next)) {
+      lastTopbarData = next;
+      topbar.setData(next);
+    }
+  }
+
   /**
    * 提前注入（ADR 0071）：不再等 DOMContentLoaded / 锚点出现，`apply()` 当时就把根属性、
    * 页面 CSS 与顶栏挂上 —— 浏览器在首帧之前就拿到美化后的样式，切页不再先闪一遍 B站 原版。
@@ -777,6 +810,7 @@ export function createHomeBeautifyController(
       if (root) root.setAttribute(ROOT_ATTR, 'on');
       const style = ensureStyle();
       if (style) style.textContent = buildCss(settings);
+      if (!liveRankShadow) liveRankShadow = installLiveRankShadow(doc);
       return;
     }
     const root = doc.documentElement;
@@ -794,7 +828,6 @@ export function createHomeBeautifyController(
         kitCss,
         data,
         initialSearch: readInitialSearch(),
-        zoom,
         warn: warnOnce,
       });
       topbar.setState({ motion: settings.motion, hoverFx: settings.hoverFx });
@@ -802,6 +835,24 @@ export function createHomeBeautifyController(
       if (!data.avatar.src || doc.querySelector(headerSelectorForPage(page)) === null) {
         startDataWait();
       }
+      // 未读红点长期跟随原 header 角标（有界补读 900ms 收手后仍持续同步：看完消息清零 / 新消息 / 路由切换）
+      // 原 header 角标变化时同时立即向接口确认一次（DOM 清零后不必等 30s 轮询）
+      unreadWatchDispose = installTopbarUnreadWatch({
+        doc,
+        headerSelector: headerSelectorForPage(page),
+        onRefresh: () => {
+          refreshTopbarData();
+          unreadPoller?.trigger();
+        },
+      });
+      // 主动查询未读接口（原站 DOM 红点更新滞后 / 不更新；接口结果优先，失败回退 DOM）
+      unreadPoller = installTopbarUnreadPoller({
+        doc,
+        onCounts: (counts) => {
+          unreadCounts = counts;
+          refreshTopbarData();
+        },
+      });
     } else {
       topbar.setState({ motion: settings.motion, hoverFx: settings.hoverFx });
     }
@@ -827,7 +878,10 @@ export function createHomeBeautifyController(
     if (missing.length === 0) {
       teardownAnchorWait();
       detachLoadCheckListener();
-      if (page === 'live' && !liveEntry) liveEntry = mountLiveEntry(doc);
+      if (page === 'live') {
+        if (!liveEntry) liveEntry = mountLiveEntry(doc);
+        if (!liveRankShadow) liveRankShadow = installLiveRankShadow(doc);
+      }
       return;
     }
     if (isCsrPage(page) && startAnchorWait()) return;
@@ -882,15 +936,9 @@ export function createHomeBeautifyController(
     refresh();
   }
 
-  function setZoom(next: number): void {
-    if (page === 'live') return;
-    if (typeof next !== 'number' || !Number.isFinite(next) || next <= 0) return;
-    topbar?.setZoom(next);
-  }
-
   function dispose(): void {
     revoke();
   }
 
-  return { apply, revoke, dispose, setZoom };
+  return { apply, revoke, dispose };
 }

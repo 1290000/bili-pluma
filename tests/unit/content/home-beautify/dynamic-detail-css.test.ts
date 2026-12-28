@@ -304,13 +304,14 @@ describe('动态详情页美化：柔光玻璃克制 / 动效 / 回退 / !import
 
   it('hoverFx 开：t 站详情主卡 hover 抬升 + 悬浮阴影；关：无 hover 块', () => {
     const on = buildRules({ hoverFx: true });
-    expect(on).toContain(`${DP} > .content .bili-dyn-item:hover {`);
+    expect(on).toContain(`${DP} > .content .bili-dyn-item:hover,`);
+    expect(on).toContain(`${DP} > .content .bili-dyn-item:focus-within,`);
     expect(on).toContain('transform: translateY(var(--pluma-home-hover-lift));');
     expect(on).toContain(
       'box-shadow: var(--pluma-home-card-edge), var(--pluma-home-hover-shadow);',
     );
     const off = buildRules({ hoverFx: false });
-    expect(off).not.toContain(`${DP} > .content .bili-dyn-item:hover {`);
+    expect(off).not.toContain(`${DP} > .content .bili-dyn-item:hover,`);
     expect(off).not.toContain('transform: translateY(var(--pluma-home-hover-lift));');
   });
 
@@ -361,5 +362,16 @@ describe('动态详情页美化：柔光玻璃克制 / 动效 / 回退 / !import
       .map((l) => l.trim())) {
       expect(allowed.has(line), `白名单外的 !important：${line}`).toBe(true);
     }
+  });
+});
+
+describe('动态详情页美化：hoverFx 覆盖（2026-12-27 审查补齐）', () => {
+  it('www 站 opus 正文卡（.bili-opus-view）也参与 hoverFx 抬升；关闭时不生成', () => {
+    const on = buildRules({ hoverFx: true });
+    expect(on).toContain(
+      `${DP} .bili-opus-view:hover,\n${DP} .bili-opus-view:focus-within {\n  transform: translateY(var(--pluma-home-hover-lift));`,
+    );
+    const off = buildRules({ hoverFx: false });
+    expect(off).not.toContain(`${DP} .bili-opus-view:hover,`);
   });
 });
