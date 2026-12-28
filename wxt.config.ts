@@ -43,9 +43,11 @@ export default defineConfig({
      * （ADR 0041）。权限与白名单**零变化**，所以不是 MAJOR。
      * `1.7.0` = MINOR：全站美化、环境光、树状楼中楼、搜索联想与悬停浮层，
      * 界面整体重做；权限与白名单零变化，默认设置调整均可在面板改回。
+     * `1.8.0` = MINOR：直播间自动最高画质与快捷键、直播播放页环境光与材质重做、
+     * 直播间净化与榜单弹窗；权限与白名单零变化。
      * 与白名单修订号（`ROUTES_REVISION`）**是两个号，不同步变化**。
      */
-    version: '1.7.0',
+    version: '1.8.0',
     minimum_chrome_version: '120',
     // ⚠️ 声明 action 是必须的，否则工具栏图标不绑定任何行为、点了毫无反应也不报错。
     // P2 起加了 default_popup：**有 popup 时 `chrome.action.onClicked` 不再触发**，
